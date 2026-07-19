@@ -361,6 +361,64 @@ export const taskActivity = pgTable(
 );
 
 // ---------------------------------------------------------------------------
+// Head — SOS e auditoria de qualidade (seção 5.4 do PRD)
+// ---------------------------------------------------------------------------
+
+export const SOS_STATUS = ["aberto", "resolvido"] as const;
+export type SosStatus = (typeof SOS_STATUS)[number];
+
+// Pedido de ajuda técnica de um operador a um Head, dentro de uma tarefa.
+export const sosRequests = pgTable(
+  "sos_requests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    requesterId: uuid("requester_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    // Área da tarefa no momento do pedido (roteia ao Head da área).
+    area: text("area").notNull(),
+    // Tema do travamento — alimenta a trilha de treinamento.
+    theme: text("theme").notNull(),
+    description: text("description"),
+    status: text("status").notNull().default("aberto"),
+    resolvedBy: uuid("resolved_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    resolution: text("resolution"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    resolvedAt: timestamp("resolved_at"),
+  },
+  (t) => [
+    index("sos_task_idx").on(t.taskId),
+    index("sos_area_status_idx").on(t.area, t.status),
+  ],
+);
+
+export const QUALITY_RATING = ["bom", "regular", "ruim"] as const;
+export type QualityRating = (typeof QUALITY_RATING)[number];
+
+// Auditoria por amostragem feita pelo Head (qualidade, não prazo).
+export const qualityAudits = pgTable(
+  "quality_audits",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    auditorId: uuid("auditor_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    rating: text("rating").notNull(),
+    notes: text("notes"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("audits_task_idx").on(t.taskId)],
+);
+
+// ---------------------------------------------------------------------------
 // Relations
 // ---------------------------------------------------------------------------
 
@@ -458,4 +516,20 @@ export const taskLinksRelations = relations(taskLinks, ({ one }) => ({
 export const taskActivityRelations = relations(taskActivity, ({ one }) => ({
   task: one(tasks, { fields: [taskActivity.taskId], references: [tasks.id] }),
   user: one(users, { fields: [taskActivity.userId], references: [users.id] }),
+}));
+
+export const sosRequestsRelations = relations(sosRequests, ({ one }) => ({
+  task: one(tasks, { fields: [sosRequests.taskId], references: [tasks.id] }),
+  requester: one(users, {
+    fields: [sosRequests.requesterId],
+    references: [users.id],
+  }),
+}));
+
+export const qualityAuditsRelations = relations(qualityAudits, ({ one }) => ({
+  task: one(tasks, { fields: [qualityAudits.taskId], references: [tasks.id] }),
+  auditor: one(users, {
+    fields: [qualityAudits.auditorId],
+    references: [users.id],
+  }),
 }));

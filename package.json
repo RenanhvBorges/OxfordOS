@@ -13,7 +13,8 @@
     "db:studio": "drizzle-kit studio",
     "db:seed": "tsx src/db/seed.ts",
     "db:bootstrap-admin": "tsx src/db/bootstrap-admin.ts",
-    "tasks:recurrence": "tsx src/db/run-recurrence.ts"
+    "tasks:recurrence": "tsx src/db/run-recurrence.ts",
+    "db:demo": "tsx src/db/demo-seed.ts"
   },
   "dependencies": {
     "better-auth": "^1.6.23",

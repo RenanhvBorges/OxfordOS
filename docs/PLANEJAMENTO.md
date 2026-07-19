@@ -174,11 +174,21 @@ Fases sequenciais; cada uma termina com algo usável. Estimativas em semanas de 
   link, editar; recorrência testada com backfill e idempotência).
 - **Entrega: Operações abandona ClickUp/Trello no dia a dia.** ✓
 
-### Fase 2 — Hierarquia e visibilidade (2 semanas)
-- Aplicação das regras de visibilidade por cargo (tabela §3.3 do PRD).
-- Enforcement anti-microgerenciamento: agregado por padrão acima do PM, drill-down deliberado.
-- Sistema Head: SOS dentro da tarefa, fila de auditoria por amostragem, indicadores de treinamento (ranking de SOS por tema/operador).
-- **Entrega: cada cargo vê exatamente o que a tabela do PRD define.**
+### Fase 2 — Hierarquia e visibilidade ✅ CONCLUÍDA
+- ✅ Camada de escopo por cargo (§3.3): áreas visíveis (operador/Head) e
+  clientes visíveis (PM vê os seus; admin/COO/CS veem tudo), aplicada a
+  `/filas`, `/filas/[area]`, `/clientes` e `/clientes/[id]`.
+- ✅ Sistema Head (`/head`): fila de SOS das áreas do Head (resolver),
+  auditoria por amostragem (nota bom/regular/ruim + observações) e
+  indicadores de treinamento (ranking de SOS por tema e por operador).
+- ✅ SOS acionável dentro da tarefa, roteado ao Head da área, registrado na
+  trilha de atividade.
+- ✅ Nav e páginas escondem o que o cargo não pode ver (Clientes, Painel do Head).
+- ✅ Verificado ponta a ponta (Playwright: escopo do designer, SOS→resolução,
+  auditoria e treinamento do Head).
+- Nota: a visão gerencial agregada (semáforo, anti-microgerenciamento acima
+  do PM) é entregue na Fase 3 (dashboards).
+- **Entrega: cada cargo vê exatamente o que a tabela do PRD define.** ✓
 
 ### Fase 3 — Dashboards gerenciais (1–2 semanas)
 - Semáforo verde/amarelo/vermelho por cliente/setor (regra D9).

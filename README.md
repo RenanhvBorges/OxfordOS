@@ -21,9 +21,12 @@ setor de Operações (substituto de Monday/Trello/ClickUp). Ver o
   links do Google Drive, máquina de estados de status, dashboard "Minhas
   Tarefas", eixos por cliente e por área, motor de recorrência e trilha de
   atividade.
+- **Fase 2 — Hierarquia e Head** (concluída): visibilidade escopada por cargo
+  (filas e clientes), sistema Head (SOS, auditoria por amostragem, indicadores
+  de treinamento).
 
-Próxima: Fase 2 — hierarquia e visibilidade por cargo + sistema Head (SOS,
-auditoria).
+Próxima: Fase 3 — dashboards gerenciais (semáforo) ou Fase 5 — integrações
+Meta/Google Ads (APIs já aprovadas).
 
 ## Setup de desenvolvimento
 
@@ -61,6 +64,7 @@ Acesse http://localhost:3000 e entre com o admin criado no passo 4.
 | `npm run db:studio` | Drizzle Studio (inspeção do banco) |
 | `npm run db:bootstrap-admin` | Cria o primeiro admin |
 | `npm run tasks:recurrence` | Gera ocorrências de tarefas recorrentes (rodar via cron) |
+| `npm run db:demo` | Semeia dados de demonstração (usuários, cliente, tarefas) |
 
 ## Fluxo de convite (colaboradores)
 

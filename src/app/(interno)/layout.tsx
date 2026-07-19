@@ -1,6 +1,7 @@
 import Image from "next/image";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/session";
+import { isHead } from "@/lib/org";
 import { SideNav, type NavItem } from "@/components/nav";
 import { LogoutButton } from "@/components/logout-button";
 import { Badge } from "@/components/ui";
@@ -19,8 +20,13 @@ export default async function InternoLayout({
   const items: NavItem[] = [
     { href: "/", label: "Minhas Tarefas" },
     { href: "/filas", label: "Filas por área" },
-    { href: "/clientes", label: "Clientes" },
   ];
+  if (user.isAdmin || user.permissions.has("clientes.ver")) {
+    items.push({ href: "/clientes", label: "Clientes" });
+  }
+  if (isHead(user.roleKeys) || user.isAdmin) {
+    items.push({ href: "/head", label: "Painel do Head" });
+  }
   if (user.isAdmin) {
     items.push({ href: "/admin", label: "Administração" });
   }

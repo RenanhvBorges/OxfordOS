@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { getCurrentUser, can } from "@/lib/session";
 import { listClients, listActiveUsers } from "@/lib/queries";
+import { visibleClientIdsFor } from "@/lib/scope";
 import { ClientesClient } from "./clientes-client";
 
 export default async function ClientesPage() {
@@ -18,7 +19,17 @@ export default async function ClientesPage() {
     );
   }
 
-  const [clients, pms] = await Promise.all([listClients(), listActiveUsers()]);
+  const [allClients, pms, visibleIds] = await Promise.all([
+    listClients(),
+    listActiveUsers(),
+    visibleClientIdsFor(user),
+  ]);
+
+  // Escopo por cargo: PM vê os seus; admin/COO/CS veem todos.
+  const clients =
+    visibleIds === "all"
+      ? allClients
+      : allClients.filter((c) => visibleIds.includes(c.id));
 
   return (
     <ClientesClient

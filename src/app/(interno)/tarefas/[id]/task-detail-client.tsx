@@ -14,11 +14,22 @@ import {
   createTaskAction,
   deleteTaskAction,
 } from "../actions";
+import { raiseSosAction } from "../sos-actions";
 
 interface LinkRow {
   id: string;
   url: string;
   title: string | null;
+}
+interface SosRow {
+  id: string;
+  theme: string;
+  description: string | null;
+  status: string;
+  resolution: string | null;
+  requesterName: string | null;
+  resolverName: string | null;
+  createdAt: string;
 }
 interface ActivityRow {
   id: string;
@@ -34,6 +45,9 @@ const ACTION_LABELS: Record<string, string> = {
   mudou_status: "mudou o status",
   adicionou_link: "adicionou um link",
   removeu_link: "removeu um link",
+  acionou_sos: "acionou um SOS",
+  resolveu_sos: "resolveu um SOS",
+  auditou: "auditou a entrega",
 };
 
 export function TaskDetailClient({
@@ -48,6 +62,7 @@ export function TaskDetailClient({
   clients,
   users,
   canMutate,
+  sos,
 }: {
   taskId: string;
   status: TaskStatus;
@@ -60,6 +75,7 @@ export function TaskDetailClient({
   clients: TaskFormOption[];
   users: TaskFormOption[];
   canMutate: boolean;
+  sos: SosRow[];
 }) {
   const [editing, setEditing] = useState(false);
 
@@ -117,6 +133,8 @@ export function TaskDetailClient({
         />
 
         <LinksPanel taskId={taskId} links={links} canMutate={canMutate} />
+
+        <SosPanel taskId={taskId} sos={sos} canRaise={canMutate} />
       </div>
 
       {/* Coluna lateral */}
@@ -361,6 +379,117 @@ function LinksPanel({
             />
             <Button type="submit" size="sm" disabled={pending || !url.trim()}>
               Adicionar
+            </Button>
+          </div>
+        </form>
+      )}
+      {error && <p className="mt-2 text-sm text-danger">{error}</p>}
+    </Card>
+  );
+}
+
+function SosPanel({
+  taskId,
+  sos,
+  canRaise,
+}: {
+  taskId: string;
+  sos: SosRow[];
+  canRaise: boolean;
+}) {
+  const [pending, startTransition] = useTransition();
+  const [open, setOpen] = useState(false);
+  const [theme, setTheme] = useState("");
+  const [description, setDescription] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!theme.trim()) return;
+    setError(null);
+    startTransition(async () => {
+      const res = await raiseSosAction(taskId, theme, description);
+      if (!res.ok) setError(res.error ?? "Falha.");
+      else {
+        setTheme("");
+        setDescription("");
+        setOpen(false);
+      }
+    });
+  }
+
+  return (
+    <Card className="p-6">
+      <div className="mb-1 flex items-center justify-between">
+        <h2 className="text-sm font-semibold text-ink-700">
+          SOS ao Head ({sos.length})
+        </h2>
+        {canRaise && !open && (
+          <Button size="sm" variant="secondary" onClick={() => setOpen(true)}>
+            Pedir ajuda
+          </Button>
+        )}
+      </div>
+      <p className="mb-3 text-xs text-ink-400">
+        Travou? Acione o Head da área. Fica registrado para treinamento.
+      </p>
+
+      {sos.length > 0 && (
+        <ul className="mb-3 space-y-2">
+          {sos.map((s) => (
+            <li
+              key={s.id}
+              className="rounded-lg border border-ink-100 p-3 text-sm"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-ink-800">{s.theme}</span>
+                <Badge color={s.status === "aberto" ? "amber" : "green"}>
+                  {s.status === "aberto" ? "Aberto" : "Resolvido"}
+                </Badge>
+              </div>
+              {s.description && (
+                <p className="mt-1 text-ink-600">{s.description}</p>
+              )}
+              <p className="mt-1 text-xs text-ink-400">
+                {s.requesterName ?? "Alguém"}
+                {s.status === "resolvido" && s.resolverName
+                  ? ` · resolvido por ${s.resolverName}`
+                  : ""}
+              </p>
+              {s.resolution && (
+                <p className="mt-1 rounded bg-success-bg px-2 py-1 text-xs text-success">
+                  {s.resolution}
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {open && canRaise && (
+        <form onSubmit={submit} className="space-y-2">
+          <Input
+            value={theme}
+            onChange={(e) => setTheme(e.target.value)}
+            placeholder="Tema (ex: configuração de campanha)"
+          />
+          <textarea
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Descreva o que travou"
+            className="min-h-20 w-full rounded-lg border border-ink-200 bg-white px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/25"
+          />
+          <div className="flex gap-2">
+            <Button type="submit" size="sm" disabled={pending || !theme.trim()}>
+              Enviar SOS
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => setOpen(false)}
+            >
+              Cancelar
             </Button>
           </div>
         </form>

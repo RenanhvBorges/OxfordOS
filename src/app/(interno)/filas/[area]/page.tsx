@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/session";
+import { canAccessArea } from "@/lib/scope";
 import { listTasksByArea } from "@/lib/task-service";
 import { TaskCard, type TaskCardData } from "@/components/task-card";
 import { Card } from "@/components/ui";
@@ -16,6 +17,8 @@ export default async function AreaQueuePage({
   const user = await getCurrentUser();
   if (!user) redirect("/login");
   if (!TASK_AREA.includes(area as TaskArea)) notFound();
+  // Escopo por cargo: só acessa filas de áreas que supervisiona/opera.
+  if (!canAccessArea(user, area)) redirect("/filas");
 
   const tasks = (await listTasksByArea(area)) as unknown as TaskCardData[];
 

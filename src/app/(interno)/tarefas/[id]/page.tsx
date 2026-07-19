@@ -2,6 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
 import { getCurrentUser, can } from "@/lib/session";
 import { getTaskDetail } from "@/lib/task-service";
+import { listSosForTask } from "@/lib/head-service";
 import { listClients, listActiveUsers } from "@/lib/queries";
 import { Badge } from "@/components/ui";
 import { STATUS_META, AREA_META, RECURRENCE_META, isOverdue } from "@/lib/tasks";
@@ -39,9 +40,10 @@ export default async function TaskPage({
     full.createdBy === user.id ||
     can(user, "tarefas.editar");
 
-  const [clients, users] = await Promise.all([
+  const [clients, users, sos] = await Promise.all([
     listClients(),
     listActiveUsers(),
+    listSosForTask(id),
   ]);
 
   const defaults: TaskDefaults = {
@@ -136,6 +138,16 @@ export default async function TaskPage({
         clients={clients.map((c) => ({ id: c.id, name: c.name }))}
         users={users.map((u) => ({ id: u.id, name: u.name }))}
         canMutate={canMutate}
+        sos={sos.map((s) => ({
+          id: s.id,
+          theme: s.theme,
+          description: s.description,
+          status: s.status,
+          resolution: s.resolution,
+          requesterName: s.requesterName,
+          resolverName: s.resolverName,
+          createdAt: s.createdAt.toISOString(),
+        }))}
       />
     </div>
   );

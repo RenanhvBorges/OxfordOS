@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { clients, users } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { getCurrentUser, can } from "@/lib/session";
+import { canAccessClient } from "@/lib/scope";
 import { listTasksByClient } from "@/lib/task-service";
 import { TaskCard, type TaskCardData } from "@/components/task-card";
 import { Button, Card, Badge } from "@/components/ui";
@@ -19,6 +20,8 @@ export default async function ClientProjectPage({
   const user = await getCurrentUser();
   if (!user) redirect("/login");
   if (!can(user, "clientes.ver")) redirect("/");
+  // Escopo por cargo: PM só acessa os seus clientes.
+  if (!(await canAccessClient(user, id))) redirect("/clientes");
 
   const [client] = await db
     .select({
