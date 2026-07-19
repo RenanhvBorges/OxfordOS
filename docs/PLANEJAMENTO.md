@@ -202,13 +202,22 @@ Fases sequenciais; cada uma termina com algo usável. Estimativas em semanas de 
 - ✅ Verificado (semáforo reflete atrasos; designer sem gestão é bloqueado).
 - **Entrega: gestão acompanha resultado sem microgerenciar.** ✓
 
-### Fase 4 — Modo Cliente (2–3 semanas)
-- Subdomínio isolado, auth por magic link, middleware próprio.
-- Fila de aprovações pendentes com entregáveis e links de criativos no Google Drive (preview embutido quando possível).
-- Fluxo completo do §4.1: pronto para aprovação → notificação → decisão com comentário → log imutável → notificação ao CS → retorno ao operador se reprovado.
-- Histórico/log de decisões (leitura).
-- Dashboard de performance do cliente (inicialmente com dados do snapshot interno; ganha vida na Fase 5).
-- **Entrega: cliente aprova pelo portal, com registro auditável.**
+### Fase 4 — Modo Cliente ✅ CONCLUÍDA
+- ✅ Portal isolado (`/portal/*`) com auth própria por magic link (sem senha),
+  sessão de cliente separada e proxy segregando os dois mundos.
+- ✅ Entregável como entidade própria (D3/D4): título/descrição voltados ao
+  cliente + links do Google Drive; o cliente nunca vê o 5W2H interno.
+- ✅ Fluxo §4.1: criar rascunho → enviar (tarefa vai a "em aprovação" +
+  notifica contatos) → cliente aprova/reprova com comentário → **log imutável**
+  → tarefa volta a aprovada/reprovada, com rastro para o CS.
+- ✅ Log de decisões IMUTÁVEL garantido por trigger no Postgres (UPDATE/DELETE
+  bloqueados — verificado; nem via SQL direto).
+- ✅ Histórico de decisões (leitura) e stub de dashboard de performance
+  (ganha vida na Fase 5).
+- ✅ Gestão de contatos do portal na página do cliente (adicionar + enviar acesso).
+- ✅ Verificado ponta a ponta (Playwright + SQL): 14 asserções, incluindo
+  imutabilidade do log e isolamento portal↔interno.
+- **Entrega: cliente aprova pelo portal, com registro auditável.** ✓
 
 ### Fase 5 — Integrações de performance (2–3 semanas, paralelo parcial com a 4)
 - Conectores read-only Meta Ads e Google Ads (credenciais por cliente, cifradas).

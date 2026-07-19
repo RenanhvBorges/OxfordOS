@@ -1,0 +1,124 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import { Button, Input, Card } from "@/components/ui";
+import {
+  addClientContactAction,
+  sendPortalAccessAction,
+} from "../actions";
+
+interface Contact {
+  id: string;
+  name: string;
+  email: string;
+  isActive: boolean;
+}
+
+export function PortalContacts({
+  clientId,
+  contacts,
+  canManage,
+}: {
+  clientId: string;
+  contacts: Contact[];
+  canManage: boolean;
+}) {
+  const [pending, startTransition] = useTransition();
+  const [open, setOpen] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  function add(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setMsg(null);
+    const form = new FormData(e.currentTarget);
+    const el = e.currentTarget;
+    startTransition(async () => {
+      const res = await addClientContactAction(clientId, form);
+      setMsg({ ok: res.ok, text: res.error ?? res.message ?? "" });
+      if (res.ok) {
+        el.reset();
+        setOpen(false);
+      }
+    });
+  }
+
+  function sendAccess(contactId: string) {
+    setMsg(null);
+    startTransition(async () => {
+      const res = await sendPortalAccessAction(contactId, clientId);
+      setMsg({ ok: res.ok, text: res.error ?? res.message ?? "" });
+    });
+  }
+
+  return (
+    <Card className="p-6">
+      <div className="mb-1 flex items-center justify-between">
+        <h2 className="text-sm font-semibold text-ink-700">
+          Contatos do portal ({contacts.length})
+        </h2>
+        {canManage && !open && (
+          <Button size="sm" variant="secondary" onClick={() => setOpen(true)}>
+            Adicionar contato
+          </Button>
+        )}
+      </div>
+      <p className="mb-3 text-xs text-ink-400">
+        Quem acessa o portal para aprovar entregas (login por link, sem senha).
+      </p>
+
+      {contacts.length > 0 && (
+        <ul className="mb-3 divide-y divide-ink-100">
+          {contacts.map((c) => (
+            <li key={c.id} className="flex items-center justify-between py-2">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium text-ink-800">
+                  {c.name}
+                </p>
+                <p className="truncate text-xs text-ink-500">{c.email}</p>
+              </div>
+              {canManage && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => sendAccess(c.id)}
+                  disabled={pending}
+                >
+                  Enviar acesso
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {open && canManage && (
+        <form onSubmit={add} className="space-y-2 border-t border-ink-100 pt-3">
+          <div className="grid grid-cols-2 gap-2">
+            <Input name="name" placeholder="Nome" required />
+            <Input name="email" type="email" placeholder="E-mail" required />
+          </div>
+          <div className="flex gap-2">
+            <Button type="submit" size="sm" disabled={pending}>
+              Salvar
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => setOpen(false)}
+            >
+              Cancelar
+            </Button>
+          </div>
+        </form>
+      )}
+      {msg && (
+        <p
+          className={`mt-2 text-sm ${msg.ok ? "text-success" : "text-danger"}`}
+        >
+          {msg.text}
+        </p>
+      )}
+    </Card>
+  );
+}

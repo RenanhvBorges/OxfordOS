@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { db } from "@/db";
-import { clients, users } from "@/db/schema";
+import { clients, users, clientUsers } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { getCurrentUser, can } from "@/lib/session";
 import { canAccessClient } from "@/lib/scope";
 import { listTasksByClient } from "@/lib/task-service";
+import { PortalContacts } from "./portal-contacts";
 import { TaskCard, type TaskCardData } from "@/components/task-card";
 import { Button, Card, Badge } from "@/components/ui";
 import { AREA_META } from "@/lib/tasks";
@@ -38,6 +39,16 @@ export default async function ClientProjectPage({
   if (!client) notFound();
 
   const tasks = (await listTasksByClient(id)) as unknown as TaskCardData[];
+
+  const contacts = await db
+    .select({
+      id: clientUsers.id,
+      name: clientUsers.name,
+      email: clientUsers.email,
+      isActive: clientUsers.isActive,
+    })
+    .from(clientUsers)
+    .where(eq(clientUsers.clientId, id));
 
   // Agrupa por área (o projeto do cliente cruza áreas — D7).
   const byArea = new Map<string, TaskCardData[]>();
@@ -99,6 +110,12 @@ export default async function ClientProjectPage({
           ))}
         </div>
       )}
+
+      <PortalContacts
+        clientId={client.id}
+        contacts={contacts}
+        canManage={can(user, "clientes.editar")}
+      />
     </div>
   );
 }

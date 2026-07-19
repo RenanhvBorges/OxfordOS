@@ -419,6 +419,113 @@ export const qualityAudits = pgTable(
 );
 
 // ---------------------------------------------------------------------------
+// Modo Cliente — entregáveis, aprovações e log imutável (seção 4 do PRD)
+// ---------------------------------------------------------------------------
+
+export const DELIVERABLE_STATUS = [
+  "rascunho",
+  "pendente",
+  "aprovado",
+  "reprovado",
+] as const;
+export type DeliverableStatus = (typeof DELIVERABLE_STATUS)[number];
+
+// O cliente aprova ENTREGÁVEIS (não a tarefa 5W2H interna — decisão D3/D4).
+// Título/descrição são voltados ao cliente; ele nunca vê o processo interno.
+export const deliverables = pgTable(
+  "deliverables",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    // Tarefa de origem (opcional — pode nascer de uma tarefa da equipe).
+    taskId: uuid("task_id").references(() => tasks.id, { onDelete: "set null" }),
+    title: text("title").notNull(),
+    description: text("description"),
+    status: text("status").notNull().default("rascunho"),
+    createdBy: uuid("created_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    sentAt: timestamp("sent_at"),
+    decidedAt: timestamp("decided_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("deliverables_client_idx").on(t.clientId),
+    index("deliverables_status_idx").on(t.status),
+  ],
+);
+
+// Links do Google Drive com os criativos (decisão D5 — sem storage próprio).
+export const deliverableLinks = pgTable(
+  "deliverable_links",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    deliverableId: uuid("deliverable_id")
+      .notNull()
+      .references(() => deliverables.id, { onDelete: "cascade" }),
+    url: text("url").notNull(),
+    title: text("title"),
+  },
+  (t) => [index("deliverable_links_idx").on(t.deliverableId)],
+);
+
+/**
+ * Log IMUTÁVEL de decisões (requisito não-funcional §9). A imutabilidade é
+ * garantida no banco por um trigger que bloqueia UPDATE/DELETE (ver migração),
+ * não apenas na aplicação — nem o Admin consegue editar/apagar.
+ */
+export const approvalLog = pgTable(
+  "approval_log",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    deliverableId: uuid("deliverable_id")
+      .notNull()
+      .references(() => deliverables.id, { onDelete: "restrict" }),
+    // "aprovado" | "reprovado"
+    decision: text("decision").notNull(),
+    comment: text("comment"),
+    // Quem decidiu (snapshot do nome, além da fk, para preservar o histórico).
+    decidedByClientUserId: uuid("decided_by_client_user_id").references(
+      () => clientUsers.id,
+      { onDelete: "set null" },
+    ),
+    decidedByName: text("decided_by_name"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("approval_log_deliverable_idx").on(t.deliverableId)],
+);
+
+// Magic link de acesso do cliente ao portal (login sem senha — decisão D18).
+export const clientMagicLinks = pgTable(
+  "client_magic_links",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    clientUserId: uuid("client_user_id")
+      .notNull()
+      .references(() => clientUsers.id, { onDelete: "cascade" }),
+    token: text("token").notNull().unique(),
+    expiresAt: timestamp("expires_at").notNull(),
+    usedAt: timestamp("used_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("client_magic_links_user_idx").on(t.clientUserId)],
+);
+
+// Sessão do cliente no portal (isolada da sessão de colaborador).
+export const clientSessions = pgTable("client_sessions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  clientUserId: uuid("client_user_id")
+    .notNull()
+    .references(() => clientUsers.id, { onDelete: "cascade" }),
+  token: text("token").notNull().unique(),
+  expiresAt: timestamp("expires_at").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+// ---------------------------------------------------------------------------
 // Relations
 // ---------------------------------------------------------------------------
 
@@ -531,5 +638,42 @@ export const qualityAuditsRelations = relations(qualityAudits, ({ one }) => ({
   auditor: one(users, {
     fields: [qualityAudits.auditorId],
     references: [users.id],
+  }),
+}));
+
+export const deliverablesRelations = relations(
+  deliverables,
+  ({ one, many }) => ({
+    client: one(clients, {
+      fields: [deliverables.clientId],
+      references: [clients.id],
+    }),
+    task: one(tasks, {
+      fields: [deliverables.taskId],
+      references: [tasks.id],
+    }),
+    links: many(deliverableLinks),
+    log: many(approvalLog),
+  }),
+);
+
+export const deliverableLinksRelations = relations(
+  deliverableLinks,
+  ({ one }) => ({
+    deliverable: one(deliverables, {
+      fields: [deliverableLinks.deliverableId],
+      references: [deliverables.id],
+    }),
+  }),
+);
+
+export const approvalLogRelations = relations(approvalLog, ({ one }) => ({
+  deliverable: one(deliverables, {
+    fields: [approvalLog.deliverableId],
+    references: [deliverables.id],
+  }),
+  clientUser: one(clientUsers, {
+    fields: [approvalLog.decidedByClientUserId],
+    references: [clientUsers.id],
   }),
 }));

@@ -15,6 +15,10 @@ import {
   deleteTaskAction,
 } from "../actions";
 import { raiseSosAction } from "../sos-actions";
+import {
+  createDeliverableAction,
+  sendDeliverableAction,
+} from "../deliverable-actions";
 
 interface LinkRow {
   id: string;
@@ -30,6 +34,13 @@ interface SosRow {
   requesterName: string | null;
   resolverName: string | null;
   createdAt: string;
+}
+interface DeliverableRow {
+  id: string;
+  title: string;
+  description: string | null;
+  status: string;
+  links: { url: string; title: string | null }[];
 }
 interface ActivityRow {
   id: string;
@@ -48,6 +59,9 @@ const ACTION_LABELS: Record<string, string> = {
   acionou_sos: "acionou um SOS",
   resolveu_sos: "resolveu um SOS",
   auditou: "auditou a entrega",
+  enviou_aprovacao: "enviou para aprovação do cliente",
+  cliente_aprovou: "— cliente APROVOU",
+  cliente_reprovou: "— cliente REPROVOU",
 };
 
 export function TaskDetailClient({
@@ -63,6 +77,10 @@ export function TaskDetailClient({
   users,
   canMutate,
   sos,
+  hasClient,
+  canCreateDeliverable,
+  canSendDeliverable,
+  deliverables,
 }: {
   taskId: string;
   status: TaskStatus;
@@ -76,6 +94,10 @@ export function TaskDetailClient({
   users: TaskFormOption[];
   canMutate: boolean;
   sos: SosRow[];
+  hasClient: boolean;
+  canCreateDeliverable: boolean;
+  canSendDeliverable: boolean;
+  deliverables: DeliverableRow[];
 }) {
   const [editing, setEditing] = useState(false);
 
@@ -133,6 +155,14 @@ export function TaskDetailClient({
         />
 
         <LinksPanel taskId={taskId} links={links} canMutate={canMutate} />
+
+        <DeliverablesPanel
+          taskId={taskId}
+          deliverables={deliverables}
+          hasClient={hasClient}
+          canCreate={canCreateDeliverable}
+          canSend={canSendDeliverable}
+        />
 
         <SosPanel taskId={taskId} sos={sos} canRaise={canMutate} />
       </div>
@@ -384,6 +414,202 @@ function LinksPanel({
         </form>
       )}
       {error && <p className="mt-2 text-sm text-danger">{error}</p>}
+    </Card>
+  );
+}
+
+const DELIV_STATUS_META: Record<
+  string,
+  { label: string; color: "slate" | "amber" | "green" | "red" }
+> = {
+  rascunho: { label: "Rascunho", color: "slate" },
+  pendente: { label: "Aguardando cliente", color: "amber" },
+  aprovado: { label: "Aprovado", color: "green" },
+  reprovado: { label: "Reprovado", color: "red" },
+};
+
+function DeliverablesPanel({
+  taskId,
+  deliverables,
+  hasClient,
+  canCreate,
+  canSend,
+}: {
+  taskId: string;
+  deliverables: DeliverableRow[];
+  hasClient: boolean;
+  canCreate: boolean;
+  canSend: boolean;
+}) {
+  const [pending, startTransition] = useTransition();
+  const [open, setOpen] = useState(false);
+  const [links, setLinks] = useState<{ url: string; title: string }[]>([
+    { url: "", title: "" },
+  ]);
+  const [error, setError] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  function create(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setError(null);
+    setMsg(null);
+    const form = new FormData(e.currentTarget);
+    // Adiciona os links do estado
+    links.forEach((l) => {
+      if (l.url.trim()) {
+        form.append("linkUrl", l.url.trim());
+        form.append("linkTitle", l.title.trim());
+      }
+    });
+    const el = e.currentTarget;
+    startTransition(async () => {
+      const res = await createDeliverableAction(taskId, form);
+      if (!res.ok) setError(res.error ?? "Falha.");
+      else {
+        el.reset();
+        setLinks([{ url: "", title: "" }]);
+        setOpen(false);
+        setMsg(res.message ?? "Criado.");
+      }
+    });
+  }
+
+  function send(deliverableId: string) {
+    setError(null);
+    setMsg(null);
+    startTransition(async () => {
+      const res = await sendDeliverableAction(taskId, deliverableId);
+      if (!res.ok) setError(res.error ?? "Falha.");
+      else setMsg(res.message ?? "Enviado.");
+    });
+  }
+
+  return (
+    <Card className="p-6">
+      <div className="mb-1 flex items-center justify-between">
+        <h2 className="text-sm font-semibold text-ink-700">
+          Entregáveis do cliente ({deliverables.length})
+        </h2>
+        {canCreate && hasClient && !open && (
+          <Button size="sm" variant="secondary" onClick={() => setOpen(true)}>
+            Novo entregável
+          </Button>
+        )}
+      </div>
+      <p className="mb-3 text-xs text-ink-400">
+        O que vai para aprovação do cliente. Ele vê só título, descrição e os
+        links — nunca o processo interno.
+      </p>
+
+      {!hasClient && (
+        <p className="rounded-lg bg-ink-50 px-3 py-2 text-sm text-ink-500">
+          Esta tarefa não tem cliente. Defina um cliente para criar entregáveis.
+        </p>
+      )}
+
+      {deliverables.length > 0 && (
+        <ul className="mb-3 space-y-2">
+          {deliverables.map((d) => {
+            const meta = DELIV_STATUS_META[d.status] ?? DELIV_STATUS_META.rascunho;
+            const sendable = d.status === "rascunho" || d.status === "reprovado";
+            return (
+              <li key={d.id} className="rounded-lg border border-ink-100 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-medium text-ink-800">
+                    {d.title}
+                  </span>
+                  <Badge color={meta.color}>{meta.label}</Badge>
+                </div>
+                {d.description && (
+                  <p className="mt-1 text-sm text-ink-600">{d.description}</p>
+                )}
+                {d.links.length > 0 && (
+                  <ul className="mt-1 space-y-0.5">
+                    {d.links.map((l, i) => (
+                      <li key={i}>
+                        <a
+                          href={l.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-xs text-brand-600 hover:underline"
+                        >
+                          {l.title || l.url}
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {canSend && sendable && (
+                  <Button
+                    size="sm"
+                    className="mt-2"
+                    onClick={() => send(d.id)}
+                    disabled={pending}
+                  >
+                    Enviar para aprovação
+                  </Button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {open && canCreate && hasClient && (
+        <form onSubmit={create} className="space-y-2 border-t border-ink-100 pt-3">
+          <Input name="title" placeholder="Título para o cliente" required />
+          <textarea
+            name="description"
+            placeholder="Descrição (o que é, o que muda)"
+            className="min-h-16 w-full rounded-lg border border-ink-200 bg-white px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/25"
+          />
+          {links.map((l, i) => (
+            <div key={i} className="flex gap-2">
+              <Input
+                value={l.url}
+                onChange={(e) => {
+                  const next = [...links];
+                  next[i].url = e.target.value;
+                  setLinks(next);
+                }}
+                placeholder="Link do Google Drive"
+              />
+              <Input
+                value={l.title}
+                onChange={(e) => {
+                  const next = [...links];
+                  next[i].title = e.target.value;
+                  setLinks(next);
+                }}
+                placeholder="Rótulo"
+                className="w-32"
+              />
+            </div>
+          ))}
+          <button
+            type="button"
+            onClick={() => setLinks([...links, { url: "", title: "" }])}
+            className="text-xs text-brand-600 hover:underline"
+          >
+            + outro link
+          </button>
+          <div className="flex gap-2 pt-1">
+            <Button type="submit" size="sm" disabled={pending}>
+              Criar rascunho
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => setOpen(false)}
+            >
+              Cancelar
+            </Button>
+          </div>
+        </form>
+      )}
+      {error && <p className="mt-2 text-sm text-danger">{error}</p>}
+      {msg && <p className="mt-2 text-sm text-success">{msg}</p>}
     </Card>
   );
 }

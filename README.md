@@ -26,9 +26,19 @@ setor de Operações (substituto de Monday/Trello/ClickUp). Ver o
   de treinamento).
 - **Fase 3 — Dashboards gerenciais** (concluída): semáforo de saúde por
   cliente (regra D9) e dashboard agregado de gestão (CEO/COO) com drill-down.
+- **Fase 4 — Modo Cliente** (concluída): portal isolado (`/portal`) com login
+  por magic link, fila de aprovação de entregáveis, decisão com log imutável
+  (trigger no Postgres) e histórico.
 
-Próxima: Fase 4 — Modo Cliente (portal de aprovação + log imutável) ou
-Fase 5 — integrações Meta/Google Ads (APIs já aprovadas).
+Próxima: Fase 5 — integrações Meta/Google Ads (APIs já aprovadas) para dar vida
+aos dashboards de performance (interno e portal do cliente).
+
+## Ambientes
+
+- **Modo Interno** (`/`, `/tarefas`, `/clientes`, `/filas`, `/head`, `/gestao`,
+  `/admin`): colaboradores, login por e-mail/senha.
+- **Modo Cliente** (`/portal`): clientes, login por magic link. Isolado do
+  Modo Interno (sessão e proxy próprios).
 
 ## Setup de desenvolvimento
 

@@ -1,19 +1,37 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionCookie } from "better-auth/cookies";
+import { CLIENT_COOKIE } from "@/lib/client-cookie";
 
 /**
- * Protege o Modo Interno. Presença do cookie de sessão libera o acesso;
- * a validação forte da sessão e das permissões acontece nos Server
- * Components / actions (via getCurrentUser). Isto é apenas o primeiro gate,
- * barato, para redirecionar visitantes não autenticados ao login.
+ * Gate de primeiro nível para os dois ambientes isolados (seção 9 do PRD):
+ *  - Modo Cliente (/portal/*): exige o cookie de sessão de CLIENTE.
+ *  - Modo Interno (todo o resto): exige o cookie de sessão de COLABORADOR.
+ *
+ * A validação forte (sessão real + permissões/escopo) acontece nos Server
+ * Components/actions. Aqui só redirecionamos visitantes não autenticados,
+ * mantendo os dois mundos estritamente separados.
  */
-const PUBLIC_ROUTES = ["/login", "/convite"];
+const INTERNAL_PUBLIC = ["/login", "/convite"];
+const PORTAL_PUBLIC = ["/portal/login", "/portal/entrar"];
 
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
+  // ---- Modo Cliente ----
+  if (pathname === "/portal" || pathname.startsWith("/portal/")) {
+    if (PORTAL_PUBLIC.some((r) => pathname.startsWith(r))) {
+      return NextResponse.next();
+    }
+    const hasClient = request.cookies.get(CLIENT_COOKIE);
+    if (!hasClient) {
+      return NextResponse.redirect(new URL("/portal/login", request.url));
+    }
+    return NextResponse.next();
+  }
+
+  // ---- Modo Interno ----
   const isPublic =
-    PUBLIC_ROUTES.some((r) => pathname.startsWith(r)) ||
+    INTERNAL_PUBLIC.some((r) => pathname.startsWith(r)) ||
     pathname.startsWith("/api/auth");
   if (isPublic) return NextResponse.next();
 
@@ -29,5 +47,7 @@ export function proxy(request: NextRequest) {
 
 export const config = {
   // Aplica a tudo, exceto assets estáticos e a pasta public.
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)"],
+  matcher: [
+    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+  ],
 };

@@ -3,6 +3,10 @@ import Link from "next/link";
 import { getCurrentUser, can } from "@/lib/session";
 import { getTaskDetail } from "@/lib/task-service";
 import { listSosForTask } from "@/lib/head-service";
+import { listDeliverablesForTask } from "@/lib/deliverable-service";
+import { db } from "@/db";
+import { deliverableLinks } from "@/db/schema";
+import { inArray } from "drizzle-orm";
 import { listClients, listActiveUsers } from "@/lib/queries";
 import { Badge } from "@/components/ui";
 import { STATUS_META, AREA_META, RECURRENCE_META, isOverdue } from "@/lib/tasks";
@@ -40,11 +44,28 @@ export default async function TaskPage({
     full.createdBy === user.id ||
     can(user, "tarefas.editar");
 
-  const [clients, users, sos] = await Promise.all([
+  const [clients, users, sos, deliverables] = await Promise.all([
     listClients(),
     listActiveUsers(),
     listSosForTask(id),
+    listDeliverablesForTask(id),
   ]);
+
+  // Links dos entregáveis (para exibir na tarefa).
+  const delivIds = deliverables.map((d) => d.id);
+  const delivLinks =
+    delivIds.length > 0
+      ? await db
+          .select()
+          .from(deliverableLinks)
+          .where(inArray(deliverableLinks.deliverableId, delivIds))
+      : [];
+  const linksByDeliv = new Map<string, { url: string; title: string | null }[]>();
+  for (const l of delivLinks) {
+    const arr = linksByDeliv.get(l.deliverableId) ?? [];
+    arr.push({ url: l.url, title: l.title });
+    linksByDeliv.set(l.deliverableId, arr);
+  }
 
   const defaults: TaskDefaults = {
     title: full.title,
@@ -147,6 +168,16 @@ export default async function TaskPage({
           requesterName: s.requesterName,
           resolverName: s.resolverName,
           createdAt: s.createdAt.toISOString(),
+        }))}
+        hasClient={Boolean(full.clientId)}
+        canCreateDeliverable={can(user, "entregaveis.criar")}
+        canSendDeliverable={can(user, "entregaveis.enviar_cliente") || user.isAdmin}
+        deliverables={deliverables.map((d) => ({
+          id: d.id,
+          title: d.title,
+          description: d.description,
+          status: d.status,
+          links: linksByDeliv.get(d.id) ?? [],
         }))}
       />
     </div>

@@ -2,9 +2,10 @@
 
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
-import { clients } from "@/db/schema";
+import { clients, clientUsers } from "@/db/schema";
 import { requirePermission } from "@/lib/session";
-import { eq } from "drizzle-orm";
+import { sendClientMagicLink } from "@/lib/client-auth";
+import { eq, and } from "drizzle-orm";
 
 export type ClientActionResult = {
   ok: boolean;
@@ -66,4 +67,42 @@ export async function setClientActiveAction(
     .where(eq(clients.id, clientId));
   revalidatePath("/clientes");
   return { ok: true };
+}
+
+// --- Contatos do portal do cliente (Modo Cliente) ---
+
+export async function addClientContactAction(
+  clientId: string,
+  formData: FormData,
+): Promise<ClientActionResult> {
+  await requirePermission("clientes.editar");
+  const name = String(formData.get("name") ?? "").trim();
+  const email = String(formData.get("email") ?? "").trim().toLowerCase();
+  if (!name || !email) {
+    return { ok: false, error: "Nome e e-mail são obrigatórios." };
+  }
+
+  const existing = await db
+    .select({ id: clientUsers.id })
+    .from(clientUsers)
+    .where(and(eq(clientUsers.clientId, clientId), eq(clientUsers.email, email)))
+    .limit(1);
+  if (existing.length > 0) {
+    return { ok: false, error: "Já existe um contato com este e-mail." };
+  }
+
+  await db.insert(clientUsers).values({ clientId, name, email });
+  revalidatePath(`/clientes/${clientId}`);
+  return { ok: true, message: "Contato adicionado." };
+}
+
+export async function sendPortalAccessAction(
+  clientUserId: string,
+  clientId: string,
+): Promise<ClientActionResult> {
+  await requirePermission("clientes.editar");
+  const res = await sendClientMagicLink(clientUserId);
+  if (!res.ok) return { ok: false, error: res.error };
+  revalidatePath(`/clientes/${clientId}`);
+  return { ok: true, message: "Link de acesso enviado ao contato." };
 }
