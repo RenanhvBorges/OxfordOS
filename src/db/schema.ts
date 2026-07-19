@@ -1,0 +1,286 @@
+import {
+  pgTable,
+  text,
+  timestamp,
+  boolean,
+  uuid,
+  primaryKey,
+  uniqueIndex,
+  index,
+} from "drizzle-orm/pg-core";
+import { relations } from "drizzle-orm";
+
+/**
+ * OxfordOS — Schema Fase 0 (Fundação)
+ *
+ * Entidades: identidade (users/sessions/accounts/invitations),
+ * organização (roles, permissions e as tabelas de junção que tornam
+ * as permissões orientadas a dados — editáveis pelo Admin sem deploy),
+ * e clientes.
+ *
+ * As tabelas de autenticação seguem o contrato do Better Auth.
+ */
+
+// ---------------------------------------------------------------------------
+// Identidade / Autenticação (contrato Better Auth)
+// ---------------------------------------------------------------------------
+
+export const users = pgTable("users", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  email: text("email").notNull().unique(),
+  emailVerified: boolean("email_verified").notNull().default(false),
+  image: text("image"),
+  // Admin do sistema (CEO, fundadores, COO). Independente de cargo (decisão D8).
+  isAdmin: boolean("is_admin").notNull().default(false),
+  // Colaborador desativado perde acesso mas é preservado para auditoria.
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+export const sessions = pgTable("sessions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  token: text("token").notNull().unique(),
+  expiresAt: timestamp("expires_at").notNull(),
+  ipAddress: text("ip_address"),
+  userAgent: text("user_agent"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+export const accounts = pgTable("accounts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  accountId: text("account_id").notNull(),
+  providerId: text("provider_id").notNull(),
+  accessToken: text("access_token"),
+  refreshToken: text("refresh_token"),
+  idToken: text("id_token"),
+  accessTokenExpiresAt: timestamp("access_token_expires_at"),
+  refreshTokenExpiresAt: timestamp("refresh_token_expires_at"),
+  scope: text("scope"),
+  // Hash da senha (fluxo e-mail/senha para colaboradores).
+  password: text("password"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+export const verifications = pgTable("verifications", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  identifier: text("identifier").notNull(),
+  value: text("value").notNull(),
+  expiresAt: timestamp("expires_at").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+// Convites de colaboradores emitidos pelo Admin (seção 6.1 do PRD).
+export const invitations = pgTable(
+  "invitations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    email: text("email").notNull(),
+    name: text("name").notNull(),
+    token: text("token").notNull().unique(),
+    invitedBy: uuid("invited_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    // Cargos que serão atribuídos ao aceitar o convite (snapshot).
+    acceptedAt: timestamp("accepted_at"),
+    expiresAt: timestamp("expires_at").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("invitations_email_idx").on(t.email)],
+);
+
+// Cargos que o convidado receberá ao aceitar (Admin escolhe ao convidar — §6.1).
+export const invitationRoles = pgTable(
+  "invitation_roles",
+  {
+    invitationId: uuid("invitation_id")
+      .notNull()
+      .references(() => invitations.id, { onDelete: "cascade" }),
+    roleId: uuid("role_id")
+      .notNull()
+      .references(() => roles.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.invitationId, t.roleId] })],
+);
+
+// ---------------------------------------------------------------------------
+// Cargos e Permissões (orientadas a dados — requisito não-funcional §9)
+// ---------------------------------------------------------------------------
+
+// Macro-setores da Oxford, para agrupar cargos e organizar dashboards.
+export const sectorEnum = [
+  "c_level",
+  "operacoes",
+  "comercial",
+  "marketing",
+  "financeiro",
+] as const;
+
+export const roles = pgTable("roles", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  // Chave estável usada em código/seed (ex: "pm", "gestor_trafego").
+  key: text("key").notNull().unique(),
+  name: text("name").notNull(),
+  description: text("description"),
+  sector: text("sector").notNull(),
+  // Cargos de sistema não podem ser removidos pelo Admin (só ter permissões ajustadas).
+  isSystem: boolean("is_system").notNull().default(true),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+// Catálogo fechado de permissões, organizado por módulo (seção 7 do PRD).
+export const permissions = pgTable("permissions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  // Chave no formato "modulo.acao" (ex: "tarefas.criar", "cliente.aprovar_interno").
+  key: text("key").notNull().unique(),
+  module: text("module").notNull(),
+  description: text("description").notNull(),
+});
+
+// Colaborador pode acumular múltiplos cargos (seção 3.2). União das permissões.
+export const userRoles = pgTable(
+  "user_roles",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    roleId: uuid("role_id")
+      .notNull()
+      .references(() => roles.id, { onDelete: "cascade" }),
+    assignedBy: uuid("assigned_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    assignedAt: timestamp("assigned_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.roleId] })],
+);
+
+// Ligação cargo → permissão, editável pelo Admin pela UI (sem deploy).
+export const rolePermissions = pgTable(
+  "role_permissions",
+  {
+    roleId: uuid("role_id")
+      .notNull()
+      .references(() => roles.id, { onDelete: "cascade" }),
+    permissionId: uuid("permission_id")
+      .notNull()
+      .references(() => permissions.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.roleId, t.permissionId] })],
+);
+
+// ---------------------------------------------------------------------------
+// Clientes (1 cliente = 1 projeto — decisão D6/D7)
+// ---------------------------------------------------------------------------
+
+export const clients = pgTable(
+  "clients",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    company: text("company"),
+    // Contatos em texto livre no MVP (nome/telefone/e-mail do cliente).
+    contactName: text("contact_name"),
+    contactEmail: text("contact_email"),
+    contactPhone: text("contact_phone"),
+    // PM responsável pela conta.
+    pmId: uuid("pm_id").references(() => users.id, { onDelete: "set null" }),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [index("clients_pm_idx").on(t.pmId)],
+);
+
+// Acessos do cliente ao Modo Cliente (portal). Login por magic link (D18).
+export const clientUsers = pgTable(
+  "client_users",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    email: text("email").notNull(),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("client_users_email_idx").on(t.clientId, t.email)],
+);
+
+// ---------------------------------------------------------------------------
+// Relations
+// ---------------------------------------------------------------------------
+
+export const usersRelations = relations(users, ({ many }) => ({
+  userRoles: many(userRoles),
+  managedClients: many(clients),
+}));
+
+export const rolesRelations = relations(roles, ({ many }) => ({
+  userRoles: many(userRoles),
+  rolePermissions: many(rolePermissions),
+}));
+
+export const invitationsRelations = relations(invitations, ({ many }) => ({
+  invitationRoles: many(invitationRoles),
+}));
+
+export const invitationRolesRelations = relations(
+  invitationRoles,
+  ({ one }) => ({
+    invitation: one(invitations, {
+      fields: [invitationRoles.invitationId],
+      references: [invitations.id],
+    }),
+    role: one(roles, {
+      fields: [invitationRoles.roleId],
+      references: [roles.id],
+    }),
+  }),
+);
+
+export const permissionsRelations = relations(permissions, ({ many }) => ({
+  rolePermissions: many(rolePermissions),
+}));
+
+export const userRolesRelations = relations(userRoles, ({ one }) => ({
+  user: one(users, { fields: [userRoles.userId], references: [users.id] }),
+  role: one(roles, { fields: [userRoles.roleId], references: [roles.id] }),
+}));
+
+export const rolePermissionsRelations = relations(
+  rolePermissions,
+  ({ one }) => ({
+    role: one(roles, {
+      fields: [rolePermissions.roleId],
+      references: [roles.id],
+    }),
+    permission: one(permissions, {
+      fields: [rolePermissions.permissionId],
+      references: [permissions.id],
+    }),
+  }),
+);
+
+export const clientsRelations = relations(clients, ({ one, many }) => ({
+  pm: one(users, { fields: [clients.pmId], references: [users.id] }),
+  clientUsers: many(clientUsers),
+}));
+
+export const clientUsersRelations = relations(clientUsers, ({ one }) => ({
+  client: one(clients, {
+    fields: [clientUsers.clientId],
+    references: [clients.id],
+  }),
+}));

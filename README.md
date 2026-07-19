@@ -1,0 +1,77 @@
+# OxfordOS
+
+Sistema de gestão interna e portal de clientes da **Oxford Soluções Digitais**.
+
+O núcleo é uma ferramenta de gestão de tarefas, processos e projetos para o
+setor de Operações (substituto de Monday/Trello/ClickUp). Ver o
+[PRD](./docs/PRD.md) e o [Planejamento](./docs/PLANEJAMENTO.md).
+
+## Stack
+
+- **Next.js 16** (App Router) + TypeScript
+- **PostgreSQL** + **Drizzle ORM**
+- **Better Auth** (e-mail/senha, convites)
+- **Tailwind CSS**
+
+## Status
+
+**Fase 0 — Fundação** (concluída): autenticação de colaboradores por convite,
+cargos e permissões orientados a dados (editáveis pelo Admin), e cadastro de
+clientes. Próxima: Fase 1 — núcleo de gestão de tarefas (5W2H).
+
+## Setup de desenvolvimento
+
+Pré-requisitos: Node 20+, PostgreSQL 16.
+
+```bash
+# 1. Dependências
+npm install
+
+# 2. Variáveis de ambiente
+cp .env.example .env   # ajuste DATABASE_URL e os segredos
+
+# 3. Banco: aplica o schema e semeia cargos + permissões
+npm run db:migrate
+npm run db:seed
+
+# 4. Cria o primeiro admin (não há convite inicial sem um admin)
+npm run db:bootstrap-admin -- "Seu Nome" voce@oxford.com suaSenhaForte
+
+# 5. Sobe a aplicação
+npm run dev
+```
+
+Acesse http://localhost:3000 e entre com o admin criado no passo 4.
+
+### Scripts úteis
+
+| Script | Descrição |
+|---|---|
+| `npm run dev` | Servidor de desenvolvimento |
+| `npm run build` | Build de produção |
+| `npm run db:generate` | Gera migração a partir do schema |
+| `npm run db:migrate` | Aplica migrações |
+| `npm run db:seed` | Semeia cargos e permissões (idempotente) |
+| `npm run db:studio` | Drizzle Studio (inspeção do banco) |
+| `npm run db:bootstrap-admin` | Cria o primeiro admin |
+
+## Fluxo de convite (colaboradores)
+
+Não há auto-cadastro. O Admin convida (`/admin/usuarios`), o colaborador recebe
+um link, define a senha e ativa o acesso. Em desenvolvimento (sem provedor de
+e-mail), o link do convite é exibido no console e pode ser copiado direto pela
+tela de convites pendentes.
+
+## Estrutura
+
+```
+src/
+├── app/
+│   ├── (auth)/           # login e aceite de convite (público)
+│   └── (interno)/        # Modo Interno (protegido)
+│       ├── admin/        # gestão de usuários, cargos e permissões
+│       └── clientes/     # cadastro de clientes
+├── db/                   # schema, migrações, seed, bootstrap
+├── lib/                  # auth, sessão/permissões, rbac, queries
+└── components/           # primitivos de UI
+```

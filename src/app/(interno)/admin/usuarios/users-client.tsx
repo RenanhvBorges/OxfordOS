@@ -1,0 +1,310 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import { Button, Input, Label, Card, Badge } from "@/components/ui";
+import {
+  inviteCollaboratorAction,
+  setUserActiveAction,
+  updateUserRolesAction,
+} from "./actions";
+
+interface RoleOpt {
+  id: string;
+  key: string;
+  name: string;
+}
+interface Collaborator {
+  id: string;
+  name: string;
+  email: string;
+  isAdmin: boolean;
+  isActive: boolean;
+  roleKeys: string[];
+}
+interface PendingInvite {
+  id: string;
+  name: string;
+  email: string;
+  token: string;
+  expiresAt: string;
+}
+
+export function UsuariosClient({
+  collaborators,
+  pendingInvites,
+  roles,
+}: {
+  collaborators: Collaborator[];
+  pendingInvites: PendingInvite[];
+  roles: RoleOpt[];
+}) {
+  return (
+    <div className="space-y-8">
+      <InviteForm roles={roles} />
+      {pendingInvites.length > 0 && (
+        <PendingInvites invites={pendingInvites} />
+      )}
+      <CollaboratorList collaborators={collaborators} roles={roles} />
+    </div>
+  );
+}
+
+function Feedback({ msg }: { msg: { ok: boolean; text: string } | null }) {
+  if (!msg) return null;
+  return (
+    <p
+      className={`rounded-lg px-3 py-2 text-sm ${
+        msg.ok ? "bg-green-50 text-green-700" : "bg-red-50 text-red-700"
+      }`}
+    >
+      {msg.text}
+    </p>
+  );
+}
+
+function InviteForm({ roles }: { roles: RoleOpt[] }) {
+  const [pending, startTransition] = useTransition();
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+
+  function toggle(id: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+  }
+
+  function onSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = new FormData(e.currentTarget);
+    selected.forEach((id) => form.append("roleIds", id));
+    const el = e.currentTarget;
+    startTransition(async () => {
+      const res = await inviteCollaboratorAction(form);
+      setMsg({ ok: res.ok, text: res.error ?? res.message ?? "" });
+      if (res.ok) {
+        el.reset();
+        setSelected(new Set());
+      }
+    });
+  }
+
+  return (
+    <Card className="p-6">
+      <h2 className="mb-4 text-base font-semibold">Convidar colaborador</h2>
+      <form onSubmit={onSubmit} className="space-y-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div>
+            <Label htmlFor="name">Nome</Label>
+            <Input id="name" name="name" required placeholder="Nome completo" />
+          </div>
+          <div>
+            <Label htmlFor="email">E-mail</Label>
+            <Input
+              id="email"
+              name="email"
+              type="email"
+              required
+              placeholder="colaborador@oxford.com"
+            />
+          </div>
+        </div>
+        <div>
+          <Label>Cargos</Label>
+          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+            {roles.map((r) => (
+              <label
+                key={r.id}
+                className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-slate-50"
+              >
+                <input
+                  type="checkbox"
+                  checked={selected.has(r.id)}
+                  onChange={() => toggle(r.id)}
+                  className="h-4 w-4 rounded border-slate-300"
+                />
+                <span>{r.name}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+        <Feedback msg={msg} />
+        <Button type="submit" disabled={pending}>
+          {pending ? "Enviando…" : "Enviar convite"}
+        </Button>
+      </form>
+    </Card>
+  );
+}
+
+function PendingInvites({ invites }: { invites: PendingInvite[] }) {
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  return (
+    <Card className="p-6">
+      <h2 className="mb-4 text-base font-semibold">
+        Convites pendentes ({invites.length})
+      </h2>
+      <ul className="divide-y divide-slate-100">
+        {invites.map((inv) => (
+          <li key={inv.id} className="flex items-center justify-between py-2">
+            <div className="min-w-0">
+              <p className="truncate text-sm font-medium">{inv.name}</p>
+              <p className="truncate text-xs text-slate-500">{inv.email}</p>
+            </div>
+            <button
+              onClick={() =>
+                navigator.clipboard.writeText(`${origin}/convite/${inv.token}`)
+              }
+              className="shrink-0 rounded-md px-2 py-1 text-xs text-brand-600 hover:bg-brand-50"
+              title="Copiar link do convite"
+            >
+              Copiar link
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+function CollaboratorList({
+  collaborators,
+  roles,
+}: {
+  collaborators: Collaborator[];
+  roles: RoleOpt[];
+}) {
+  return (
+    <Card className="p-6">
+      <h2 className="mb-4 text-base font-semibold">
+        Colaboradores ({collaborators.length})
+      </h2>
+      {collaborators.length === 0 ? (
+        <p className="text-sm text-slate-500">
+          Nenhum colaborador ativou o acesso ainda.
+        </p>
+      ) : (
+        <ul className="divide-y divide-slate-100">
+          {collaborators.map((c) => (
+            <CollaboratorRow key={c.id} collaborator={c} roles={roles} />
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+function CollaboratorRow({
+  collaborator,
+  roles,
+}: {
+  collaborator: Collaborator;
+  roles: RoleOpt[];
+}) {
+  const [editing, setEditing] = useState(false);
+  const [pending, startTransition] = useTransition();
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(
+    () =>
+      new Set(
+        roles.filter((r) => collaborator.roleKeys.includes(r.key)).map((r) => r.id),
+      ),
+  );
+
+  function toggle(id: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+  }
+
+  function saveRoles() {
+    startTransition(async () => {
+      const res = await updateUserRolesAction(collaborator.id, [...selected]);
+      setMsg({ ok: res.ok, text: res.error ?? res.message ?? "" });
+      if (res.ok) setEditing(false);
+    });
+  }
+
+  function toggleActive() {
+    startTransition(async () => {
+      const res = await setUserActiveAction(
+        collaborator.id,
+        !collaborator.isActive,
+      );
+      if (!res.ok) setMsg({ ok: false, text: res.error ?? "" });
+    });
+  }
+
+  return (
+    <li className="py-3">
+      <div className="flex items-center justify-between gap-4">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <p className="truncate text-sm font-medium">{collaborator.name}</p>
+            {collaborator.isAdmin && <Badge color="brand">Admin</Badge>}
+            {!collaborator.isActive && <Badge color="red">Inativo</Badge>}
+          </div>
+          <p className="truncate text-xs text-slate-500">{collaborator.email}</p>
+          <div className="mt-1 flex flex-wrap gap-1">
+            {collaborator.roleKeys.length === 0 ? (
+              <span className="text-xs text-slate-400">Sem cargos</span>
+            ) : (
+              collaborator.roleKeys.map((k) => (
+                <Badge key={k} color="slate">
+                  {k}
+                </Badge>
+              ))
+            )}
+          </div>
+        </div>
+        <div className="flex shrink-0 gap-2">
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => setEditing((v) => !v)}
+          >
+            {editing ? "Cancelar" : "Cargos"}
+          </Button>
+          <Button
+            size="sm"
+            variant={collaborator.isActive ? "ghost" : "secondary"}
+            onClick={toggleActive}
+            disabled={pending}
+          >
+            {collaborator.isActive ? "Desativar" : "Reativar"}
+          </Button>
+        </div>
+      </div>
+
+      {editing && (
+        <div className="mt-3 rounded-lg border border-slate-200 p-3">
+          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+            {roles.map((r) => (
+              <label
+                key={r.id}
+                className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-slate-50"
+              >
+                <input
+                  type="checkbox"
+                  checked={selected.has(r.id)}
+                  onChange={() => toggle(r.id)}
+                  className="h-4 w-4 rounded border-slate-300"
+                />
+                <span>{r.name}</span>
+              </label>
+            ))}
+          </div>
+          <div className="mt-3 flex items-center gap-3">
+            <Button size="sm" onClick={saveRoles} disabled={pending}>
+              {pending ? "Salvando…" : "Salvar cargos"}
+            </Button>
+            <Feedback msg={msg} />
+          </div>
+        </div>
+      )}
+    </li>
+  );
+}

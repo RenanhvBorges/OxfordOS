@@ -34,7 +34,19 @@ O critério de priorização está explícito e será respeitado em toda decisã
 
 ## 2. Dúvidas abertas
 
-### 2.1 Críticas — bloqueiam a modelagem de dados (responder antes da Fase 1)
+> **✅ Decisões registradas em 19/07/2026 (respostas do Renan):**
+>
+> - **D1 — Subtarefas:** existem. Implementação com 1 nível (tarefa → subtarefas).
+> - **D2 — Status:** default aprovado. `A Fazer → Em Execução → [Em Aprovação Cliente] → Aprovada/Reprovada → Concluída` + `Bloqueada`, com flag "requer aprovação do cliente".
+> - **D3/D4 — Aprovação:** o cliente aprova somente **entregáveis** (entidade própria, que pode nascer do resultado de tarefas da equipe). Sem gate de aprovação interna obrigatório no MVP.
+> - **D5 — Mídia:** criativos/vídeos ficam no **Google Drive**; o autor cola o link do Drive no entregável para o cliente visualizar. **Sem storage próprio de mídia no MVP** (R2 removido da stack).
+> - **D6 — Recorrência:** default aprovado (instâncias atrasadas acumulam).
+> - **D7 — Cliente/Projeto:** 1 cliente = 1 projeto único, que engloba tarefas de tráfego, design, landing page, copy, criativos etc. (as áreas cruzam dentro do mesmo projeto).
+> - **D8 — Admin:** CEO, fundadores e COO são os admins (flag `is_admin` atribuída a esses usuários).
+>
+> **Pendente:** D9–D14 (respostas até as fases correspondentes) e **D12 (acesso às APIs Meta/Google — verificar com urgência)**.
+
+### 2.1 Críticas — ~~bloqueiam a modelagem de dados~~ ✅ RESPONDIDAS (ver decisões acima)
 
 | # | Dúvida | Impacto | Proposta de default (se não houver objeção) |
 |---|---|---|---|
@@ -82,7 +94,7 @@ Critérios: time pequeno, velocidade de entrega, um único codebase, ecossistema
 | ORM | **Drizzle ORM** | Type-safe, migrações versionadas, SQL transparente |
 | Auth | **Better Auth** (ou Auth.js) | E-mail/senha + convites para interno; magic link para clientes; controle total das sessões nos dois modos |
 | Jobs/recorrência | **Vercel Cron ou pg_cron** + tabela de agendamento | Motor de recorrência de tarefas e sync periódico das APIs de anúncio |
-| Storage de mídia | **Cloudflare R2** (S3-compatível) | Anexos de tarefas e criativos para aprovação; barato, sem custo de egress |
+| Storage de mídia | **Google Drive (links)** — decisão D5 | Mídias ficam no Drive da Oxford; o app armazena apenas os links. Sem storage próprio no MVP |
 | E-mail | **Resend** | Convites, notificações de aprovação, magic links |
 | Cache de métricas | Tabela Postgres com TTL (sync via cron) | Requisito não-funcional: dashboard não pode quebrar se a API externa falhar — servimos sempre o último snapshot + timestamp "atualizado em" |
 | Testes | Vitest + Playwright | Unidade para permissões/recorrência (lógica crítica); E2E para fluxos de aprovação |
@@ -116,15 +128,15 @@ tasks               (id, titulo, descricao,                    -- What
                      status, requer_aprovacao_cliente,
                      parent_task_id,                           -- subtarefas (D1)
                      recurrence_template_id)                   -- instância de recorrente
-task_attachments    (id, task_id, arquivo_url, tipo)
+task_links          (id, task_id, url, titulo)                 -- links (Google Drive etc.)
 task_activity       (id, task_id, user_id, acao, payload, timestamp)   -- trilha (D13)
 
 sos_requests        (id, task_id, operador_id, head_id, tema, descricao, status, timestamps)
 quality_audits      (id, task_id, head_id, avaliacao, observacoes)
 
-approvals           (id, task_id, client_id, titulo_cliente, descricao, status)
-approval_files      (id, approval_id, arquivo_url)
-approval_log        (id, approval_id, decisao, comentario, decidido_por, timestamp)
+deliverables        (id, client_id, task_id?, titulo_cliente, descricao, status)
+deliverable_links   (id, deliverable_id, url, titulo)          -- links do Google Drive
+approval_log        (id, deliverable_id, decisao, comentario, decidido_por, timestamp)
                     -- APPEND-ONLY: trigger bloqueia UPDATE/DELETE
 
 metric_snapshots    (id, client_id, plataforma, periodo, payload_jsonb, coletado_em)
@@ -137,16 +149,20 @@ notifications       (id, destinatario, tipo, referencia, lida, criado_em)
 
 Fases sequenciais; cada uma termina com algo usável. Estimativas em semanas de desenvolvimento efetivo, a calibrar com o time.
 
-### Fase 0 — Fundação (1–2 semanas)
-- Setup do repo: Next.js + TS + Tailwind + Drizzle + Postgres + CI (lint, typecheck, testes).
-- Autenticação interna: convite por e-mail, login, sessão.
-- CRUD de usuários, cargos e permissões (catálogo semeado + UI do Admin).
-- Cadastro de clientes (dados mínimos, PM responsável).
-- **Entrega: Admin cadastra colaboradores com cargos e clientes.**
+### Fase 0 — Fundação ✅ CONCLUÍDA
+- ✅ Setup do repo: Next.js 16 + TS + Tailwind + Drizzle + Postgres.
+- ✅ Autenticação interna (Better Auth): convite → aceite → login, sessão.
+- ✅ Cargos e permissões orientados a dados (24 permissões, 17 cargos semeados;
+  UI do Admin para editar permissões por cargo e atribuir cargos por usuário).
+- ✅ Promoção automática a admin por cargo (CEO/COO — decisão D8).
+- ✅ Cadastro de clientes (dados mínimos, PM responsável).
+- ✅ Verificado ponta a ponta (smoke tests Playwright: login, convite, aceite,
+  promoção a admin, criação de cliente, não-reuso de convite).
+- **Entrega: Admin cadastra colaboradores com cargos e clientes.** ✓
 
 ### Fase 1 — Núcleo: gestão de tarefas ⭐ (3–4 semanas)
 *É aqui que o produto vive ou morre — maior fatia de cuidado com UX.*
-- CRUD de tarefa 5W2H completo, com anexos e subtarefas (se D1 = sim).
+- CRUD de tarefa 5W2H completo, com links de mídia (Google Drive) e subtarefas (1 nível).
 - Máquina de estados de status (conforme D2).
 - Dashboard universal **"Minhas Tarefas"** (todo usuário, sempre).
 - Eixo Cliente/Projeto (visão PM) e eixo Área/Fila (visão operador).
@@ -167,7 +183,7 @@ Fases sequenciais; cada uma termina com algo usável. Estimativas em semanas de 
 
 ### Fase 4 — Modo Cliente (2–3 semanas)
 - Subdomínio isolado, auth por magic link, middleware próprio.
-- Fila de aprovações pendentes com visualização de criativos (imagem/vídeo).
+- Fila de aprovações pendentes com entregáveis e links de criativos no Google Drive (preview embutido quando possível).
 - Fluxo completo do §4.1: pronto para aprovação → notificação → decisão com comentário → log imutável → notificação ao CS → retorno ao operador se reprovado.
 - Histórico/log de decisões (leitura).
 - Dashboard de performance do cliente (inicialmente com dados do snapshot interno; ganha vida na Fase 5).

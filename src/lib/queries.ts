@@ -1,0 +1,103 @@
+import "server-only";
+import { db } from "@/db";
+import {
+  users,
+  roles,
+  userRoles,
+  permissions,
+  rolePermissions,
+  invitations,
+  clients,
+} from "@/db/schema";
+import { eq, desc, isNull, asc } from "drizzle-orm";
+
+// Consultas compartilhadas do Modo Interno (server-side).
+
+export async function listCollaborators() {
+  const rows = await db
+    .select()
+    .from(users)
+    .orderBy(desc(users.createdAt));
+
+  // Cargos de cada usuário (agregados em memória — volume pequeno no MVP).
+  const allUserRoles = await db
+    .select({
+      userId: userRoles.userId,
+      roleKey: roles.key,
+      roleName: roles.name,
+    })
+    .from(userRoles)
+    .innerJoin(roles, eq(userRoles.roleId, roles.id));
+
+  const rolesByUser = new Map<string, { key: string; name: string }[]>();
+  for (const r of allUserRoles) {
+    const arr = rolesByUser.get(r.userId) ?? [];
+    arr.push({ key: r.roleKey, name: r.roleName });
+    rolesByUser.set(r.userId, arr);
+  }
+
+  return rows.map((u) => ({
+    ...u,
+    roles: rolesByUser.get(u.id) ?? [],
+  }));
+}
+
+export async function listPendingInvitations() {
+  return db
+    .select()
+    .from(invitations)
+    .where(isNull(invitations.acceptedAt))
+    .orderBy(desc(invitations.createdAt));
+}
+
+export async function listRoles() {
+  return db.select().from(roles).orderBy(asc(roles.name));
+}
+
+export async function listPermissions() {
+  return db.select().from(permissions).orderBy(asc(permissions.key));
+}
+
+export async function listClients() {
+  const rows = await db
+    .select({
+      id: clients.id,
+      name: clients.name,
+      company: clients.company,
+      contactName: clients.contactName,
+      contactEmail: clients.contactEmail,
+      contactPhone: clients.contactPhone,
+      isActive: clients.isActive,
+      pmId: clients.pmId,
+      pmName: users.name,
+    })
+    .from(clients)
+    .leftJoin(users, eq(clients.pmId, users.id))
+    .orderBy(asc(clients.name));
+  return rows;
+}
+
+/** Colaboradores ativos elegíveis a PM responsável de um cliente. */
+export async function listActiveUsers() {
+  return db
+    .select({ id: users.id, name: users.name, email: users.email })
+    .from(users)
+    .where(eq(users.isActive, true))
+    .orderBy(asc(users.name));
+}
+
+export async function getRoleWithPermissions(roleId: string) {
+  const [role] = await db
+    .select()
+    .from(roles)
+    .where(eq(roles.id, roleId))
+    .limit(1);
+  if (!role) return null;
+
+  const perms = await db
+    .select({ permissionId: rolePermissions.permissionId })
+    .from(rolePermissions)
+    .where(eq(rolePermissions.roleId, roleId));
+
+  return { role, permissionIds: new Set(perms.map((p) => p.permissionId)) };
+}
