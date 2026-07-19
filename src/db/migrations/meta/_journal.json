@@ -36,6 +36,13 @@
       "when": 1784488927020,
       "tag": "0004_rich_magdalene",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1784490781929,
+      "tag": "0005_wakeful_jigsaw",
+      "breakpoints": true
     }
   ]
 }

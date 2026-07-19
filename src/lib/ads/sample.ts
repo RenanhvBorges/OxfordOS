@@ -1,0 +1,67 @@
+import type { AdsProvider, FetchParams, CampaignMetrics } from "./types";
+import { sumCampaigns } from "./types";
+import type { AdPlatform } from "@/db/schema";
+
+/**
+ * Provider de dados de EXEMPLO — determinístico a partir do id da conta.
+ * Permite ver os dashboards funcionando sem credenciais reais. Trocar por
+ * dados reais é só definir ADS_MODE=live e cadastrar as credenciais.
+ */
+function seededRandom(seed: number) {
+  let s = seed % 2147483647;
+  if (s <= 0) s += 2147483646;
+  return () => (s = (s * 16807) % 2147483647) / 2147483647;
+}
+
+function hash(str: string): number {
+  let h = 0;
+  for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) | 0;
+  return Math.abs(h);
+}
+
+const CAMPAIGN_NAMES: Record<AdPlatform, string[]> = {
+  meta_ads: [
+    "Captação — Público Frio",
+    "Remarketing — Visitantes 30d",
+    "Conversão — Lookalike 1%",
+  ],
+  google_ads: [
+    "Search — Marca",
+    "Search — Genéricas",
+    "Performance Max — Catálogo",
+  ],
+};
+
+export function makeSampleProvider(platform: AdPlatform): AdsProvider {
+  return {
+    platform,
+    async fetchMetrics({ externalAccountId, period }: FetchParams) {
+      const factor = period === "last_30d" ? 4.3 : 1;
+      const rnd = seededRandom(hash(externalAccountId + platform + period));
+      const names = CAMPAIGN_NAMES[platform];
+
+      const campaigns: CampaignMetrics[] = names.map((name, i) => {
+        const impressions = Math.round((8000 + rnd() * 40000) * factor);
+        const ctr = 0.008 + rnd() * 0.03;
+        const clicks = Math.round(impressions * ctr);
+        const cpc = 0.6 + rnd() * 2.4;
+        const spend = Math.round(clicks * cpc * 100) / 100;
+        const convRate = 0.03 + rnd() * 0.08;
+        const conversions = Math.round(clicks * convRate);
+        const ticket = 80 + rnd() * 220;
+        const revenue = Math.round(conversions * ticket * 100) / 100;
+        return {
+          campaignId: `${platform}-${i + 1}`,
+          campaignName: name,
+          spend,
+          impressions,
+          clicks,
+          conversions,
+          revenue,
+        };
+      });
+
+      return sumCampaigns(campaigns, "BRL");
+    },
+  };
+}

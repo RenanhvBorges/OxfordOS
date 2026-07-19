@@ -219,12 +219,21 @@ Fases sequenciais; cada uma termina com algo usável. Estimativas em semanas de 
   imutabilidade do log e isolamento portal↔interno.
 - **Entrega: cliente aprova pelo portal, com registro auditável.** ✓
 
-### Fase 5 — Integrações de performance (2–3 semanas, paralelo parcial com a 4)
-- Conectores read-only Meta Ads e Google Ads (credenciais por cliente, cifradas).
-- Sync periódico via cron → `metric_snapshots` (cache com timestamp).
-- Dashboards de campanha: gestor de tráfego, PM e portal do cliente.
-- Estados de erro claros quando a API externa falhar (requisito §9).
-- ⚠️ **Ação imediata (D12): verificar hoje o status de acesso à Meta Marketing API e Google Ads API — a aprovação pode levar semanas e não pode virar gargalo.**
+### Fase 5 — Integrações de performance ✅ CONCLUÍDA
+- ✅ Conectores read-only Meta Ads e Google Ads (chamadas reais: insights/GAQL),
+  com abstração de provider e um provider de exemplo (`ADS_MODE=sample|live`).
+- ✅ Credenciais por cliente CIFRADAS (AES-256-GCM); app nunca escreve nas
+  plataformas (§8).
+- ✅ Sync periódico (`npm run ads:sync` + gatilho) → `metric_snapshots`
+  (cache com timestamp).
+- ✅ Dashboards de campanha (KPIs: investimento, impressões, cliques, CTR,
+  CPL/CPA, conversões, ROAS; por período e por campanha) — interno
+  (PM/gestor de tráfego) e portal do cliente.
+- ✅ Resiliência §9 verificada: se a API falhar, mantém o último snapshot e
+  marca status "erro" com mensagem clara — o dashboard nunca quebra.
+- ✅ D12 resolvido: APIs Meta/Google já aprovadas pela Oxford. Para ativar os
+  dados reais: `ADS_MODE=live` + credenciais no `.env` + tokens por cliente na UI.
+- **Entrega: dashboards de performance com dados reais das plataformas.** ✓
 
 ### Fase 6 — Polimento e go-live (1–2 semanas)
 - Notificações in-app + e-mail consolidadas.

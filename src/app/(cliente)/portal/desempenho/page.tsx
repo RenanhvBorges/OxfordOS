@@ -1,10 +1,14 @@
 import { redirect } from "next/navigation";
 import { getCurrentClient } from "@/lib/client-auth";
+import { buildPerformanceBlocks } from "@/lib/metrics-service";
 import { Card } from "@/components/ui";
+import { PerformanceDashboard } from "@/components/performance-dashboard";
 
 export default async function PortalDesempenhoPage() {
   const client = await getCurrentClient();
   if (!client) redirect("/portal/login");
+
+  const blocks = await buildPerformanceBlocks(client.clientId);
 
   return (
     <div className="space-y-6">
@@ -18,12 +22,16 @@ export default async function PortalDesempenhoPage() {
         </p>
       </div>
 
-      <Card className="p-10 text-center">
-        <p className="text-sm text-ink-500">
-          Os indicadores de Meta Ads e Google Ads chegam em breve — assim que a
-          integração de dados for ativada para a sua conta.
-        </p>
-      </Card>
+      {blocks.length === 0 ? (
+        <Card className="p-10 text-center">
+          <p className="text-sm text-ink-500">
+            Os indicadores das suas campanhas aparecem aqui assim que a
+            integração for ativada para a sua conta.
+          </p>
+        </Card>
+      ) : (
+        <PerformanceDashboard blocks={blocks} />
+      )}
     </div>
   );
 }

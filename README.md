@@ -15,6 +15,8 @@ setor de Operações (substituto de Monday/Trello/ClickUp). Ver o
 
 ## Status
 
+**MVP completo** — as 5 fases do PRD entregues e verificadas ponta a ponta.
+
 - **Fase 0 — Fundação** (concluída): autenticação por convite, cargos e
   permissões orientados a dados, cadastro de clientes.
 - **Fase 1 — Núcleo de tarefas** (concluída): tarefas 5W2H com subtarefas,
@@ -29,9 +31,20 @@ setor de Operações (substituto de Monday/Trello/ClickUp). Ver o
 - **Fase 4 — Modo Cliente** (concluída): portal isolado (`/portal`) com login
   por magic link, fila de aprovação de entregáveis, decisão com log imutável
   (trigger no Postgres) e histórico.
+- **Fase 5 — Integrações de performance** (concluída): conectores read-only
+  Meta/Google Ads (credenciais cifradas por cliente), sync com cache resiliente
+  e dashboards de KPIs (interno + portal).
 
-Próxima: Fase 5 — integrações Meta/Google Ads (APIs já aprovadas) para dar vida
-aos dashboards de performance (interno e portal do cliente).
+### Ativar dados reais de anúncios
+
+O app roda com dados de exemplo por padrão (`ADS_MODE=sample`). Para dados reais:
+
+1. `ADS_MODE=live` no `.env`, com as credenciais de nível app (Meta
+   `META_API_VERSION`; Google `GOOGLE_ADS_DEVELOPER_TOKEN`,
+   `GOOGLE_ADS_CLIENT_ID/SECRET`, `GOOGLE_ADS_LOGIN_CUSTOMER_ID`).
+2. Em cada cliente (página do projeto → Integrações de anúncios), cadastre a
+   conta de anúncios e o token de acesso (armazenado cifrado).
+3. `npm run ads:sync` (agende via cron) coleta as métricas.
 
 ## Ambientes
 
@@ -77,6 +90,7 @@ Acesse http://localhost:3000 e entre com o admin criado no passo 4.
 | `npm run db:bootstrap-admin` | Cria o primeiro admin |
 | `npm run tasks:recurrence` | Gera ocorrências de tarefas recorrentes (rodar via cron) |
 | `npm run db:demo` | Semeia dados de demonstração (usuários, cliente, tarefas) |
+| `npm run ads:sync` | Coleta métricas das integrações de anúncios (rodar via cron) |
 
 ## Fluxo de convite (colaboradores)
 

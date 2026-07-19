@@ -7,6 +7,7 @@ import {
   primaryKey,
   uniqueIndex,
   index,
+  jsonb,
 } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
 
@@ -526,6 +527,67 @@ export const clientSessions = pgTable("client_sessions", {
 });
 
 // ---------------------------------------------------------------------------
+// Integrações de performance (Meta/Google Ads — seção 8 do PRD)
+// ---------------------------------------------------------------------------
+
+export const AD_PLATFORM = ["meta_ads", "google_ads"] as const;
+export type AdPlatform = (typeof AD_PLATFORM)[number];
+
+export const INTEGRATION_STATUS = ["ativa", "pausada", "erro"] as const;
+export type IntegrationStatus = (typeof INTEGRATION_STATUS)[number];
+
+// Configuração de API por cliente/plataforma. O app é somente-leitura (§8):
+// nunca escreve nas plataformas. Credenciais ficam CIFRADAS (AES-256-GCM).
+export const clientIntegrations = pgTable(
+  "client_integrations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    platform: text("platform").notNull(),
+    // Id da conta de anúncios na plataforma (ex: act_123 / customerId).
+    externalAccountId: text("external_account_id").notNull(),
+    // Credencial de acesso cifrada (token/refresh). Nunca em texto puro.
+    credentialCipher: text("credential_cipher"),
+    status: text("status").notNull().default("ativa"),
+    // Diagnóstico do último sync (erro legível, se houver).
+    lastError: text("last_error"),
+    lastSyncedAt: timestamp("last_synced_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("client_integration_uniq").on(t.clientId, t.platform),
+    index("client_integrations_client_idx").on(t.clientId),
+  ],
+);
+
+/**
+ * Snapshot de métricas coletadas (cache — requisito §9). O dashboard sempre
+ * serve o último snapshot + "atualizado em", nunca quebra se a API externa
+ * falhar. `payload` guarda os totais + o detalhe por campanha.
+ */
+export const metricSnapshots = pgTable(
+  "metric_snapshots",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    platform: text("platform").notNull(),
+    // Período coberto (ex: "last_30d", "last_7d").
+    period: text("period").notNull(),
+    payload: jsonb("payload").notNull(),
+    collectedAt: timestamp("collected_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("metric_snapshots_lookup_idx").on(t.clientId, t.platform, t.period),
+    index("metric_snapshots_collected_idx").on(t.collectedAt),
+  ],
+);
+
+// ---------------------------------------------------------------------------
 // Relations
 // ---------------------------------------------------------------------------
 
@@ -677,3 +739,23 @@ export const approvalLogRelations = relations(approvalLog, ({ one }) => ({
     references: [clientUsers.id],
   }),
 }));
+
+export const clientIntegrationsRelations = relations(
+  clientIntegrations,
+  ({ one }) => ({
+    client: one(clients, {
+      fields: [clientIntegrations.clientId],
+      references: [clients.id],
+    }),
+  }),
+);
+
+export const metricSnapshotsRelations = relations(
+  metricSnapshots,
+  ({ one }) => ({
+    client: one(clients, {
+      fields: [metricSnapshots.clientId],
+      references: [clients.id],
+    }),
+  }),
+);
