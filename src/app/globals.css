@@ -1,14 +1,87 @@
 @import "tailwindcss";
 
-@theme inline {
-  --font-sans: var(--font-sans);
-  --color-brand-50: #eef4ff;
-  --color-brand-100: #d9e6ff;
-  --color-brand-500: #2f5fd0;
-  --color-brand-600: #1f4bb8;
-  --color-brand-700: #183a91;
+/* =============================================================
+   OxfordOS — tokens da identidade visual da Oxford
+   (derivados de skills/oxford-design/colors_and_type.css)
+   ============================================================= */
+
+@theme {
+  /* Fontes */
+  --font-sans: var(--font-manrope), "Manrope", ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-prata), "Prata", Georgia, serif;
+
+  /* Oxford Blue (primária) */
+  --color-brand-50: #f2f4fb;
+  --color-brand-100: #e0e5f4;
+  --color-brand-300: #8093d0;
+  --color-brand-400: #4f66b8;
+  --color-brand-500: #263fa3;
+  --color-brand-600: #1f3589;
+  --color-brand-700: #182a6e;
+  --color-brand-800: #121f53;
+  --color-brand-900: #0b1538;
+
+  /* Terracotta (acento — números, CTAs, destaques) */
+  --color-accent-100: #fbe7de;
+  --color-accent-300: #ecab94;
+  --color-accent-500: #d97757;
+  --color-accent-600: #c46441;
+  --color-accent-700: #a6532f;
+
+  /* Cream / paper (fundos editoriais quentes) */
+  --color-cream: #f7f4ee;
+  --color-paper: #faf9f5;
+
+  /* Neutros frios (pareados ao azul) */
+  --color-ink-50: #f6f8fc;
+  --color-ink-100: #eef1f7;
+  --color-ink-200: #dee2ee;
+  --color-ink-300: #c0c6dc;
+  --color-ink-400: #98a0bc;
+  --color-ink-500: #6b7599;
+  --color-ink-600: #4a5378;
+  --color-ink-700: #2d3556;
+  --color-ink-800: #1e2540;
+  --color-ink-900: #14192b;
+  --color-ink-950: #0a0d1a;
+
+  /* Status semânticos */
+  --color-success: #1f8f5a;
+  --color-success-bg: #e3f5eb;
+  --color-warning: #b87a15;
+  --color-warning-bg: #fbf1d9;
+  --color-danger: #b1342c;
+  --color-danger-bg: #fbe4e2;
+
+  /* Raios */
+  --radius-sm: 4px;
+  --radius-DEFAULT: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+
+  /* Sombras (âmbar frio azulado) */
+  --shadow-xs: 0 1px 2px rgba(20, 25, 43, 0.05);
+  --shadow-sm: 0 2px 4px rgba(20, 25, 43, 0.06), 0 1px 2px rgba(20, 25, 43, 0.04);
+  --shadow-DEFAULT: 0 6px 16px -4px rgba(20, 25, 43, 0.1), 0 2px 4px rgba(20, 25, 43, 0.04);
+  --shadow-md: 0 14px 32px -8px rgba(20, 25, 43, 0.14), 0 4px 8px rgba(20, 25, 43, 0.05);
+  --shadow-brand: 0 18px 40px -14px rgba(38, 63, 163, 0.45);
+
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 html {
   color-scheme: light;
+}
+
+body {
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Eyebrow — o tratamento "SOLUÇÕES DIGITAIS" estendido a rótulos */
+.eyebrow {
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font-weight: 500;
 }

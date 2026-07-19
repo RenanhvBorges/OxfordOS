@@ -1,3 +1,4 @@
+import Image from "next/image";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/session";
 import { SideNav, type NavItem } from "@/components/nav";
@@ -23,33 +24,52 @@ export default async function InternoLayout({
     items.push({ href: "/admin", label: "Administração" });
   }
 
+  const initials = user.name
+    .split(" ")
+    .slice(0, 2)
+    .map((n) => n[0])
+    .join("")
+    .toUpperCase();
+
   return (
     <div className="flex min-h-screen">
-      <aside className="flex w-60 flex-col border-r border-slate-200 bg-white p-4">
-        <div className="mb-6 flex items-center gap-2 px-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 text-sm font-bold text-white">
-            O
-          </div>
-          <span className="font-semibold">OxfordOS</span>
+      {/* Sidebar — Oxford Blue full-bleed com logo branco */}
+      <aside className="flex w-64 flex-col bg-brand-500 p-5 text-white">
+        <div className="mb-8 px-1 pt-1">
+          <Image
+            src="/brand/logo-horizontal-white.png"
+            alt="Oxford Soluções Digitais"
+            width={200}
+            height={45}
+            priority
+            className="h-9 w-auto"
+          />
         </div>
-        <SideNav items={items} />
-        <div className="mt-auto border-t border-slate-200 pt-4">
-          <div className="mb-2 px-2">
-            <p className="truncate text-sm font-medium text-slate-800">
-              {user.name}
-            </p>
-            <p className="truncate text-xs text-slate-500">{user.email}</p>
-            {user.isAdmin && (
-              <Badge color="brand" className="mt-1">
-                Admin
-              </Badge>
-            )}
+
+        <SideNav items={items} variant="on-blue" />
+
+        <div className="mt-auto border-t border-white/15 pt-4">
+          <div className="mb-3 flex items-center gap-3 px-1">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/15 text-xs font-semibold">
+              {initials}
+            </div>
+            <div className="min-w-0">
+              <p className="truncate text-sm font-medium text-white">
+                {user.name}
+              </p>
+              <p className="truncate text-xs text-white/60">{user.email}</p>
+            </div>
           </div>
+          {user.isAdmin && (
+            <Badge className="mb-2 bg-white/15 text-white">Admin</Badge>
+          )}
           <LogoutButton />
         </div>
       </aside>
-      <main className="flex-1 overflow-auto">
-        <div className="mx-auto max-w-5xl p-8">{children}</div>
+
+      {/* Conteúdo */}
+      <main className="flex-1 overflow-auto bg-paper">
+        <div className="mx-auto max-w-5xl p-8 md:p-10">{children}</div>
       </main>
     </div>
   );

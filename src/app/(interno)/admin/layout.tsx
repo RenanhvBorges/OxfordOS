@@ -19,8 +19,11 @@ export default async function AdminLayout({
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold">Administração</h1>
-        <p className="text-sm text-slate-500">
+        <p className="eyebrow text-xs text-ink-400">Configuração</p>
+        <h1 className="mt-1 font-display text-4xl text-ink-950">
+          Administração
+        </h1>
+        <p className="mt-1 text-sm text-ink-500">
           Gestão de colaboradores, cargos e clientes da Oxford.
         </p>
       </div>

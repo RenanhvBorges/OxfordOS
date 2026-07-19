@@ -47,7 +47,7 @@ export function CargosClient({
             className={`block w-full rounded-lg px-3 py-2 text-left text-sm transition-colors ${
               r.id === selectedRoleId
                 ? "bg-brand-50 font-medium text-brand-700"
-                : "text-slate-600 hover:bg-slate-100"
+                : "text-ink-600 hover:bg-ink-100"
             }`}
           >
             {r.name}
@@ -124,29 +124,29 @@ function RoleEditor({
           <Badge color="slate">{role.sector}</Badge>
         </div>
         {role.description && (
-          <p className="mt-1 text-sm text-slate-500">{role.description}</p>
+          <p className="mt-1 text-sm text-ink-500">{role.description}</p>
         )}
       </div>
 
       <div className="space-y-5">
         {grouped.map(([mod, perms]) => (
           <div key={mod}>
-            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
+            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-400">
               {MODULE_LABELS[mod] ?? mod}
             </h3>
             <div className="space-y-1">
               {perms.map((p) => (
                 <label
                   key={p.id}
-                  className="flex cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 hover:bg-slate-50"
+                  className="flex cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 hover:bg-ink-50"
                 >
                   <input
                     type="checkbox"
                     checked={selected.has(p.id)}
                     onChange={() => toggle(p.id)}
-                    className="mt-0.5 h-4 w-4 rounded border-slate-300"
+                    className="mt-0.5 h-4 w-4 rounded border-ink-300"
                   />
-                  <span className="text-sm text-slate-700">{p.description}</span>
+                  <span className="text-sm text-ink-700">{p.description}</span>
                 </label>
               ))}
             </div>
@@ -154,7 +154,7 @@ function RoleEditor({
         ))}
       </div>
 
-      <div className="mt-6 flex items-center gap-3 border-t border-slate-100 pt-4">
+      <div className="mt-6 flex items-center gap-3 border-t border-ink-100 pt-4">
         <Button onClick={save} disabled={!dirty || pending}>
           {pending ? "Salvando…" : "Salvar permissões"}
         </Button>

@@ -11,7 +11,7 @@ export default async function ClientesPage() {
     return (
       <div>
         <h1 className="text-2xl font-semibold">Clientes</h1>
-        <p className="mt-2 text-sm text-slate-500">
+        <p className="mt-2 text-sm text-ink-500">
           Você não tem permissão para ver os clientes.
         </p>
       </div>

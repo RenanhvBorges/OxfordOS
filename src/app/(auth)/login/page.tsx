@@ -31,9 +31,9 @@ function LoginForm() {
   }
 
   return (
-    <Card className="p-6">
-      <h2 className="mb-1 text-lg font-semibold">Entrar</h2>
-      <p className="mb-5 text-sm text-slate-500">
+    <Card className="p-7">
+      <h2 className="mb-1 font-display text-3xl text-ink-950">Entrar</h2>
+      <p className="mb-6 text-sm text-ink-500">
         Acesse com seu e-mail corporativo.
       </p>
       {justActivated && (
@@ -80,7 +80,7 @@ function LoginForm() {
 
 export default function LoginPage() {
   return (
-    <Suspense fallback={<Card className="p-6 text-sm text-slate-500">Carregando…</Card>}>
+    <Suspense fallback={<Card className="p-6 text-sm text-ink-500">Carregando…</Card>}>
       <LoginForm />
     </Suspense>
   );

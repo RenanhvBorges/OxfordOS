@@ -12,9 +12,11 @@ export default async function AcceptInvitePage({
 
   if (!invite) {
     return (
-      <Card className="p-6 text-center">
-        <h2 className="mb-2 text-lg font-semibold">Convite inválido</h2>
-        <p className="text-sm text-slate-500">
+      <Card className="p-7 text-center">
+        <h2 className="mb-2 font-display text-2xl text-ink-950">
+          Convite inválido
+        </h2>
+        <p className="text-sm text-ink-500">
           Este convite não existe, já foi utilizado ou expirou. Peça um novo
           convite ao administrador.
         </p>
@@ -23,9 +25,11 @@ export default async function AcceptInvitePage({
   }
 
   return (
-    <Card className="p-6">
-      <h2 className="mb-1 text-lg font-semibold">Bem-vindo(a), {invite.name}!</h2>
-      <p className="mb-5 text-sm text-slate-500">
+    <Card className="p-7">
+      <h2 className="mb-1 font-display text-3xl text-ink-950">
+        Bem-vindo(a), {invite.name.split(" ")[0]}!
+      </h2>
+      <p className="mb-6 text-sm text-ink-500">
         Defina sua senha para ativar o acesso de <strong>{invite.email}</strong>.
       </p>
       <AcceptInviteForm token={token} />

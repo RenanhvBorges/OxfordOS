@@ -42,8 +42,9 @@ export function ClientesClient({
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-semibold">Clientes</h1>
-          <p className="text-sm text-slate-500">
+          <p className="eyebrow text-xs text-ink-400">Carteira</p>
+          <h1 className="mt-1 font-display text-4xl text-ink-950">Clientes</h1>
+          <p className="mt-1 text-sm text-ink-500">
             Cada cliente corresponde a um projeto único da Oxford.
           </p>
         </div>
@@ -63,11 +64,11 @@ export function ClientesClient({
           Carteira ({clients.length})
         </h2>
         {clients.length === 0 ? (
-          <p className="text-sm text-slate-500">
+          <p className="text-sm text-ink-500">
             Nenhum cliente cadastrado ainda.
           </p>
         ) : (
-          <ul className="divide-y divide-slate-100">
+          <ul className="divide-y divide-ink-100">
             {clients.map((c) => (
               <ClientRow
                 key={c.id}
@@ -149,7 +150,7 @@ function ClientFields({
             id="pmId"
             name="pmId"
             defaultValue={defaults?.pmId ?? ""}
-            className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30"
+            className="h-10 w-full rounded-lg border border-ink-300 bg-white px-3 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30"
           >
             <option value="">— Sem PM —</option>
             {pms.map((pm) => (
@@ -228,13 +229,13 @@ function ClientRow({
           <div className="flex items-center gap-2">
             <p className="truncate text-sm font-medium">{client.name}</p>
             {client.company && (
-              <span className="truncate text-xs text-slate-400">
+              <span className="truncate text-xs text-ink-400">
                 {client.company}
               </span>
             )}
             {!client.isActive && <Badge color="red">Inativo</Badge>}
           </div>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-ink-500">
             PM: {client.pmName ?? "— sem PM —"}
             {client.contactEmail ? ` · ${client.contactEmail}` : ""}
           </p>
@@ -263,7 +264,7 @@ function ClientRow({
       {editing && canEdit && (
         <form
           onSubmit={onSubmit}
-          className="mt-3 space-y-4 rounded-lg border border-slate-200 p-4"
+          className="mt-3 space-y-4 rounded-lg border border-ink-200 p-4"
         >
           <ClientFields defaults={client} pms={pms} />
           <Feedback msg={msg} />

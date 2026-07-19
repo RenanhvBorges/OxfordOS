@@ -116,13 +116,13 @@ function InviteForm({ roles }: { roles: RoleOpt[] }) {
             {roles.map((r) => (
               <label
                 key={r.id}
-                className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-slate-50"
+                className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-ink-50"
               >
                 <input
                   type="checkbox"
                   checked={selected.has(r.id)}
                   onChange={() => toggle(r.id)}
-                  className="h-4 w-4 rounded border-slate-300"
+                  className="h-4 w-4 rounded border-ink-300"
                 />
                 <span>{r.name}</span>
               </label>
@@ -145,12 +145,12 @@ function PendingInvites({ invites }: { invites: PendingInvite[] }) {
       <h2 className="mb-4 text-base font-semibold">
         Convites pendentes ({invites.length})
       </h2>
-      <ul className="divide-y divide-slate-100">
+      <ul className="divide-y divide-ink-100">
         {invites.map((inv) => (
           <li key={inv.id} className="flex items-center justify-between py-2">
             <div className="min-w-0">
               <p className="truncate text-sm font-medium">{inv.name}</p>
-              <p className="truncate text-xs text-slate-500">{inv.email}</p>
+              <p className="truncate text-xs text-ink-500">{inv.email}</p>
             </div>
             <button
               onClick={() =>
@@ -181,11 +181,11 @@ function CollaboratorList({
         Colaboradores ({collaborators.length})
       </h2>
       {collaborators.length === 0 ? (
-        <p className="text-sm text-slate-500">
+        <p className="text-sm text-ink-500">
           Nenhum colaborador ativou o acesso ainda.
         </p>
       ) : (
-        <ul className="divide-y divide-slate-100">
+        <ul className="divide-y divide-ink-100">
           {collaborators.map((c) => (
             <CollaboratorRow key={c.id} collaborator={c} roles={roles} />
           ))}
@@ -247,10 +247,10 @@ function CollaboratorRow({
             {collaborator.isAdmin && <Badge color="brand">Admin</Badge>}
             {!collaborator.isActive && <Badge color="red">Inativo</Badge>}
           </div>
-          <p className="truncate text-xs text-slate-500">{collaborator.email}</p>
+          <p className="truncate text-xs text-ink-500">{collaborator.email}</p>
           <div className="mt-1 flex flex-wrap gap-1">
             {collaborator.roleKeys.length === 0 ? (
-              <span className="text-xs text-slate-400">Sem cargos</span>
+              <span className="text-xs text-ink-400">Sem cargos</span>
             ) : (
               collaborator.roleKeys.map((k) => (
                 <Badge key={k} color="slate">
@@ -280,18 +280,18 @@ function CollaboratorRow({
       </div>
 
       {editing && (
-        <div className="mt-3 rounded-lg border border-slate-200 p-3">
+        <div className="mt-3 rounded-lg border border-ink-200 p-3">
           <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
             {roles.map((r) => (
               <label
                 key={r.id}
-                className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-slate-50"
+                className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-ink-50"
               >
                 <input
                   type="checkbox"
                   checked={selected.has(r.id)}
                   onChange={() => toggle(r.id)}
-                  className="h-4 w-4 rounded border-slate-300"
+                  className="h-4 w-4 rounded border-ink-300"
                 />
                 <span>{r.name}</span>
               </label>
