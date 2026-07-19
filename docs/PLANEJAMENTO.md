@@ -190,10 +190,17 @@ Fases sequenciais; cada uma termina com algo usável. Estimativas em semanas de 
   do PM) é entregue na Fase 3 (dashboards).
 - **Entrega: cada cargo vê exatamente o que a tabela do PRD define.** ✓
 
-### Fase 3 — Dashboards gerenciais (1–2 semanas)
-- Semáforo verde/amarelo/vermelho por cliente/setor (regra D9).
-- Dashboard CEO (todas as abas por macro-setor), COO (carteira de operações), C-levels setoriais.
-- **Entrega: gestão acompanha resultado sem microgerenciar.**
+### Fase 3 — Dashboards gerenciais ✅ CONCLUÍDA
+- ✅ Semáforo verde/amarelo/vermelho por cliente (regra D9 aprovada): vermelho
+  = atraso ≥ 3 dias ou aprovação parada > 5 dias; amarelo = atraso < 3 dias;
+  verde = sem atrasos.
+- ✅ Dashboard `/gestao` (CEO/COO/admin): tiles de resumo da carteira +
+  lista de clientes com semáforo, ordenada por severidade, com drill-down
+  deliberado ao projeto (anti-microgerenciamento).
+- ✅ C-levels setoriais (só `gestao.ver_setor`): placeholder — sem carteira
+  operacional no MVP. Nav e acesso escopados por permissão.
+- ✅ Verificado (semáforo reflete atrasos; designer sem gestão é bloqueado).
+- **Entrega: gestão acompanha resultado sem microgerenciar.** ✓
 
 ### Fase 4 — Modo Cliente (2–3 semanas)
 - Subdomínio isolado, auth por magic link, middleware próprio.

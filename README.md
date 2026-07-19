@@ -24,9 +24,11 @@ setor de Operações (substituto de Monday/Trello/ClickUp). Ver o
 - **Fase 2 — Hierarquia e Head** (concluída): visibilidade escopada por cargo
   (filas e clientes), sistema Head (SOS, auditoria por amostragem, indicadores
   de treinamento).
+- **Fase 3 — Dashboards gerenciais** (concluída): semáforo de saúde por
+  cliente (regra D9) e dashboard agregado de gestão (CEO/COO) com drill-down.
 
-Próxima: Fase 3 — dashboards gerenciais (semáforo) ou Fase 5 — integrações
-Meta/Google Ads (APIs já aprovadas).
+Próxima: Fase 4 — Modo Cliente (portal de aprovação + log imutável) ou
+Fase 5 — integrações Meta/Google Ads (APIs já aprovadas).
 
 ## Setup de desenvolvimento
 

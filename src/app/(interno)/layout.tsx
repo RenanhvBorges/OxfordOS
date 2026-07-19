@@ -21,6 +21,14 @@ export default async function InternoLayout({
     { href: "/", label: "Minhas Tarefas" },
     { href: "/filas", label: "Filas por área" },
   ];
+  if (
+    user.isAdmin ||
+    user.permissions.has("gestao.ver_empresa") ||
+    user.permissions.has("gestao.ver_setor") ||
+    user.permissions.has("tarefas.ver_todas")
+  ) {
+    items.push({ href: "/gestao", label: "Dashboard" });
+  }
   if (user.isAdmin || user.permissions.has("clientes.ver")) {
     items.push({ href: "/clientes", label: "Clientes" });
   }
