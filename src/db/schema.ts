@@ -219,12 +219,155 @@ export const clientUsers = pgTable(
 );
 
 // ---------------------------------------------------------------------------
+// Tarefas (núcleo — método 5W2H). Ver seção 5 do PRD.
+// ---------------------------------------------------------------------------
+
+/**
+ * Status da tarefa (decisão D2). Nem toda tarefa passa por aprovação de
+ * cliente — o gate depende da flag `requerAprovacaoCliente`.
+ *   a_fazer → em_execucao → [em_aprovacao_cliente → aprovada|reprovada] → concluida
+ *   bloqueada: estado paralelo, acionado por SOS/impedimento.
+ */
+export const TASK_STATUS = [
+  "a_fazer",
+  "em_execucao",
+  "em_aprovacao_cliente",
+  "aprovada",
+  "reprovada",
+  "concluida",
+  "bloqueada",
+] as const;
+export type TaskStatus = (typeof TASK_STATUS)[number];
+
+// Áreas/filas de trabalho (o eixo do operador). Um projeto de cliente cruza
+// várias áreas (decisão D7).
+export const TASK_AREA = [
+  "trafego",
+  "design",
+  "edicao",
+  "copy",
+  "landing_page",
+  "ia",
+  "geral",
+] as const;
+export type TaskArea = (typeof TASK_AREA)[number];
+
+// Recorrência no campo When (decisão D6). Instâncias atrasadas acumulam.
+export const RECURRENCE = [
+  "nenhuma",
+  "diaria",
+  "semanal",
+  "quinzenal",
+  "mensal",
+] as const;
+export type Recurrence = (typeof RECURRENCE)[number];
+
+export const tasks = pgTable(
+  "tasks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+
+    // What — o quê
+    title: text("title").notNull(),
+    description: text("description"),
+
+    // Why — por quê
+    objective: text("objective"),
+
+    // Who — quem (responsável + criador registrado automaticamente)
+    assigneeId: uuid("assignee_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdBy: uuid("created_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
+
+    // Where — onde (cliente/projeto + área + plataforma)
+    clientId: uuid("client_id").references(() => clients.id, {
+      onDelete: "set null",
+    }),
+    area: text("area").notNull().default("geral"),
+    platform: text("platform"),
+
+    // When — quando (prazo + recorrência)
+    dueDate: timestamp("due_date"),
+    recurrence: text("recurrence").notNull().default("nenhuma"),
+    // Liga instâncias geradas à tarefa-modelo recorrente.
+    recurrenceParentId: uuid("recurrence_parent_id"),
+
+    // How — como (briefing de execução)
+    briefing: text("briefing"),
+
+    // How much — quanto (verba opcional; financeiro pleno fora do MVP)
+    budget: text("budget"),
+
+    // Estado
+    status: text("status").notNull().default("a_fazer"),
+    requiresClientApproval: boolean("requires_client_approval")
+      .notNull()
+      .default(false),
+
+    // Subtarefas — 1 nível (decisão D1)
+    parentTaskId: uuid("parent_task_id"),
+
+    completedAt: timestamp("completed_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("tasks_assignee_idx").on(t.assigneeId),
+    index("tasks_client_idx").on(t.clientId),
+    index("tasks_status_idx").on(t.status),
+    index("tasks_parent_idx").on(t.parentTaskId),
+  ],
+);
+
+// Links de mídia/referência (Google Drive etc. — decisão D5). Sem storage próprio.
+export const taskLinks = pgTable(
+  "task_links",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    url: text("url").notNull(),
+    title: text("title"),
+    createdBy: uuid("created_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("task_links_task_idx").on(t.taskId)],
+);
+
+// Trilha de atividade por tarefa (auditoria — decisão D13).
+export const taskActivity = pgTable(
+  "task_activity",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    // Ex: "criou", "mudou_status", "atribuiu", "adicionou_link", "comentou".
+    action: text("action").notNull(),
+    // Detalhe legível (ex: "de A Fazer para Em Execução").
+    detail: text("detail"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("task_activity_task_idx").on(t.taskId)],
+);
+
+// ---------------------------------------------------------------------------
 // Relations
 // ---------------------------------------------------------------------------
 
 export const usersRelations = relations(users, ({ many }) => ({
   userRoles: many(userRoles),
   managedClients: many(clients),
+  assignedTasks: many(tasks),
 }));
 
 export const rolesRelations = relations(roles, ({ many }) => ({
@@ -283,4 +426,36 @@ export const clientUsersRelations = relations(clientUsers, ({ one }) => ({
     fields: [clientUsers.clientId],
     references: [clients.id],
   }),
+}));
+
+export const tasksRelations = relations(tasks, ({ one, many }) => ({
+  assignee: one(users, {
+    fields: [tasks.assigneeId],
+    references: [users.id],
+  }),
+  creator: one(users, {
+    fields: [tasks.createdBy],
+    references: [users.id],
+  }),
+  client: one(clients, {
+    fields: [tasks.clientId],
+    references: [clients.id],
+  }),
+  parent: one(tasks, {
+    fields: [tasks.parentTaskId],
+    references: [tasks.id],
+    relationName: "subtasks",
+  }),
+  subtasks: many(tasks, { relationName: "subtasks" }),
+  links: many(taskLinks),
+  activity: many(taskActivity),
+}));
+
+export const taskLinksRelations = relations(taskLinks, ({ one }) => ({
+  task: one(tasks, { fields: [taskLinks.taskId], references: [tasks.id] }),
+}));
+
+export const taskActivityRelations = relations(taskActivity, ({ one }) => ({
+  task: one(tasks, { fields: [taskActivity.taskId], references: [tasks.id] }),
+  user: one(users, { fields: [taskActivity.userId], references: [users.id] }),
 }));

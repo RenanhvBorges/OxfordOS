@@ -160,15 +160,19 @@ Fases sequenciais; cada uma termina com algo usável. Estimativas em semanas de 
   promoção a admin, criação de cliente, não-reuso de convite).
 - **Entrega: Admin cadastra colaboradores com cargos e clientes.** ✓
 
-### Fase 1 — Núcleo: gestão de tarefas ⭐ (3–4 semanas)
+### Fase 1 — Núcleo: gestão de tarefas ⭐ ✅ CONCLUÍDA
 *É aqui que o produto vive ou morre — maior fatia de cuidado com UX.*
-- CRUD de tarefa 5W2H completo, com links de mídia (Google Drive) e subtarefas (1 nível).
-- Máquina de estados de status (conforme D2).
-- Dashboard universal **"Minhas Tarefas"** (todo usuário, sempre).
-- Eixo Cliente/Projeto (visão PM) e eixo Área/Fila (visão operador).
-- Motor de recorrência no campo When (diária/semanal/mensal).
-- Trilha de atividade por tarefa.
-- **Entrega: Operações abandona ClickUp/Trello no dia a dia.**
+- ✅ CRUD de tarefa 5W2H completo, com links de mídia (Google Drive) e subtarefas (1 nível).
+- ✅ Máquina de estados de status (D2) com transições validadas no servidor.
+- ✅ Dashboard universal **"Minhas Tarefas"** agrupado por status.
+- ✅ Eixo Cliente/Projeto (`/clientes/[id]`, agrupado por área) e eixo Área/Fila (`/filas`).
+- ✅ Motor de recorrência no campo When (diária/semanal/quinzenal/mensal),
+  com backfill de instâncias atrasadas (D6) — via `npm run tasks:recurrence`
+  ou gatilho manual do admin.
+- ✅ Trilha de atividade por tarefa (criou/editou/mudou status/links).
+- ✅ Verificado ponta a ponta (Playwright: criar, mudar status, subtarefa,
+  link, editar; recorrência testada com backfill e idempotência).
+- **Entrega: Operações abandona ClickUp/Trello no dia a dia.** ✓
 
 ### Fase 2 — Hierarquia e visibilidade (2 semanas)
 - Aplicação das regras de visibilidade por cargo (tabela §3.3 do PRD).

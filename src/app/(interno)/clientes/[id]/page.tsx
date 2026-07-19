@@ -1,0 +1,101 @@
+import Link from "next/link";
+import { notFound, redirect } from "next/navigation";
+import { db } from "@/db";
+import { clients, users } from "@/db/schema";
+import { eq } from "drizzle-orm";
+import { getCurrentUser, can } from "@/lib/session";
+import { listTasksByClient } from "@/lib/task-service";
+import { TaskCard, type TaskCardData } from "@/components/task-card";
+import { Button, Card, Badge } from "@/components/ui";
+import { AREA_META } from "@/lib/tasks";
+import type { TaskArea } from "@/db/schema";
+
+export default async function ClientProjectPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = await params;
+  const user = await getCurrentUser();
+  if (!user) redirect("/login");
+  if (!can(user, "clientes.ver")) redirect("/");
+
+  const [client] = await db
+    .select({
+      id: clients.id,
+      name: clients.name,
+      company: clients.company,
+      isActive: clients.isActive,
+      pmName: users.name,
+    })
+    .from(clients)
+    .leftJoin(users, eq(clients.pmId, users.id))
+    .where(eq(clients.id, id))
+    .limit(1);
+  if (!client) notFound();
+
+  const tasks = (await listTasksByClient(id)) as unknown as TaskCardData[];
+
+  // Agrupa por área (o projeto do cliente cruza áreas — D7).
+  const byArea = new Map<string, TaskCardData[]>();
+  for (const t of tasks) {
+    if (!byArea.has(t.area)) byArea.set(t.area, []);
+    byArea.get(t.area)!.push(t);
+  }
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <Link href="/clientes" className="text-sm text-brand-600 hover:underline">
+          ← Clientes
+        </Link>
+        <div className="mt-2 flex items-end justify-between">
+          <div>
+            <p className="eyebrow text-xs text-ink-400">Projeto</p>
+            <h1 className="mt-1 font-display text-4xl text-ink-950">
+              {client.name}
+            </h1>
+            <p className="mt-1 text-sm text-ink-500">
+              {client.company ? `${client.company} · ` : ""}
+              PM: {client.pmName ?? "— sem PM —"}
+              {!client.isActive && " · inativo"}
+            </p>
+          </div>
+          {can(user, "tarefas.criar") && (
+            <Link href={`/tarefas/nova?clientId=${client.id}`}>
+              <Button>Nova tarefa</Button>
+            </Link>
+          )}
+        </div>
+      </div>
+
+      {tasks.length === 0 ? (
+        <Card className="p-10 text-center">
+          <p className="text-sm text-ink-500">
+            Nenhuma tarefa para este cliente ainda.
+          </p>
+        </Card>
+      ) : (
+        <div className="space-y-6">
+          {[...byArea.keys()].map((area) => (
+            <section key={area}>
+              <div className="mb-2 flex items-center gap-2">
+                <h2 className="text-sm font-semibold text-ink-700">
+                  {AREA_META[area as TaskArea]?.label ?? area}
+                </h2>
+                <span className="text-xs text-ink-400">
+                  {byArea.get(area)!.length}
+                </span>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {byArea.get(area)!.map((t) => (
+                  <TaskCard key={t.id} task={t} showAssignee />
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

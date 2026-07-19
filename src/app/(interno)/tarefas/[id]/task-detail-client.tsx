@@ -1,0 +1,410 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import Link from "next/link";
+import { Button, Input, Card, Badge } from "@/components/ui";
+import { TaskForm, type TaskDefaults, type TaskFormOption } from "@/components/task-form";
+import { TaskCard, type TaskCardData } from "@/components/task-card";
+import { STATUS_META, AREA_META, allowedTransitions } from "@/lib/tasks";
+import type { TaskStatus, TaskArea } from "@/db/schema";
+import {
+  changeStatusAction,
+  addLinkAction,
+  removeLinkAction,
+  createTaskAction,
+  deleteTaskAction,
+} from "../actions";
+
+interface LinkRow {
+  id: string;
+  url: string;
+  title: string | null;
+}
+interface ActivityRow {
+  id: string;
+  action: string;
+  detail: string | null;
+  createdAt: string;
+  userName: string | null;
+}
+
+const ACTION_LABELS: Record<string, string> = {
+  criou: "criou a tarefa",
+  editou: "editou a tarefa",
+  mudou_status: "mudou o status",
+  adicionou_link: "adicionou um link",
+  removeu_link: "removeu um link",
+};
+
+export function TaskDetailClient({
+  taskId,
+  status,
+  requiresClientApproval,
+  defaults,
+  detailFields,
+  subtasks,
+  links,
+  activity,
+  clients,
+  users,
+  canMutate,
+}: {
+  taskId: string;
+  status: TaskStatus;
+  requiresClientApproval: boolean;
+  defaults: TaskDefaults;
+  detailFields: { label: string; value: string | null }[];
+  subtasks: TaskCardData[];
+  links: LinkRow[];
+  activity: ActivityRow[];
+  clients: TaskFormOption[];
+  users: TaskFormOption[];
+  canMutate: boolean;
+}) {
+  const [editing, setEditing] = useState(false);
+
+  if (editing) {
+    return (
+      <div className="space-y-4">
+        <button
+          onClick={() => setEditing(false)}
+          className="text-sm text-brand-600 hover:underline"
+        >
+          ← Voltar ao detalhe
+        </button>
+        <TaskForm
+          mode="edit"
+          taskId={taskId}
+          defaults={defaults}
+          clients={clients}
+          users={users}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
+      {/* Coluna principal */}
+      <div className="space-y-6">
+        <Card className="p-6">
+          <div className="mb-4 flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-ink-700">Detalhes (5W2H)</h2>
+            {canMutate && (
+              <Button size="sm" variant="secondary" onClick={() => setEditing(true)}>
+                Editar
+              </Button>
+            )}
+          </div>
+          <dl className="space-y-3">
+            {detailFields.map((f) => (
+              <div key={f.label} className="grid grid-cols-[110px_1fr] gap-3">
+                <dt className="text-xs font-medium uppercase tracking-wide text-ink-400">
+                  {f.label}
+                </dt>
+                <dd className="text-sm text-ink-800">
+                  {f.value || <span className="text-ink-300">—</span>}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </Card>
+
+        <SubtasksPanel
+          parentId={taskId}
+          subtasks={subtasks}
+          canMutate={canMutate}
+        />
+
+        <LinksPanel taskId={taskId} links={links} canMutate={canMutate} />
+      </div>
+
+      {/* Coluna lateral */}
+      <div className="space-y-6">
+        <StatusControl
+          taskId={taskId}
+          status={status}
+          requiresClientApproval={requiresClientApproval}
+          canMutate={canMutate}
+        />
+
+        <Card className="p-6">
+          <h2 className="mb-3 text-sm font-semibold text-ink-700">Atividade</h2>
+          {activity.length === 0 ? (
+            <p className="text-sm text-ink-400">Sem registros.</p>
+          ) : (
+            <ul className="space-y-3">
+              {activity.map((a) => (
+                <li key={a.id} className="text-sm">
+                  <p className="text-ink-700">
+                    <span className="font-medium">{a.userName ?? "Alguém"}</span>{" "}
+                    {ACTION_LABELS[a.action] ?? a.action}
+                    {a.detail ? ` — ${a.detail}` : ""}
+                  </p>
+                  <p className="text-xs text-ink-400">
+                    {new Intl.DateTimeFormat("pt-BR", {
+                      day: "2-digit",
+                      month: "short",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    }).format(new Date(a.createdAt))}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+
+        {canMutate && <DangerZone taskId={taskId} />}
+      </div>
+    </div>
+  );
+}
+
+function StatusControl({
+  taskId,
+  status,
+  requiresClientApproval,
+  canMutate,
+}: {
+  taskId: string;
+  status: TaskStatus;
+  requiresClientApproval: boolean;
+  canMutate: boolean;
+}) {
+  const [pending, startTransition] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  const next = allowedTransitions(status, requiresClientApproval);
+
+  function change(to: TaskStatus) {
+    setError(null);
+    startTransition(async () => {
+      const res = await changeStatusAction(taskId, to);
+      if (!res.ok) setError(res.error ?? "Falha.");
+    });
+  }
+
+  return (
+    <Card className="p-6">
+      <h2 className="mb-3 text-sm font-semibold text-ink-700">Status</h2>
+      <div className="mb-4">
+        <Badge color={STATUS_META[status].color}>
+          {STATUS_META[status].label}
+        </Badge>
+      </div>
+      {canMutate ? (
+        next.length === 0 ? (
+          <p className="text-sm text-ink-400">Sem transições disponíveis.</p>
+        ) : (
+          <div className="flex flex-col gap-2">
+            <p className="text-xs text-ink-400">Mover para:</p>
+            {next.map((s) => (
+              <Button
+                key={s}
+                size="sm"
+                variant={s === "concluida" || s === "aprovada" ? "primary" : "secondary"}
+                onClick={() => change(s)}
+                disabled={pending}
+              >
+                {STATUS_META[s].label}
+              </Button>
+            ))}
+          </div>
+        )
+      ) : (
+        <p className="text-sm text-ink-400">
+          Você não pode alterar esta tarefa.
+        </p>
+      )}
+      {error && <p className="mt-2 text-sm text-danger">{error}</p>}
+    </Card>
+  );
+}
+
+function SubtasksPanel({
+  parentId,
+  subtasks,
+  canMutate,
+}: {
+  parentId: string;
+  subtasks: TaskCardData[];
+  canMutate: boolean;
+}) {
+  const [pending, startTransition] = useTransition();
+  const [title, setTitle] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  function add(e: React.FormEvent) {
+    e.preventDefault();
+    if (!title.trim()) return;
+    setError(null);
+    const form = new FormData();
+    form.set("title", title.trim());
+    form.set("parentTaskId", parentId);
+    startTransition(async () => {
+      const res = await createTaskAction(form);
+      if (!res.ok) setError(res.error ?? "Falha.");
+      else setTitle("");
+    });
+  }
+
+  return (
+    <Card className="p-6">
+      <h2 className="mb-3 text-sm font-semibold text-ink-700">
+        Subtarefas ({subtasks.length})
+      </h2>
+      {subtasks.length > 0 && (
+        <div className="mb-3 space-y-2">
+          {subtasks.map((s) => (
+            <TaskCard key={s.id} task={s} showAssignee />
+          ))}
+        </div>
+      )}
+      {canMutate && (
+        <form onSubmit={add} className="flex gap-2">
+          <Input
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Nova subtarefa…"
+          />
+          <Button type="submit" size="sm" disabled={pending || !title.trim()}>
+            Adicionar
+          </Button>
+        </form>
+      )}
+      {error && <p className="mt-2 text-sm text-danger">{error}</p>}
+    </Card>
+  );
+}
+
+function LinksPanel({
+  taskId,
+  links,
+  canMutate,
+}: {
+  taskId: string;
+  links: LinkRow[];
+  canMutate: boolean;
+}) {
+  const [pending, startTransition] = useTransition();
+  const [url, setUrl] = useState("");
+  const [title, setTitle] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  function add(e: React.FormEvent) {
+    e.preventDefault();
+    if (!url.trim()) return;
+    setError(null);
+    startTransition(async () => {
+      const res = await addLinkAction(taskId, url, title);
+      if (!res.ok) setError(res.error ?? "Falha.");
+      else {
+        setUrl("");
+        setTitle("");
+      }
+    });
+  }
+
+  function remove(linkId: string) {
+    startTransition(async () => {
+      await removeLinkAction(taskId, linkId);
+    });
+  }
+
+  return (
+    <Card className="p-6">
+      <h2 className="mb-1 text-sm font-semibold text-ink-700">
+        Links & mídia ({links.length})
+      </h2>
+      <p className="mb-3 text-xs text-ink-400">
+        Criativos e arquivos ficam no Google Drive — cole o link aqui.
+      </p>
+      {links.length > 0 && (
+        <ul className="mb-3 space-y-1.5">
+          {links.map((l) => (
+            <li
+              key={l.id}
+              className="flex items-center justify-between gap-2 rounded-lg border border-ink-100 px-3 py-2"
+            >
+              <a
+                href={l.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-w-0 truncate text-sm text-brand-600 hover:underline"
+              >
+                {l.title || l.url}
+              </a>
+              {canMutate && (
+                <button
+                  onClick={() => remove(l.id)}
+                  className="shrink-0 text-xs text-ink-400 hover:text-danger"
+                >
+                  remover
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {canMutate && (
+        <form onSubmit={add} className="space-y-2">
+          <Input
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            placeholder="https://drive.google.com/…"
+          />
+          <div className="flex gap-2">
+            <Input
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="Rótulo (opcional)"
+            />
+            <Button type="submit" size="sm" disabled={pending || !url.trim()}>
+              Adicionar
+            </Button>
+          </div>
+        </form>
+      )}
+      {error && <p className="mt-2 text-sm text-danger">{error}</p>}
+    </Card>
+  );
+}
+
+function DangerZone({ taskId }: { taskId: string }) {
+  const [pending, startTransition] = useTransition();
+  const [confirming, setConfirming] = useState(false);
+
+  return (
+    <Card className="border-danger/20 p-6">
+      <h2 className="mb-3 text-sm font-semibold text-ink-700">Excluir</h2>
+      {confirming ? (
+        <div className="space-y-2">
+          <p className="text-sm text-ink-600">
+            Isto remove a tarefa e suas subtarefas. Confirmar?
+          </p>
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={pending}
+              onClick={() =>
+                startTransition(async () => {
+                  await deleteTaskAction(taskId);
+                })
+              }
+            >
+              Sim, excluir
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setConfirming(false)}>
+              Cancelar
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <Button size="sm" variant="secondary" onClick={() => setConfirming(true)}>
+          Excluir tarefa
+        </Button>
+      )}
+    </Card>
+  );
+}

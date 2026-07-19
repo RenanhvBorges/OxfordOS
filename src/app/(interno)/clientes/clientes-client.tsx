@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState, useTransition } from "react";
 import { Button, Input, Label, Card, Badge } from "@/components/ui";
 import {
@@ -227,7 +228,12 @@ function ClientRow({
       <div className="flex items-center justify-between gap-4">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <p className="truncate text-sm font-medium">{client.name}</p>
+            <Link
+              href={`/clientes/${client.id}`}
+              className="truncate text-sm font-medium text-ink-900 hover:text-brand-600 hover:underline"
+            >
+              {client.name}
+            </Link>
             {client.company && (
               <span className="truncate text-xs text-ink-400">
                 {client.company}

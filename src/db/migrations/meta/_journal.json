@@ -15,6 +15,13 @@
       "when": 1784463510873,
       "tag": "0001_misty_micromax",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1784486145403,
+      "tag": "0002_hot_squadron_supreme",
+      "breakpoints": true
     }
   ]
 }

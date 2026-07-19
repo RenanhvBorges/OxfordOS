@@ -1,0 +1,86 @@
+import { db } from "@/db";
+import { tasks, taskActivity, type Recurrence } from "@/db/schema";
+import { and, eq, isNull, ne, max } from "drizzle-orm";
+import { nextDue } from "./tasks";
+
+/**
+ * Motor de recorrência (decisão D6).
+ *
+ * Uma tarefa-modelo é uma tarefa com `recurrence != nenhuma` e sem
+ * `recurrenceParentId`. As ocorrências geradas apontam para o modelo via
+ * `recurrenceParentId` e têm `recurrence = nenhuma`.
+ *
+ * A cada execução, para cada série, geramos todas as ocorrências cujo prazo
+ * cai até `agora + leadDays`. Isso faz o backfill de ocorrências atrasadas
+ * (elas acumulam, ficam visíveis, não somem) e adianta a próxima em ~leadDays.
+ */
+export async function materializeRecurrences(
+  leadDays = 1,
+  capPerSeries = 60,
+): Promise<{ created: number; series: number }> {
+  const now = new Date();
+  const horizon = new Date(now.getTime() + leadDays * 24 * 60 * 60 * 1000);
+
+  // Modelos de recorrência (séries).
+  const templates = await db
+    .select()
+    .from(tasks)
+    .where(and(ne(tasks.recurrence, "nenhuma"), isNull(tasks.parentTaskId)));
+
+  let created = 0;
+  let seriesTouched = 0;
+
+  for (const tpl of templates) {
+    if (!tpl.dueDate) continue; // sem âncora de prazo, não há como agendar
+
+    // Último prazo já existente na série (modelo + ocorrências).
+    const [{ latest }] = await db
+      .select({ latest: max(tasks.dueDate) })
+      .from(tasks)
+      .where(eq(tasks.recurrenceParentId, tpl.id));
+
+    let cursor = latest && latest > tpl.dueDate ? latest : tpl.dueDate;
+    let generatedForSeries = 0;
+
+    while (generatedForSeries < capPerSeries) {
+      const due = nextDue(cursor, tpl.recurrence as Recurrence);
+      if (due > horizon) break;
+
+      const [instance] = await db
+        .insert(tasks)
+        .values({
+          title: tpl.title,
+          description: tpl.description,
+          objective: tpl.objective,
+          assigneeId: tpl.assigneeId,
+          createdBy: tpl.createdBy,
+          clientId: tpl.clientId,
+          area: tpl.area,
+          platform: tpl.platform,
+          briefing: tpl.briefing,
+          budget: tpl.budget,
+          requiresClientApproval: tpl.requiresClientApproval,
+          status: "a_fazer",
+          recurrence: "nenhuma",
+          recurrenceParentId: tpl.id,
+          dueDate: due,
+        })
+        .returning();
+
+      await db.insert(taskActivity).values({
+        taskId: instance.id,
+        userId: tpl.createdBy,
+        action: "criou",
+        detail: "Instância recorrente gerada automaticamente",
+      });
+
+      created++;
+      generatedForSeries++;
+      cursor = due;
+    }
+
+    if (generatedForSeries > 0) seriesTouched++;
+  }
+
+  return { created, series: seriesTouched };
+}

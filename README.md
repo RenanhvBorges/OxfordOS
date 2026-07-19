@@ -15,9 +15,15 @@ setor de Operações (substituto de Monday/Trello/ClickUp). Ver o
 
 ## Status
 
-**Fase 0 — Fundação** (concluída): autenticação de colaboradores por convite,
-cargos e permissões orientados a dados (editáveis pelo Admin), e cadastro de
-clientes. Próxima: Fase 1 — núcleo de gestão de tarefas (5W2H).
+- **Fase 0 — Fundação** (concluída): autenticação por convite, cargos e
+  permissões orientados a dados, cadastro de clientes.
+- **Fase 1 — Núcleo de tarefas** (concluída): tarefas 5W2H com subtarefas,
+  links do Google Drive, máquina de estados de status, dashboard "Minhas
+  Tarefas", eixos por cliente e por área, motor de recorrência e trilha de
+  atividade.
+
+Próxima: Fase 2 — hierarquia e visibilidade por cargo + sistema Head (SOS,
+auditoria).
 
 ## Setup de desenvolvimento
 
@@ -54,6 +60,7 @@ Acesse http://localhost:3000 e entre com o admin criado no passo 4.
 | `npm run db:seed` | Semeia cargos e permissões (idempotente) |
 | `npm run db:studio` | Drizzle Studio (inspeção do banco) |
 | `npm run db:bootstrap-admin` | Cria o primeiro admin |
+| `npm run tasks:recurrence` | Gera ocorrências de tarefas recorrentes (rodar via cron) |
 
 ## Fluxo de convite (colaboradores)
 

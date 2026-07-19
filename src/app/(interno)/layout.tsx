@@ -18,6 +18,7 @@ export default async function InternoLayout({
 
   const items: NavItem[] = [
     { href: "/", label: "Minhas Tarefas" },
+    { href: "/filas", label: "Filas por área" },
     { href: "/clientes", label: "Clientes" },
   ];
   if (user.isAdmin) {
