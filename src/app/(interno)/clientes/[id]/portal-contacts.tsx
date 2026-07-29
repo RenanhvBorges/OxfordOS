@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { Button, Input, Card } from "@/components/ui";
 import {
   addClientContactAction,
-  sendPortalAccessAction,
+  generatePortalAccessLinkAction,
 } from "../actions";
 
 interface Contact {
@@ -42,10 +42,13 @@ export function PortalContacts({
     });
   }
 
-  function sendAccess(contactId: string) {
+  function copyAccessLink(contactId: string) {
     setMsg(null);
     startTransition(async () => {
-      const res = await sendPortalAccessAction(contactId, clientId);
+      const res = await generatePortalAccessLinkAction(contactId, clientId);
+      if (res.ok && res.url) {
+        await navigator.clipboard.writeText(res.url);
+      }
       setMsg({ ok: res.ok, text: res.error ?? res.message ?? "" });
     });
   }
@@ -63,7 +66,8 @@ export function PortalContacts({
         )}
       </div>
       <p className="mb-3 text-xs text-ink-400">
-        Quem acessa o portal para aprovar entregas (login por link, sem senha).
+        Quem acessa o portal para aprovar entregas. Login sem senha: gere o
+        link e compartilhe manualmente (WhatsApp etc.) — o app não envia nada.
       </p>
 
       {contacts.length > 0 && (
@@ -80,10 +84,11 @@ export function PortalContacts({
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={() => sendAccess(c.id)}
+                  onClick={() => copyAccessLink(c.id)}
                   disabled={pending}
+                  title="Gera um novo link e copia para a área de transferência"
                 >
-                  Enviar acesso
+                  Copiar link de acesso
                 </Button>
               )}
             </li>

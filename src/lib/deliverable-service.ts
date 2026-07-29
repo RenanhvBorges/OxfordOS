@@ -10,7 +10,6 @@ import {
   type DeliverableStatus,
 } from "@/db/schema";
 import { eq, and, desc, inArray } from "drizzle-orm";
-import { sendClientMagicLink } from "./client-auth";
 
 // Serviço de entregáveis e aprovações (Modo Cliente — seção 4 do PRD).
 
@@ -126,9 +125,10 @@ export async function createDeliverable(params: {
 }
 
 /**
- * Envia o entregável para aprovação do cliente (§4.1): status → pendente,
- * move a tarefa de origem para "em aprovação", e notifica os contatos do
- * cliente com o link de acesso ao portal.
+ * Envia o entregável para aprovação do cliente (§4.1): status → pendente e
+ * move a tarefa de origem para "em aprovação". Não notifica ninguém — sem
+ * e-mail, quem envia deve compartilhar manualmente o acesso ao portal com o
+ * contato (aba Clientes → "Copiar link de acesso").
  */
 export async function sendDeliverableForApproval(
   deliverableId: string,
@@ -166,16 +166,13 @@ export async function sendDeliverableForApproval(
     }
   }
 
-  // Notifica os contatos do cliente (magic link de acesso ao portal).
+  // Contatos ativos do cliente (para o lembrete de compartilhar acesso).
   const contacts = await db
-    .select()
+    .select({ id: clientUsers.id })
     .from(clientUsers)
     .where(and(eq(clientUsers.clientId, d.clientId), eq(clientUsers.isActive, true)));
-  for (const c of contacts) {
-    await sendClientMagicLink(c.id);
-  }
 
-  return { ok: true as const, notified: contacts.length };
+  return { ok: true as const, activeContacts: contacts.length };
 }
 
 /**

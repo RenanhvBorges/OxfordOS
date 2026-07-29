@@ -1,25 +1,16 @@
-"use client";
+import { Card } from "@/components/ui";
 
-import { useState, useTransition } from "react";
-import { Button, Input, Label, Card } from "@/components/ui";
-import { requestAccessAction } from "../actions";
-
-export default function PortalLoginPage() {
-  const [pending, startTransition] = useTransition();
-  const [msg, setMsg] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  function onSubmit(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setMsg(null);
-    setError(null);
-    const form = new FormData(e.currentTarget);
-    startTransition(async () => {
-      const res = await requestAccessAction(form);
-      if (!res.ok) setError(res.error ?? "Falha.");
-      else setMsg(res.message ?? "Enviado.");
-    });
-  }
+// Sem login self-service: o acesso ao portal é sempre por um link gerado
+// pelo time da Oxford (aba Clientes → "Copiar link de acesso") e entregue
+// manualmente (WhatsApp etc). Não há formulário de e-mail aqui — nada é
+// enviado pelo app, e um formulário desses não teria como provar que quem
+// digitou o e-mail é o dono da caixa.
+export default async function PortalLoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ erro?: string }>;
+}) {
+  const { erro } = await searchParams;
 
   return (
     <div className="mx-auto max-w-sm py-8">
@@ -27,36 +18,21 @@ export default function PortalLoginPage() {
         Portal do cliente
       </h1>
       <p className="mb-6 text-sm text-ink-500">
-        Acompanhe e aprove suas entregas. Enviamos um link de acesso ao seu
-        e-mail — sem senha.
+        Acompanhe e aprove suas entregas.
       </p>
+
+      {erro === "link" && (
+        <p className="mb-4 rounded-lg bg-danger-bg px-3 py-2 text-sm text-danger">
+          Esse link expirou ou já foi usado.
+        </p>
+      )}
+
       <Card className="p-6">
-        {msg ? (
-          <p className="rounded-lg bg-success-bg px-3 py-3 text-sm text-success">
-            {msg}
-          </p>
-        ) : (
-          <form onSubmit={onSubmit} className="space-y-4">
-            <div>
-              <Label htmlFor="email">Seu e-mail</Label>
-              <Input
-                id="email"
-                name="email"
-                type="email"
-                required
-                placeholder="voce@empresa.com"
-              />
-            </div>
-            {error && (
-              <p className="rounded-lg bg-danger-bg px-3 py-2 text-sm text-danger">
-                {error}
-              </p>
-            )}
-            <Button type="submit" className="w-full" disabled={pending}>
-              {pending ? "Enviando…" : "Receber link de acesso"}
-            </Button>
-          </form>
-        )}
+        <p className="text-sm text-ink-600">
+          O acesso é feito por um link enviado pelo seu time responsável na
+          Oxford. Se você ainda não recebeu ou o link expirou, peça um novo
+          diretamente ao seu contato na Oxford.
+        </p>
       </Card>
     </div>
   );

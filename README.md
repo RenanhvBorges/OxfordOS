@@ -92,12 +92,20 @@ Acesse http://localhost:3000 e entre com o admin criado no passo 4.
 | `npm run db:demo` | Semeia dados de demonstração (usuários, cliente, tarefas) |
 | `npm run ads:sync` | Coleta métricas das integrações de anúncios (rodar via cron) |
 
-## Fluxo de convite (colaboradores)
+## Convites e acesso — sem e-mail
 
-Não há auto-cadastro. O Admin convida (`/admin/usuarios`), o colaborador recebe
-um link, define a senha e ativa o acesso. Em desenvolvimento (sem provedor de
-e-mail), o link do convite é exibido no console e pode ser copiado direto pela
-tela de convites pendentes.
+O OxfordOS não envia e-mail. Convites de colaborador e links de acesso ao
+portal do cliente são **gerados na UI e copiados manualmente** por quem tem
+permissão, para entregar pelo canal que preferir (WhatsApp etc.):
+
+- **Colaboradores**: Admin convida em `/admin/usuarios`; o link do convite
+  aparece em "Convites pendentes" com um botão "Copiar link".
+- **Contatos do cliente**: na página do projeto (`/clientes/[id]`), o painel
+  "Contatos do portal" tem "Copiar link de acesso" — gera um magic link
+  (válido por 30 min) e copia para a área de transferência.
+
+Não há auto-cadastro nem login self-service por e-mail em nenhum dos dois
+ambientes.
 
 ## Estrutura
 

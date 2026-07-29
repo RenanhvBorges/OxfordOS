@@ -10,13 +10,19 @@ import {
   clientSessions,
 } from "@/db/schema";
 import { eq, and, gt, isNull } from "drizzle-orm";
-import { sendEmail } from "./email";
 import { CLIENT_COOKIE } from "./client-cookie";
 
 /**
  * Autenticação do Modo Cliente — isolada da autenticação de colaboradores
  * (Better Auth). Login sem senha por magic link (decisão D18); a sessão do
  * cliente vive num cookie próprio (`oxford_client_session`).
+ *
+ * Sem envio de e-mail: o link é gerado sob demanda e entregue manualmente
+ * pelo time da Oxford (WhatsApp etc.) — ver `generateClientMagicLink`.
+ * Por isso não há fluxo de "esqueci meu acesso" self-service: sem um canal
+ * verificado para entregar o link, mostrar/enviar por e-mail digitado
+ * livremente permitiria que qualquer pessoa que soubesse o endereço de um
+ * contato entrasse como ele.
  */
 
 const MAGIC_TTL_MIN = 30;
@@ -30,8 +36,12 @@ export interface CurrentClient {
   clientName: string;
 }
 
-/** Gera e envia um magic link de acesso ao portal para um contato do cliente. */
-export async function sendClientMagicLink(clientUserId: string) {
+/**
+ * Gera um magic link de acesso ao portal para um contato do cliente. Não
+ * envia nada — retorna a URL para o colaborador copiar e compartilhar
+ * manualmente (WhatsApp, etc).
+ */
+export async function generateClientMagicLink(clientUserId: string) {
   const [cu] = await db
     .select()
     .from(clientUsers)
@@ -47,24 +57,7 @@ export async function sendClientMagicLink(clientUserId: string) {
   });
 
   const url = `${process.env.APP_URL}/portal/entrar/${token}`;
-  await sendEmail({
-    to: cu.email,
-    subject: "Seu acesso ao portal da Oxford",
-    body: `Olá, ${cu.name}!\n\nAcesse o portal para acompanhar e aprovar entregas:\n${url}\n\nO link expira em ${MAGIC_TTL_MIN} minutos.`,
-  });
-  return { ok: true as const };
-}
-
-/** Envia magic link a partir do e-mail (fluxo self-service na tela do portal). */
-export async function requestClientMagicLinkByEmail(email: string) {
-  const [cu] = await db
-    .select()
-    .from(clientUsers)
-    .where(eq(clientUsers.email, email.toLowerCase().trim()))
-    .limit(1);
-  // Resposta neutra: não revela se o e-mail existe.
-  if (cu && cu.isActive) await sendClientMagicLink(cu.id);
-  return { ok: true as const };
+  return { ok: true as const, url, expiresInMin: MAGIC_TTL_MIN };
 }
 
 /** Valida o magic link e cria a sessão de cliente (cookie). Retorna sucesso. */

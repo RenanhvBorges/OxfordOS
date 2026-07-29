@@ -80,6 +80,12 @@ O critério de priorização está explícito e será respeitado em toda decisã
 | D18 | **Login do cliente** | Magic link por e-mail (sem senha) — menos fricção e menos suporte. Colaboradores: e-mail + senha com convite por e-mail |
 | D19 | **Escala esperada** | Assumo ~10-30 colaboradores e ~10-50 clientes nos próximos 12 meses. Se for muito diferente, avisar (muda pouco a arquitetura, mas valida as escolhas de infra) |
 
+### 2.4 Decisão pós-MVP
+
+| # | Data | Decisão |
+|---|---|---|
+| D20 | Após Fase 5 | **A plataforma não envia e-mail.** Revoga a parte de entrega por e-mail de D10 e D18. Convites de colaborador e magic links do portal do cliente são gerados na UI e **copiados manualmente** por quem tem permissão, para entrega pelo canal que a Oxford já usa (WhatsApp etc.) — sem provedor de e-mail transacional (Resend não é mais usado). O login self-service do portal por e-mail foi removido: sem verificação de posse da caixa, exibir/enviar o link a partir de um e-mail digitado livremente seria uma falha de autenticação. O endereço de e-mail continua sendo usado como identificador (login interno, campo de contato do cliente) — só não é mais um canal de envio. |
+
 ---
 
 ## 3. Stack técnica proposta

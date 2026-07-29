@@ -75,8 +75,12 @@ export async function sendDeliverableAction(
   if (!res.ok) return { ok: false, error: res.error };
 
   revalidatePath("/tarefas/" + taskId);
+  const reminder =
+    res.activeContacts > 0
+      ? " Lembre de compartilhar o acesso ao portal com o cliente (aba Clientes)."
+      : " Este cliente ainda não tem contato de portal cadastrado.";
   return {
     ok: true,
-    message: `Enviado ao cliente (${res.notified} contato(s) notificado(s)).`,
+    message: "Enviado para aprovação." + reminder,
   };
 }

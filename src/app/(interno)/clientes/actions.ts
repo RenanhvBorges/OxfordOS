@@ -4,13 +4,14 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { clients, clientUsers } from "@/db/schema";
 import { requirePermission } from "@/lib/session";
-import { sendClientMagicLink } from "@/lib/client-auth";
+import { generateClientMagicLink } from "@/lib/client-auth";
 import { eq, and } from "drizzle-orm";
 
 export type ClientActionResult = {
   ok: boolean;
   error?: string;
   message?: string;
+  url?: string;
 };
 
 function parseClientForm(formData: FormData) {
@@ -96,13 +97,21 @@ export async function addClientContactAction(
   return { ok: true, message: "Contato adicionado." };
 }
 
-export async function sendPortalAccessAction(
+/**
+ * Gera um link de acesso ao portal para o contato. Não envia nada — a UI
+ * copia o link para o colaborador compartilhar manualmente (WhatsApp etc).
+ */
+export async function generatePortalAccessLinkAction(
   clientUserId: string,
   clientId: string,
 ): Promise<ClientActionResult> {
   await requirePermission("clientes.editar");
-  const res = await sendClientMagicLink(clientUserId);
+  const res = await generateClientMagicLink(clientUserId);
   if (!res.ok) return { ok: false, error: res.error };
   revalidatePath(`/clientes/${clientId}`);
-  return { ok: true, message: "Link de acesso enviado ao contato." };
+  return {
+    ok: true,
+    url: res.url,
+    message: `Link gerado (válido por ${res.expiresInMin} min). Copiado — compartilhe com o contato.`,
+  };
 }

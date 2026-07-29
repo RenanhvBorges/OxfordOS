@@ -2,27 +2,13 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { getCurrentClient, requestClientMagicLinkByEmail, clientLogout } from "@/lib/client-auth";
+import { getCurrentClient, clientLogout } from "@/lib/client-auth";
 import { decideDeliverable } from "@/lib/deliverable-service";
 import { db } from "@/db";
 import { deliverables } from "@/db/schema";
 import { eq } from "drizzle-orm";
 
 export type PortalResult = { ok: boolean; error?: string; message?: string };
-
-/** Solicita magic link a partir do e-mail (tela de login do portal). */
-export async function requestAccessAction(
-  formData: FormData,
-): Promise<PortalResult> {
-  const email = String(formData.get("email") ?? "").trim();
-  if (!email) return { ok: false, error: "Informe seu e-mail." };
-  await requestClientMagicLinkByEmail(email);
-  // Resposta neutra (não revela se o e-mail existe).
-  return {
-    ok: true,
-    message: "Se o e-mail estiver cadastrado, enviamos um link de acesso.",
-  };
-}
 
 /** Cliente aprova/reprova um entregável (grava no log imutável). */
 export async function decideAction(

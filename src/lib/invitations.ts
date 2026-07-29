@@ -8,15 +8,15 @@ import {
   userRoles,
 } from "@/db/schema";
 import { createCredentialUser } from "./users";
-import { sendEmail } from "./email";
 import { ADMIN_ROLE_KEYS } from "./rbac";
 import { eq, and, isNull, gt } from "drizzle-orm";
 
 const INVITE_TTL_DAYS = 7;
 
 /**
- * Cria um convite de colaborador e dispara o e-mail com o link de aceite.
- * Chamado pelo Admin (seção 6.1 do PRD).
+ * Cria um convite de colaborador (seção 6.1 do PRD). Não há envio de e-mail:
+ * o Admin copia o link de convite na UI (`/admin/usuarios`) e o entrega pelo
+ * canal que preferir (WhatsApp, Slack etc.).
  */
 export async function createInvitation(params: {
   email: string;
@@ -45,13 +45,6 @@ export async function createInvitation(params: {
       params.roleIds.map((roleId) => ({ invitationId: invite.id, roleId })),
     );
   }
-
-  const url = `${process.env.APP_URL}/convite/${token}`;
-  await sendEmail({
-    to: invite.email,
-    subject: "Convite para o OxfordOS",
-    body: `Olá, ${invite.name}!\n\nVocê foi convidado(a) para o OxfordOS.\nAtive seu acesso e defina sua senha:\n${url}\n\nEste convite expira em ${INVITE_TTL_DAYS} dias.`,
-  });
 
   return invite;
 }
