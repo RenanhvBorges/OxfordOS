@@ -20,14 +20,19 @@ function LoginForm() {
     e.preventDefault();
     setError(null);
     setLoading(true);
-    const { error } = await signIn.email({ email, password });
-    setLoading(false);
-    if (error) {
-      setError("E-mail ou senha inválidos.");
-      return;
+    try {
+      const { error } = await signIn.email({ email, password });
+      if (error) {
+        setError("E-mail ou senha inválidos.");
+        return;
+      }
+      router.push(next);
+      router.refresh();
+    } catch {
+      setError("Não foi possível conectar. Tente novamente.");
+    } finally {
+      setLoading(false);
     }
-    router.push(next);
-    router.refresh();
   }
 
   return (
