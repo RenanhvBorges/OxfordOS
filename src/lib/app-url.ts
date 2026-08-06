@@ -1,5 +1,3 @@
-import "server-only";
-
 /**
  * URL canônica da aplicação (server-side). Usa APP_URL se definida
  * explicitamente (ex: domínio próprio); senão cai para as env vars que a
