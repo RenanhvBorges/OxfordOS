@@ -15,9 +15,16 @@ const globalForDb = globalThis as unknown as {
   client: ReturnType<typeof postgres> | undefined;
 };
 
+// `prepare: false`: exigido por conexões via pooler (PgBouncer em modo
+// transação, ex. Neon "-pooler") — prepared statements no nível de
+// protocolo não funcionam de forma confiável quando a conexão física é
+// reciclada entre requisições. Sem isso, queries podem travar sem erro
+// visível em vez de falhar rápido.
 const client =
   globalForDb.client ??
-  (connectionString ? postgres(connectionString) : postgres());
+  (connectionString
+    ? postgres(connectionString, { prepare: false })
+    : postgres({ prepare: false }));
 if (process.env.NODE_ENV !== "production") globalForDb.client = client;
 
 export const db = drizzle(client, { schema });
