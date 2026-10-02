@@ -76,6 +76,8 @@ export function TaskDetailClient({
   clients,
   users,
   canMutate,
+  canReassign,
+  canDelete,
   sos,
   hasClient,
   canCreateDeliverable,
@@ -93,6 +95,8 @@ export function TaskDetailClient({
   clients: TaskFormOption[];
   users: TaskFormOption[];
   canMutate: boolean;
+  canReassign: boolean;
+  canDelete: boolean;
   sos: SosRow[];
   hasClient: boolean;
   canCreateDeliverable: boolean;
@@ -116,6 +120,7 @@ export function TaskDetailClient({
           defaults={defaults}
           clients={clients}
           users={users}
+          canReassign={canReassign}
         />
       </div>
     );
@@ -203,7 +208,7 @@ export function TaskDetailClient({
           )}
         </Card>
 
-        {canMutate && <DangerZone taskId={taskId} />}
+        {canDelete && <DangerZone taskId={taskId} />}
       </div>
     </div>
   );

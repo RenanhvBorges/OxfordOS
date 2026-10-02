@@ -3,9 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
-import { tasks } from "@/db/schema";
+import { tasks, users } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { getCurrentUser, can } from "@/lib/session";
+import { canMutateTask, canReassignTask, canDeleteTask } from "@/lib/scope";
 import {
   createTask,
   updateTask,
@@ -13,6 +14,7 @@ import {
   addTaskLink,
   removeTaskLink,
   deleteTask,
+  logTaskActivity,
   type TaskInput,
 } from "@/lib/task-service";
 import type { TaskStatus } from "@/db/schema";
@@ -52,18 +54,16 @@ function parseTaskForm(formData: FormData): TaskInput {
   };
 }
 
-/** Regra de mutação: admin, responsável, criador ou quem tem tarefas.editar. */
+/**
+ * Regra de mutação: admin, responsável, criador, ou quem tem tarefas.editar
+ * E enxerga a tarefa (PM só mexe nas tarefas dos seus clientes).
+ */
 async function canMutate(taskId: string) {
   const user = await getCurrentUser();
   if (!user) return { user: null, task: null, allowed: false };
   const [task] = await db.select().from(tasks).where(eq(tasks.id, taskId)).limit(1);
   if (!task) return { user, task: null, allowed: false };
-  const allowed =
-    user.isAdmin ||
-    task.assigneeId === user.id ||
-    task.createdBy === user.id ||
-    can(user, "tarefas.editar");
-  return { user, task, allowed };
+  return { user, task, allowed: await canMutateTask(user, task) };
 }
 
 export async function createTaskAction(
@@ -77,6 +77,18 @@ export async function createTaskAction(
 
   const input = parseTaskForm(formData);
   if (!input.title) return { ok: false, error: "O título (What) é obrigatório." };
+
+  // Subtarefa: exige poder mexer na tarefa-mãe e herda o "onde" dela.
+  if (input.parentTaskId) {
+    const { task: parent, allowed } = await canMutate(input.parentTaskId);
+    if (!parent) return { ok: false, error: "Tarefa-mãe não encontrada." };
+    if (!allowed) return { ok: false, error: "Sem permissão nesta tarefa." };
+    if (parent.parentTaskId) {
+      return { ok: false, error: "Subtarefas têm um nível só." };
+    }
+    input.clientId = input.clientId ?? parent.clientId;
+    if (!formData.get("area")) input.area = parent.area;
+  }
 
   // Atribuir a outro exige permissão específica (a menos que seja para si).
   const assignee = input.assigneeId ?? user.id;
@@ -98,17 +110,50 @@ export async function updateTaskAction(
   taskId: string,
   formData: FormData,
 ): Promise<TaskActionResult> {
-  const { user, allowed } = await canMutate(taskId);
+  const { user, task, allowed } = await canMutate(taskId);
   if (!user) return { ok: false, error: "Não autenticado." };
-  if (!allowed) return { ok: false, error: "Sem permissão para editar esta tarefa." };
+  if (!task || !allowed) {
+    return { ok: false, error: "Sem permissão para editar esta tarefa." };
+  }
 
-  const input = parseTaskForm(formData);
+  const { parentTaskId: _ignored, ...input } = parseTaskForm(formData);
+  void _ignored; // a edição nunca move a tarefa de/para outra tarefa-mãe
   if (!input.title) return { ok: false, error: "O título (What) é obrigatório." };
 
-  await updateTask(taskId, input, user.id);
+  // Responsável: campo ausente (sem permissão de reatribuir) = mantém.
+  const changes: Partial<TaskInput> = { ...input };
+  if (!formData.has("assigneeId")) {
+    delete changes.assigneeId;
+  } else if ((input.assigneeId ?? null) !== (task.assigneeId ?? null)) {
+    if (!(await canReassignTask(user, task))) {
+      return {
+        ok: false,
+        error:
+          "Só um superior (PM ou administrador) pode passar esta tarefa para outra pessoa.",
+      };
+    }
+  }
+
+  await updateTask(taskId, changes, user.id);
+  if (changes.assigneeId !== undefined && changes.assigneeId !== task.assigneeId) {
+    await logAssignment(taskId, changes.assigneeId ?? null, user.id);
+  }
   revalidatePath("/tarefas/" + taskId);
   revalidatePath("/");
   return { ok: true, message: "Tarefa atualizada." };
+}
+
+async function logAssignment(taskId: string, assigneeId: string | null, userId: string) {
+  let name = "ninguém (a definir)";
+  if (assigneeId) {
+    const [u] = await db
+      .select({ name: users.name })
+      .from(users)
+      .where(eq(users.id, assigneeId))
+      .limit(1);
+    name = u?.name ?? "—";
+  }
+  await logTaskActivity(taskId, userId, "atribuiu", `Responsável: ${name}`);
 }
 
 export async function changeStatusAction(
@@ -166,9 +211,11 @@ export async function runRecurrenceAction(): Promise<TaskActionResult> {
 }
 
 export async function deleteTaskAction(taskId: string): Promise<TaskActionResult> {
-  const { user, allowed } = await canMutate(taskId);
+  const { user, task } = await canMutate(taskId);
   if (!user) return { ok: false, error: "Não autenticado." };
-  if (!allowed) return { ok: false, error: "Sem permissão." };
+  if (!task || !(await canDeleteTask(user, task))) {
+    return { ok: false, error: "Só quem criou a tarefa (ou um administrador) pode excluí-la." };
+  }
   await deleteTask(taskId);
   revalidatePath("/");
   redirect("/");

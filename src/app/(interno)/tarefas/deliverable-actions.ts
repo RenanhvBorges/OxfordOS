@@ -5,6 +5,7 @@ import { db } from "@/db";
 import { tasks } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { getCurrentUser, can } from "@/lib/session";
+import { canViewTask } from "@/lib/scope";
 import {
   createDeliverable,
   sendDeliverableForApproval,
@@ -28,7 +29,9 @@ export async function createDeliverableAction(
   }
 
   const [task] = await db.select().from(tasks).where(eq(tasks.id, taskId)).limit(1);
-  if (!task) return { ok: false, error: "Tarefa não encontrada." };
+  if (!task || !(await canViewTask(user, task))) {
+    return { ok: false, error: "Tarefa não encontrada." };
+  }
   if (!task.clientId) {
     return {
       ok: false,

@@ -4,7 +4,8 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { tasks } from "@/db/schema";
 import { eq } from "drizzle-orm";
-import { getCurrentUser, can } from "@/lib/session";
+import { getCurrentUser } from "@/lib/session";
+import { canMutateTask } from "@/lib/scope";
 import { createSos } from "@/lib/head-service";
 
 export type SosActionResult = { ok: boolean; error?: string };
@@ -25,12 +26,7 @@ export async function raiseSosAction(
   const [task] = await db.select().from(tasks).where(eq(tasks.id, taskId)).limit(1);
   if (!task) return { ok: false, error: "Tarefa não encontrada." };
 
-  const allowed =
-    user.isAdmin ||
-    task.assigneeId === user.id ||
-    task.createdBy === user.id ||
-    can(user, "tarefas.editar");
-  if (!allowed) return { ok: false, error: "Sem permissão nesta tarefa." };
+  if (!(await canMutateTask(user, task))) return { ok: false, error: "Sem permissão nesta tarefa." };
 
   await createSos({
     taskId,

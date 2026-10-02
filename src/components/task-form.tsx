@@ -70,12 +70,15 @@ export function TaskForm({
   defaults,
   clients,
   users,
+  canReassign = true,
 }: {
   mode: "create" | "edit";
   taskId?: string;
   defaults?: TaskDefaults;
   clients: TaskFormOption[];
   users: TaskFormOption[];
+  /** Edição: só superiores trocam o responsável (o campo fica travado). */
+  canReassign?: boolean;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -137,7 +140,13 @@ export function TaskForm({
         </Section>
 
         <Section letter="W" word="Who (quem)" hint="responsável">
-          <select name="assigneeId" defaultValue={d.assigneeId ?? ""} className={fieldCls}>
+          {/* Travado: select desabilitado não é enviado, e o servidor mantém o responsável. */}
+          <select
+            name="assigneeId"
+            defaultValue={d.assigneeId ?? ""}
+            className={fieldCls}
+            disabled={!canReassign}
+          >
             <option value="">— A definir —</option>
             {users.map((u) => (
               <option key={u.id} value={u.id}>
@@ -145,6 +154,12 @@ export function TaskForm({
               </option>
             ))}
           </select>
+          {!canReassign && (
+            <p className="text-xs text-ink-400">
+              Só o PM ou um administrador pode passar esta tarefa para outra
+              pessoa.
+            </p>
+          )}
         </Section>
 
         <Section letter="W" word="Where (onde)" hint="cliente, área e plataforma">

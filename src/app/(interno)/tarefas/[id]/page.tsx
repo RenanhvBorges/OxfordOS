@@ -2,6 +2,12 @@ import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
 import { getCurrentUser, can } from "@/lib/session";
 import { getTaskDetail } from "@/lib/task-service";
+import {
+  canViewTask,
+  canMutateTask,
+  canReassignTask,
+  canDeleteTask,
+} from "@/lib/scope";
 import { listSosForTask } from "@/lib/head-service";
 import { listDeliverablesForTask } from "@/lib/deliverable-service";
 import { db } from "@/db";
@@ -38,11 +44,14 @@ export default async function TaskPage({
   const { task, full, links, subtasks, activity } = detail;
   const status = task.status as TaskStatus;
 
-  const canMutate =
-    user.isAdmin ||
-    full.assigneeId === user.id ||
-    full.createdBy === user.id ||
-    can(user, "tarefas.editar");
+  // Visibilidade por cargo (§3.3): fora do escopo, a tarefa "não existe".
+  if (!(await canViewTask(user, full))) notFound();
+
+  const [canMutate, canReassign, canDelete] = await Promise.all([
+    canMutateTask(user, full),
+    canReassignTask(user, full),
+    canDeleteTask(user, full),
+  ]);
 
   const [clients, users, sos, deliverables] = await Promise.all([
     listClients(),
@@ -159,6 +168,8 @@ export default async function TaskPage({
         clients={clients.map((c) => ({ id: c.id, name: c.name }))}
         users={users.map((u) => ({ id: u.id, name: u.name }))}
         canMutate={canMutate}
+        canReassign={canReassign}
+        canDelete={canDelete}
         sos={sos.map((s) => ({
           id: s.id,
           theme: s.theme,

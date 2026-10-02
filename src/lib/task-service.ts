@@ -122,7 +122,7 @@ export async function getTaskDetail(taskId: string) {
 // Mutações
 // ---------------------------------------------------------------------------
 
-async function logActivity(
+export async function logTaskActivity(
   taskId: string,
   userId: string | null,
   action: string,
@@ -152,20 +152,20 @@ export async function createTask(input: TaskInput, createdBy: string) {
     .insert(tasks)
     .values({ ...input, createdBy })
     .returning();
-  await logActivity(task.id, createdBy, "criou", "Tarefa criada");
+  await logTaskActivity(task.id, createdBy, "criou", "Tarefa criada");
   return task;
 }
 
 export async function updateTask(
   taskId: string,
-  input: Partial<TaskInput>,
+  input: Partial<Omit<TaskInput, "parentTaskId">>,
   userId: string,
 ) {
   await db
     .update(tasks)
     .set({ ...input, updatedAt: new Date() })
     .where(eq(tasks.id, taskId));
-  await logActivity(taskId, userId, "editou", "Dados da tarefa atualizados");
+  await logTaskActivity(taskId, userId, "editou", "Dados da tarefa atualizados");
 }
 
 /**
@@ -201,7 +201,7 @@ export async function changeTaskStatus(
     })
     .where(eq(tasks.id, taskId));
 
-  await logActivity(taskId, userId, "mudou_status", `→ ${next}`);
+  await logTaskActivity(taskId, userId, "mudou_status", `→ ${next}`);
   return { ok: true };
 }
 
@@ -212,7 +212,7 @@ export async function addTaskLink(
   userId: string,
 ) {
   await db.insert(taskLinks).values({ taskId, url, title, createdBy: userId });
-  await logActivity(taskId, userId, "adicionou_link", title ?? url);
+  await logTaskActivity(taskId, userId, "adicionou_link", title ?? url);
 }
 
 export async function removeTaskLink(linkId: string, userId: string) {
@@ -223,7 +223,7 @@ export async function removeTaskLink(linkId: string, userId: string) {
     .limit(1);
   if (!link) return;
   await db.delete(taskLinks).where(eq(taskLinks.id, linkId));
-  await logActivity(link.taskId, userId, "removeu_link", link.title ?? link.url);
+  await logTaskActivity(link.taskId, userId, "removeu_link", link.title ?? link.url);
 }
 
 export async function deleteTask(taskId: string) {

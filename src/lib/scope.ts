@@ -4,7 +4,7 @@ import { clients, tasks } from "@/db/schema";
 import { eq, or } from "drizzle-orm";
 import { TASK_AREA, type TaskArea } from "@/db/schema";
 import { headAreasFor, operatorAreasFor } from "./org";
-import type { CurrentUser } from "./session";
+import { can, type CurrentUser } from "./session";
 
 /**
  * Regras de visibilidade por cargo (§3.3 do PRD). O princípio guia:
@@ -88,6 +88,90 @@ export async function canAccessClient(
   const ids = await visibleClientIdsFor(user);
   if (ids === "all") return true;
   return ids.includes(clientId);
+}
+
+// ---------------------------------------------------------------------------
+// Tarefas — quem vê, quem altera, quem reatribui
+// ---------------------------------------------------------------------------
+
+export interface TaskScopeFields {
+  assigneeId: string | null;
+  createdBy: string | null;
+  clientId: string | null;
+  area: string;
+  parentTaskId: string | null;
+}
+
+/**
+ * Pode ver o detalhe de uma tarefa? Segue a tabela §3.3 do PRD:
+ *  - Admin/COO (ver_todas): tudo.
+ *  - Responsável ou criador: sempre.
+ *  - PM (ver_cliente): tarefas dos seus clientes.
+ *  - Operador/Head: tarefas das suas filas (áreas).
+ *  - Subtarefa: herda a visibilidade da tarefa-mãe.
+ * CS e cargos de gestão sem esses vínculos não veem o detalhe de execução.
+ */
+export async function canViewTask(
+  user: CurrentUser,
+  task: TaskScopeFields,
+): Promise<boolean> {
+  if (!user.isActive) return false;
+  if (seesEverything(user)) return true;
+  if (task.assigneeId === user.id || task.createdBy === user.id) return true;
+
+  if (task.clientId && user.permissions.has("tarefas.ver_cliente")) {
+    const ids = await visibleClientIdsFor(user);
+    if (ids === "all" || ids.includes(task.clientId)) return true;
+  }
+
+  const areas = visibleAreasFor(user);
+  if (areas === "all" || areas.includes(task.area as TaskArea)) return true;
+
+  if (task.parentTaskId) {
+    const [parent] = await db
+      .select()
+      .from(tasks)
+      .where(eq(tasks.id, task.parentTaskId))
+      .limit(1);
+    // Subtarefas têm um nível só (D1): a mãe não tem mãe.
+    if (parent) return canViewTask(user, { ...parent, parentTaskId: null });
+  }
+  return false;
+}
+
+/** Pode editar dados/status? Responsável, criador ou editor com visibilidade. */
+export async function canMutateTask(
+  user: CurrentUser,
+  task: TaskScopeFields,
+): Promise<boolean> {
+  if (user.isAdmin) return true;
+  if (task.assigneeId === user.id || task.createdBy === user.id) return true;
+  return can(user, "tarefas.editar") && (await canViewTask(user, task));
+}
+
+/**
+ * Pode trocar o responsável de uma tarefa existente? Só superiores: quem tem
+ * `tarefas.atribuir` (PM) e enxerga a tarefa, ou Admin. Um operador não
+ * repassa a própria tarefa para outro operador.
+ */
+export async function canReassignTask(
+  user: CurrentUser,
+  task: TaskScopeFields,
+): Promise<boolean> {
+  if (user.isAdmin) return true;
+  return can(user, "tarefas.atribuir") && (await canViewTask(user, task));
+}
+
+/**
+ * Pode excluir? Quem criou, Admin, ou quem tem `tarefas.excluir` e enxerga a
+ * tarefa. O responsável não apaga uma tarefa que recebeu de um superior.
+ */
+export async function canDeleteTask(
+  user: CurrentUser,
+  task: TaskScopeFields,
+): Promise<boolean> {
+  if (user.isAdmin || task.createdBy === user.id) return true;
+  return can(user, "tarefas.excluir") && (await canViewTask(user, task));
 }
 
 export const ALL_AREAS = TASK_AREA;
