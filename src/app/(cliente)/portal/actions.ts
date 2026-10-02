@@ -19,6 +19,10 @@ export async function decideAction(
   const client = await getCurrentClient();
   if (!client) return { ok: false, error: "Sessão expirada. Entre novamente." };
 
+  if (decision === "reprovado" && !comment.trim()) {
+    return { ok: false, error: "Informe o motivo da reprovação." };
+  }
+
   // Garante que o entregável é do cliente logado (isolamento).
   const [d] = await db
     .select()

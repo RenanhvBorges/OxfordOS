@@ -290,7 +290,8 @@ export const tasks = pgTable(
     area: text("area").notNull().default("geral"),
     platform: text("platform"),
 
-    // When — quando (prazo + recorrência)
+    // When — quando (início + prazo + recorrência). O início alimenta o Gantt.
+    startDate: timestamp("start_date"),
     dueDate: timestamp("due_date"),
     recurrence: text("recurrence").notNull().default("nenhuma"),
     // Liga instâncias geradas à tarefa-modelo recorrente.

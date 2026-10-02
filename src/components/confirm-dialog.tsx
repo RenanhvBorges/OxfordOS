@@ -14,6 +14,7 @@ export function ConfirmDialog({
   confirmLabel,
   confirmVariant = "primary",
   pending = false,
+  confirmDisabled = false,
   onConfirm,
   onCancel,
 }: {
@@ -23,6 +24,8 @@ export function ConfirmDialog({
   confirmLabel: string;
   confirmVariant?: "primary" | "danger" | "accent";
   pending?: boolean;
+  /** Ex: motivo obrigatório ainda não preenchido. */
+  confirmDisabled?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -50,12 +53,16 @@ export function ConfirmDialog({
     >
       <div className="p-6">
         <h2 className="font-display text-xl text-ink-950">{title}</h2>
-        {children && <div className="mt-2 text-sm text-ink-600">{children}</div>}
+        {children && <div className="mt-2 space-y-2 text-sm text-ink-600">{children}</div>}
         <div className="mt-6 flex justify-end gap-2">
           <Button variant="ghost" onClick={onCancel} disabled={pending}>
             Voltar
           </Button>
-          <Button variant={confirmVariant} onClick={onConfirm} disabled={pending} autoFocus>
+          <Button
+            variant={confirmVariant}
+            onClick={onConfirm}
+            disabled={pending || confirmDisabled}
+          >
             {pending ? "Registrando…" : confirmLabel}
           </Button>
         </div>

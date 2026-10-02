@@ -57,10 +57,17 @@ Além disso, abrir o dashboard de um cliente com dados de mais de 3 horas
 dispara nova coleta em segundo plano. `ADS_MODE=sample` liga dados de exemplo
 (só para demonstração).
 
+### Atualização de banco ao publicar
+
+Mudanças de schema exigem rodar as migrações no banco de produção
+(`npm run db:migrate` com o `DATABASE_URL` de produção) **antes** de publicar
+o código novo. Migrações recentes: `0006` (conexões Meta/Google) e `0007`
+(data de início das tarefas, usada no Cronograma).
+
 ## Ambientes
 
-- **Modo Interno** (`/`, `/tarefas`, `/clientes`, `/filas`, `/head`, `/gestao`,
-  `/admin`): colaboradores, login por e-mail/senha.
+- **Modo Interno** (`/`, `/tarefas`, `/clientes`, `/filas`, `/cronograma`,
+  `/head`, `/gestao`, `/admin`): colaboradores, login por e-mail/senha.
 - **Modo Cliente** (`/portal`): clientes, login por magic link. Isolado do
   Modo Interno (sessão e proxy próprios).
 

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Badge } from "@/components/ui";
 import { STATUS_META, AREA_META, isOverdue } from "@/lib/tasks";
 import type { TaskStatus, TaskArea } from "@/db/schema";
+import { TZ } from "@/lib/dates";
 
 export interface TaskCardData {
   id: string;
@@ -17,6 +18,7 @@ export interface TaskCardData {
 
 function formatDue(d: Date) {
   return new Intl.DateTimeFormat("pt-BR", {
+    timeZone: TZ,
     day: "2-digit",
     month: "short",
   }).format(d);

@@ -1,7 +1,7 @@
 import "server-only";
 import { db } from "@/db";
 import { clients, tasks } from "@/db/schema";
-import { eq, or } from "drizzle-orm";
+import { eq, or, inArray, type SQL } from "drizzle-orm";
 import { TASK_AREA, type TaskArea } from "@/db/schema";
 import { headAreasFor, operatorAreasFor } from "./org";
 import { can, type CurrentUser } from "./session";
@@ -172,6 +172,24 @@ export async function canDeleteTask(
 ): Promise<boolean> {
   if (user.isAdmin || task.createdBy === user.id) return true;
   return can(user, "tarefas.excluir") && (await canViewTask(user, task));
+}
+
+/**
+ * Condição SQL equivalente a canViewTask para listas (ex: Gantt), sem
+ * subtarefas. `undefined` = sem restrição (vê tudo).
+ */
+export async function taskScopeCondition(user: CurrentUser): Promise<SQL | undefined> {
+  if (seesEverything(user)) return undefined;
+  const conds: SQL[] = [eq(tasks.assigneeId, user.id), eq(tasks.createdBy, user.id)];
+  if (user.permissions.has("tarefas.ver_cliente")) {
+    const ids = await visibleClientIdsFor(user);
+    if (ids === "all") return undefined;
+    if (ids.length > 0) conds.push(inArray(tasks.clientId, ids));
+  }
+  const areas = visibleAreasFor(user);
+  if (areas === "all") return undefined;
+  if (areas.length > 0) conds.push(inArray(tasks.area, areas));
+  return or(...conds);
 }
 
 export const ALL_AREAS = TASK_AREA;

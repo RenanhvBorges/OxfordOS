@@ -63,6 +63,10 @@ export async function materializeRecurrences(
           status: "a_fazer",
           recurrence: "nenhuma",
           recurrenceParentId: tpl.id,
+          // Mantém a mesma duração do modelo (início → prazo).
+          startDate: tpl.startDate
+            ? new Date(due.getTime() - (tpl.dueDate!.getTime() - tpl.startDate.getTime()))
+            : null,
           dueDate: due,
         })
         .returning();

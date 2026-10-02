@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { getCurrentClient } from "@/lib/client-auth";
 import { listDecisionLogForClient } from "@/lib/deliverable-service";
 import { Card, Badge } from "@/components/ui";
+import { TZ } from "@/lib/dates";
 
 export default async function PortalHistoricoPage() {
   const client = await getCurrentClient();
@@ -40,6 +41,7 @@ export default async function PortalHistoricoPage() {
                 <p className="mt-1 text-xs text-ink-400">
                   {entry.decidedByName} ·{" "}
                   {new Intl.DateTimeFormat("pt-BR", {
+    timeZone: TZ,
                     day: "2-digit",
                     month: "long",
                     year: "numeric",

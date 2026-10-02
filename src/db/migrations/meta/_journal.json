@@ -50,6 +50,13 @@
       "when": 1790970673700,
       "tag": "0006_platform_credentials",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1790971784819,
+      "tag": "0007_task_start_date",
+      "breakpoints": true
     }
   ]
 }

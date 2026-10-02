@@ -15,19 +15,13 @@ import { deliverableLinks } from "@/db/schema";
 import { inArray } from "drizzle-orm";
 import { listClients, listActiveUsers } from "@/lib/queries";
 import { Badge } from "@/components/ui";
+import { toLocalInput, TZ } from "@/lib/dates";
 import { STATUS_META, AREA_META, RECURRENCE_META, isOverdue } from "@/lib/tasks";
 import type { TaskStatus, TaskArea, Recurrence } from "@/db/schema";
 import { TaskDetailClient } from "./task-detail-client";
 import type { TaskCardData } from "@/components/task-card";
 import type { TaskDefaults } from "@/components/task-form";
 
-function toLocalInput(d: Date | null): string | null {
-  if (!d) return null;
-  // yyyy-MM-ddTHH:mm no fuso local
-  const off = d.getTimezoneOffset();
-  const local = new Date(d.getTime() - off * 60 * 1000);
-  return local.toISOString().slice(0, 16);
-}
 
 export default async function TaskPage({
   params,
@@ -84,6 +78,7 @@ export default async function TaskPage({
     clientId: full.clientId,
     area: full.area,
     platform: full.platform,
+    startDate: toLocalInput(full.startDate),
     dueDate: toLocalInput(full.dueDate),
     recurrence: full.recurrence,
     briefing: full.briefing,
@@ -110,6 +105,13 @@ export default async function TaskPage({
       label: "When",
       value:
         [
+          full.startDate
+            ? `Início ${new Intl.DateTimeFormat("pt-BR", {
+                day: "2-digit",
+                month: "short",
+                timeZone: TZ,
+              }).format(full.startDate)}`
+            : null,
           full.dueDate
             ? new Intl.DateTimeFormat("pt-BR", {
                 day: "2-digit",
@@ -117,6 +119,7 @@ export default async function TaskPage({
                 year: "numeric",
                 hour: "2-digit",
                 minute: "2-digit",
+                timeZone: TZ,
               }).format(full.dueDate)
             : null,
           full.recurrence !== "nenhuma"

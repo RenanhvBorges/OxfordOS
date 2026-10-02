@@ -23,7 +23,8 @@ export interface TaskDefaults {
   clientId?: string | null;
   area?: string;
   platform?: string | null;
-  dueDate?: string | null; // yyyy-MM-ddTHH:mm
+  startDate?: string | null; // yyyy-MM-ddTHH:mm (Brasília)
+  dueDate?: string | null; // yyyy-MM-ddTHH:mm (Brasília)
   recurrence?: string;
   briefing?: string | null;
   budget?: string | null;
@@ -187,14 +188,30 @@ export function TaskForm({
           </div>
         </Section>
 
-        <Section letter="W" word="When (quando)" hint="prazo e recorrência">
+        <Section letter="W" word="When (quando)" hint="início, prazo e recorrência">
           <div className="grid grid-cols-2 gap-3">
-            <input
-              type="datetime-local"
-              name="dueDate"
-              defaultValue={d.dueDate ?? ""}
-              className={fieldCls}
-            />
+            <div>
+              <Label htmlFor="startDate">Início</Label>
+              <input
+                id="startDate"
+                type="datetime-local"
+                name="startDate"
+                defaultValue={d.startDate ?? ""}
+                className={fieldCls}
+              />
+            </div>
+            <div>
+              <Label htmlFor="dueDate">Prazo (fim)</Label>
+              <input
+                id="dueDate"
+                type="datetime-local"
+                name="dueDate"
+                defaultValue={d.dueDate ?? ""}
+                className={fieldCls}
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
             <select
               name="recurrence"
               defaultValue={d.recurrence ?? "nenhuma"}

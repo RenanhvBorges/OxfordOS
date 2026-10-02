@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import Link from "next/link";
 import { Button, Input, Card, Badge } from "@/components/ui";
 import { TaskForm, type TaskDefaults, type TaskFormOption } from "@/components/task-form";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { TaskCard, type TaskCardData } from "@/components/task-card";
 import { STATUS_META, AREA_META, allowedTransitions } from "@/lib/tasks";
 import type { TaskStatus, TaskArea } from "@/db/schema";
@@ -19,6 +20,7 @@ import {
   createDeliverableAction,
   sendDeliverableAction,
 } from "../deliverable-actions";
+import { TZ } from "@/lib/dates";
 
 interface LinkRow {
   id: string;
@@ -62,6 +64,8 @@ const ACTION_LABELS: Record<string, string> = {
   enviou_aprovacao: "enviou para aprovação do cliente",
   cliente_aprovou: "— cliente APROVOU",
   cliente_reprovou: "— cliente REPROVOU",
+  reprovou: "reprovou a entrega",
+  atribuiu: "trocou o responsável",
 };
 
 export function TaskDetailClient({
@@ -196,6 +200,7 @@ export function TaskDetailClient({
                   </p>
                   <p className="text-xs text-ink-400">
                     {new Intl.DateTimeFormat("pt-BR", {
+    timeZone: TZ,
                       day: "2-digit",
                       month: "short",
                       hour: "2-digit",
@@ -227,12 +232,21 @@ function StatusControl({
 }) {
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  // Reprovar abre o pop-up pedindo o motivo (obrigatório).
+  const [rejecting, setRejecting] = useState(false);
+  const [reason, setReason] = useState("");
   const next = allowedTransitions(status, requiresClientApproval);
 
-  function change(to: TaskStatus) {
+  function change(to: TaskStatus, motivo?: string) {
+    if (to === "reprovada" && motivo === undefined) {
+      setReason("");
+      setRejecting(true);
+      return;
+    }
     setError(null);
     startTransition(async () => {
-      const res = await changeStatusAction(taskId, to);
+      const res = await changeStatusAction(taskId, to, motivo);
+      setRejecting(false);
       if (!res.ok) setError(res.error ?? "Falha.");
     });
   }
@@ -240,6 +254,29 @@ function StatusControl({
   return (
     <Card className="p-6">
       <h2 className="mb-3 text-sm font-semibold text-ink-700">Status</h2>
+      <ConfirmDialog
+        open={rejecting}
+        title="Reprovar entrega"
+        confirmLabel="Reprovar"
+        confirmVariant="danger"
+        pending={pending}
+        confirmDisabled={!reason.trim()}
+        onConfirm={() => change("reprovada", reason.trim())}
+        onCancel={() => setRejecting(false)}
+      >
+        <label htmlFor="motivo-reprovacao" className="block font-medium text-ink-700">
+          Motivo da reprovação *
+        </label>
+        <textarea
+          id="motivo-reprovacao"
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          placeholder="O que precisa ser ajustado?"
+          autoFocus
+          className="min-h-24 w-full rounded-lg border border-ink-200 bg-white px-3 py-2 text-sm text-ink-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/25"
+        />
+        <p className="text-xs text-ink-400">O motivo fica registrado na atividade da tarefa.</p>
+      </ConfirmDialog>
       <div className="mb-4">
         <Badge color={STATUS_META[status].color}>
           {STATUS_META[status].label}

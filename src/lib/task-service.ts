@@ -25,7 +25,7 @@ import {
   type SQL,
 } from "drizzle-orm";
 import { NONE, type TaskFilters } from "./task-filters";
-import { allowedTransitions } from "./tasks";
+import { allowedTransitions, STATUS_META } from "./tasks";
 import { alias } from "drizzle-orm/pg-core";
 
 // ---------------------------------------------------------------------------
@@ -39,6 +39,7 @@ const taskListColumns = {
   title: tasks.title,
   status: tasks.status,
   area: tasks.area,
+  startDate: tasks.startDate,
   dueDate: tasks.dueDate,
   clientId: tasks.clientId,
   clientName: clients.name,
@@ -127,6 +128,42 @@ export async function listTasksByArea(area: string, filters?: TaskFilters) {
   return listTasks(eq(tasks.area, area), filters);
 }
 
+/**
+ * Tarefas para o Gantt: de topo, visíveis (`scope`), filtradas, que tenham
+ * alguma data e cruzem a janela [from, to).
+ */
+export async function listTasksForGantt(
+  scope: SQL | undefined,
+  filters: TaskFilters,
+  from: Date,
+  to: Date,
+) {
+  const start = sql`coalesce(${tasks.startDate}, least(${tasks.createdAt}, ${tasks.dueDate}), ${tasks.dueDate})`;
+  const end = sql`coalesce(${tasks.dueDate}, ${tasks.startDate})`;
+  return db
+    .select({
+      ...taskListColumns,
+      startDate: tasks.startDate,
+      completedAt: tasks.completedAt,
+    })
+    .from(tasks)
+    .leftJoin(clients, eq(tasks.clientId, clients.id))
+    .leftJoin(assigneeAlias, eq(tasks.assigneeId, assigneeAlias.id))
+    .where(
+      and(
+        isNull(tasks.parentTaskId),
+        scope,
+        or(isNotNull(tasks.startDate), isNotNull(tasks.dueDate)),
+        // SQL bruto não converte Date: passa ISO (UTC, como as colunas guardam).
+        sql`${start} < ${to.toISOString()}::timestamp`,
+        sql`${end} >= ${from.toISOString()}::timestamp`,
+        ...filterConditions(filters),
+      ),
+    )
+    .orderBy(sql`${start} asc`, asc(tasks.title))
+    .limit(500);
+}
+
 /** Contagem de tarefas abertas por área, para o índice de filas. */
 export async function areaOpenCounts() {
   const rows = await db
@@ -201,6 +238,7 @@ export interface TaskInput {
   clientId?: string | null;
   area: string;
   platform?: string | null;
+  startDate?: Date | null;
   dueDate?: Date | null;
   recurrence: string;
   briefing?: string | null;
@@ -263,7 +301,7 @@ export async function changeTaskStatus(
     })
     .where(eq(tasks.id, taskId));
 
-  await logTaskActivity(taskId, userId, "mudou_status", `→ ${next}`);
+  await logTaskActivity(taskId, userId, "mudou_status", `→ ${STATUS_META[next].label}`);
   return { ok: true };
 }
 

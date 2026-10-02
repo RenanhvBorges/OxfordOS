@@ -6,6 +6,7 @@ import { db } from "@/db";
 import { tasks, users } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { getCurrentUser, can } from "@/lib/session";
+import { parseLocalInput } from "@/lib/dates";
 import { canMutateTask, canReassignTask, canDeleteTask } from "@/lib/scope";
 import {
   createTask,
@@ -26,11 +27,6 @@ export type TaskActionResult = {
   id?: string;
 };
 
-function parseDue(value: string | null): Date | null {
-  if (!value) return null;
-  const d = new Date(value);
-  return isNaN(d.getTime()) ? null : d;
-}
 
 function parseTaskForm(formData: FormData): TaskInput {
   const s = (k: string) => {
@@ -45,7 +41,8 @@ function parseTaskForm(formData: FormData): TaskInput {
     clientId: s("clientId"),
     area: String(formData.get("area") ?? "geral").trim() || "geral",
     platform: s("platform"),
-    dueDate: parseDue(s("dueDate")),
+    startDate: parseLocalInput(s("startDate")),
+    dueDate: parseLocalInput(s("dueDate")),
     recurrence: String(formData.get("recurrence") ?? "nenhuma").trim() || "nenhuma",
     briefing: s("briefing"),
     budget: s("budget"),
@@ -77,6 +74,9 @@ export async function createTaskAction(
 
   const input = parseTaskForm(formData);
   if (!input.title) return { ok: false, error: "O título (What) é obrigatório." };
+  if (input.startDate && input.dueDate && input.startDate > input.dueDate) {
+    return { ok: false, error: "O início não pode ser depois do prazo." };
+  }
 
   // Subtarefa: exige poder mexer na tarefa-mãe e herda o "onde" dela.
   if (input.parentTaskId) {
@@ -119,6 +119,9 @@ export async function updateTaskAction(
   const { parentTaskId: _ignored, ...input } = parseTaskForm(formData);
   void _ignored; // a edição nunca move a tarefa de/para outra tarefa-mãe
   if (!input.title) return { ok: false, error: "O título (What) é obrigatório." };
+  if (input.startDate && input.dueDate && input.startDate > input.dueDate) {
+    return { ok: false, error: "O início não pode ser depois do prazo." };
+  }
 
   // Responsável: campo ausente (sem permissão de reatribuir) = mantém.
   const changes: Partial<TaskInput> = { ...input };
@@ -159,13 +162,23 @@ async function logAssignment(taskId: string, assigneeId: string | null, userId: 
 export async function changeStatusAction(
   taskId: string,
   next: TaskStatus,
+  reason?: string,
 ): Promise<TaskActionResult> {
   const { user, allowed } = await canMutate(taskId);
   if (!user) return { ok: false, error: "Não autenticado." };
   if (!allowed) return { ok: false, error: "Sem permissão." };
 
+  // Reprovar exige motivo: quem executa precisa saber o que ajustar.
+  const motivo = reason?.trim() ?? "";
+  if (next === "reprovada" && !motivo) {
+    return { ok: false, error: "Informe o motivo da reprovação." };
+  }
+
   const res = await changeTaskStatus(taskId, next, user.id);
   if (!res.ok) return res;
+  if (next === "reprovada") {
+    await logTaskActivity(taskId, user.id, "reprovou", `Motivo: ${motivo}`);
+  }
   revalidatePath("/tarefas/" + taskId);
   revalidatePath("/");
   return { ok: true };

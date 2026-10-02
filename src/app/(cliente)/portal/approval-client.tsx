@@ -23,21 +23,22 @@ export function ApprovalItem({ deliverable }: { deliverable: DeliverableView }) 
   );
   const [error, setError] = useState<string | null>(null);
 
+  // Motivo da reprovação, preenchido no próprio pop-up (obrigatório).
+  const [reason, setReason] = useState("");
+
   function ask(decision: "aprovado" | "reprovado") {
-    // Reprovar exige comentário (para o time saber o que ajustar).
-    if (decision === "reprovado" && !comment.trim()) {
-      setError("Conte no comentário o que precisa ajustar para reprovar.");
-      return;
-    }
     setError(null);
+    if (decision === "reprovado") setReason(comment);
     setConfirming(decision);
   }
 
   function confirm() {
     if (!confirming || pending) return;
     const decision = confirming;
+    const text = decision === "reprovado" ? reason : comment;
+    if (decision === "reprovado" && !reason.trim()) return;
     startTransition(async () => {
-      const res = await decideAction(deliverable.id, decision, comment);
+      const res = await decideAction(deliverable.id, decision, text);
       setConfirming(null);
       if (!res.ok) setError(res.error ?? "Falha ao registrar.");
       else router.refresh();
@@ -77,7 +78,7 @@ export function ApprovalItem({ deliverable }: { deliverable: DeliverableView }) 
         <textarea
           value={comment}
           onChange={(e) => setComment(e.target.value)}
-          placeholder="Comentário (obrigatório se reprovar)"
+          placeholder="Comentário (opcional)"
           className="min-h-20 w-full rounded-lg border border-ink-200 bg-white px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/25"
         />
       </div>
@@ -103,6 +104,7 @@ export function ApprovalItem({ deliverable }: { deliverable: DeliverableView }) 
         confirmLabel={confirming === "aprovado" ? "Sim, aprovar" : "Sim, reprovar"}
         confirmVariant={confirming === "aprovado" ? "primary" : "danger"}
         pending={pending}
+        confirmDisabled={confirming === "reprovado" && !reason.trim()}
         onConfirm={confirm}
         onCancel={() => setConfirming(null)}
       >
@@ -110,12 +112,26 @@ export function ApprovalItem({ deliverable }: { deliverable: DeliverableView }) 
           Você está {confirming === "aprovado" ? "aprovando" : "reprovando"}{" "}
           <strong>{deliverable.title}</strong>.
         </p>
-        {comment.trim() && (
-          <p className="mt-2 rounded-lg bg-paper px-3 py-2 italic">“{comment.trim()}”</p>
+        {confirming === "reprovado" ? (
+          <div>
+            <label htmlFor={`motivo-${deliverable.id}`} className="mb-1 block font-medium text-ink-700">
+              Motivo da reprovação *
+            </label>
+            <textarea
+              id={`motivo-${deliverable.id}`}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="O que precisa ser ajustado?"
+              autoFocus
+              className="min-h-24 w-full rounded-lg border border-ink-200 bg-white px-3 py-2 text-sm text-ink-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/25"
+            />
+          </div>
+        ) : (
+          comment.trim() && (
+            <p className="rounded-lg bg-paper px-3 py-2 italic">“{comment.trim()}”</p>
+          )
         )}
-        <p className="mt-2">
-          A decisão fica registrada no histórico e não pode ser desfeita.
-        </p>
+        <p>A decisão fica registrada no histórico e não pode ser desfeita.</p>
       </ConfirmDialog>
     </Card>
   );
