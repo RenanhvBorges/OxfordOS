@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "tsx src/db/migrate-on-build.ts && next build",
     "start": "next start",
     "lint": "eslint",
     "db:generate": "drizzle-kit generate",
@@ -15,7 +15,8 @@
     "db:bootstrap-admin": "tsx src/db/bootstrap-admin.ts",
     "tasks:recurrence": "tsx src/db/run-recurrence.ts",
     "db:demo": "tsx src/db/demo-seed.ts",
-    "ads:sync": "tsx src/db/run-ads-sync.ts"
+    "ads:sync": "tsx src/db/run-ads-sync.ts",
+    "build:app": "next build"
   },
   "dependencies": {
     "better-auth": "^1.6.23",

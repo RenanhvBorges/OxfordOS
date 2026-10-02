@@ -59,10 +59,12 @@ dispara nova coleta em segundo plano. `ADS_MODE=sample` liga dados de exemplo
 
 ### Atualização de banco ao publicar
 
-Mudanças de schema exigem rodar as migrações no banco de produção
-(`npm run db:migrate` com o `DATABASE_URL` de produção) **antes** de publicar
-o código novo. Migrações recentes: `0006` (conexões Meta/Google) e `0007`
-(data de início das tarefas, usada no Cronograma).
+As migrações rodam **automaticamente em todo deploy**: `npm run build`
+executa `src/db/migrate-on-build.ts` antes do `next build`, usando o banco
+da integração Neon (`DATABASE_URL_UNPOOLED`/`DATABASE_URL`). Se uma migração
+falhar, o build falha e a versão anterior continua no ar. Sem banco
+configurado (build local), o passo é pulado. `npm run build:app` builda sem
+migrar.
 
 ## Ambientes
 
@@ -100,7 +102,7 @@ Acesse http://localhost:3000 e entre com o admin criado no passo 4.
 | Script | Descrição |
 |---|---|
 | `npm run dev` | Servidor de desenvolvimento |
-| `npm run build` | Build de produção |
+| `npm run build` | Aplica migrações pendentes + build de produção |
 | `npm run db:generate` | Gera migração a partir do schema |
 | `npm run db:migrate` | Aplica migrações |
 | `npm run db:seed` | Semeia cargos e permissões (idempotente) |
