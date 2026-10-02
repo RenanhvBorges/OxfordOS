@@ -1,5 +1,7 @@
 import Image from "next/image";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
+import { materializeRecurrencesIfDue } from "@/lib/recurrence";
 import { getCurrentUser } from "@/lib/session";
 import { isHead } from "@/lib/org";
 import { SideNav, type NavItem } from "@/components/nav";
@@ -16,6 +18,10 @@ export default async function InternoLayout({
   // Sessão ausente ou colaborador desativado → login.
   if (!user) redirect("/login");
   if (!user.isActive) redirect("/login");
+
+  // Tarefas recorrentes: gera as ocorrências pendentes em segundo plano,
+  // depois de responder (no máximo a cada 30 min).
+  after(materializeRecurrencesIfDue);
 
   const items: NavItem[] = [
     { href: "/", label: "Minhas Tarefas" },

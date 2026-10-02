@@ -57,6 +57,13 @@
       "when": 1790971784819,
       "tag": "0007_task_start_date",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1790973069781,
+      "tag": "0008_recurrence_unique",
+      "breakpoints": true
     }
   ]
 }

@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "tasks_recurrence_occurrence_uniq" ON "tasks" USING btree ("recurrence_parent_id","due_date") WHERE "tasks"."recurrence_parent_id" is not null;

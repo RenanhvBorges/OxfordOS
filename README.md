@@ -51,11 +51,13 @@ feita uma vez, pela Oxford, e vale para todos os clientes:
 3. Em cada cliente (*Clientes → cliente → Integrações de anúncios*), escolha a
    conta de anúncios na lista. A primeira coleta acontece na hora.
 
-Atualização: a Vercel Cron chama `/api/cron/diario` todo dia às 6h (BRT)
-— gera tarefas recorrentes e coleta métricas (`CRON_SECRET` obrigatório).
-Além disso, abrir o dashboard de um cliente com dados de mais de 3 horas
-dispara nova coleta em segundo plano. `ADS_MODE=sample` liga dados de exemplo
-(só para demonstração).
+Atualização **manual**: botão "Sincronizar" na página do cliente ou
+"Sincronizar todos os clientes agora" em *Administração → Integrações* (ou
+`npm run ads:sync`). Os dashboards mostram a última coleta com a hora.
+`ADS_MODE=sample` liga dados de exemplo (só para demonstração).
+
+Tarefas recorrentes são geradas automaticamente em segundo plano quando a
+equipe usa o sistema (no máximo a cada 30 min) — não há agendador externo.
 
 ### Atualização de banco ao publicar
 
@@ -108,9 +110,9 @@ Acesse http://localhost:3000 e entre com o admin criado no passo 4.
 | `npm run db:seed` | Semeia cargos e permissões (idempotente) |
 | `npm run db:studio` | Drizzle Studio (inspeção do banco) |
 | `npm run db:bootstrap-admin` | Cria o primeiro admin |
-| `npm run tasks:recurrence` | Gera ocorrências de tarefas recorrentes (rodar via cron) |
+| `npm run tasks:recurrence` | Gera ocorrências de tarefas recorrentes (o app já faz isso sozinho) |
 | `npm run db:demo` | Semeia dados de demonstração (usuários, cliente, tarefas) |
-| `npm run ads:sync` | Coleta métricas de todas as integrações (manual; em produção roda pela Vercel Cron) |
+| `npm run ads:sync` | Coleta métricas de todas as integrações (equivale ao botão "Sincronizar todos") |
 
 ## Convites e acesso — sem e-mail
 

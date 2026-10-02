@@ -9,7 +9,7 @@ import {
   index,
   jsonb,
 } from "drizzle-orm/pg-core";
-import { relations } from "drizzle-orm";
+import { relations, sql } from "drizzle-orm";
 
 /**
  * OxfordOS — Schema Fase 0 (Fundação)
@@ -321,6 +321,11 @@ export const tasks = pgTable(
     index("tasks_client_idx").on(t.clientId),
     index("tasks_status_idx").on(t.status),
     index("tasks_parent_idx").on(t.parentTaskId),
+    // Uma ocorrência por prazo em cada série recorrente: impede duplicatas se
+    // o motor de recorrência rodar em paralelo.
+    uniqueIndex("tasks_recurrence_occurrence_uniq")
+      .on(t.recurrenceParentId, t.dueDate)
+      .where(sql`${t.recurrenceParentId} is not null`),
   ],
 );
 

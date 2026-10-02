@@ -2,6 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
+import { materializeRecurrences } from "@/lib/recurrence";
 import { db } from "@/db";
 import { tasks, users } from "@/db/schema";
 import { eq } from "drizzle-orm";
@@ -101,6 +103,7 @@ export async function createTaskAction(
   input.assigneeId = assignee;
 
   const task = await createTask(input, user.id);
+  if (input.recurrence !== "nenhuma") after(() => materializeRecurrences());
   revalidatePath("/");
   revalidatePath("/tarefas/" + task.id);
   return { ok: true, message: "Tarefa criada.", id: task.id };
@@ -138,6 +141,9 @@ export async function updateTaskAction(
   }
 
   await updateTask(taskId, changes, user.id);
+  if (changes.recurrence && changes.recurrence !== "nenhuma") {
+    after(() => materializeRecurrences());
+  }
   if (changes.assigneeId !== undefined && changes.assigneeId !== task.assigneeId) {
     await logAssignment(taskId, changes.assigneeId ?? null, user.id);
   }
@@ -214,7 +220,6 @@ export async function removeLinkAction(
 export async function runRecurrenceAction(): Promise<TaskActionResult> {
   const user = await getCurrentUser();
   if (!user?.isAdmin) return { ok: false, error: "Ação restrita a admins." };
-  const { materializeRecurrences } = await import("@/lib/recurrence");
   const res = await materializeRecurrences();
   revalidatePath("/");
   return {

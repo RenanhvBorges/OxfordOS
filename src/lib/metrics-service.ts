@@ -4,7 +4,7 @@ import {
   metricSnapshots,
   type AdPlatform,
 } from "@/db/schema";
-import { eq, and, desc, ne, or, isNull, lt, sql } from "drizzle-orm";
+import { eq, and, desc, ne, sql } from "drizzle-orm";
 import {
   resolveProvider,
   isSampleMode,
@@ -18,11 +18,10 @@ import { resolveIntegrationCredential } from "./ads/credentials";
 /**
  * Coleta e cache de métricas (requisito §9): sempre servimos o último snapshot
  * com "atualizado em"; se a API externa falhar, o snapshot anterior permanece
- * e o dashboard nunca quebra.
+ * e o dashboard nunca quebra. A coleta é MANUAL (botões "Sincronizar"):
+ * decisão da Oxford — sem rotina automática por enquanto.
  */
 
-/** Idade a partir da qual uma página aberta dispara nova coleta em segundo plano. */
-const STALE_AFTER_MS = 3 * 60 * 60 * 1000;
 /** Chamadas simultâneas por sync (evita estourar limite de taxa das APIs). */
 const CONCURRENCY = 4;
 
@@ -126,8 +125,8 @@ export async function syncIntegration(integrationId: string): Promise<{
 }
 
 /**
- * Sincroniza todas as integrações não pausadas (cron diário). Integrações em
- * erro também são retentadas — o problema pode já ter sido corrigido.
+ * Sincroniza todas as integrações não pausadas (botão "Sincronizar todos" em
+ * Administração → Integrações). Integrações em erro também são retentadas.
  */
 export async function syncAllIntegrations() {
   const integrations = await db
@@ -138,30 +137,6 @@ export async function syncAllIntegrations() {
   return { total: integrations.length, ok: results.filter((r) => r.ok).length };
 }
 
-/**
- * Atualiza em segundo plano as integrações de um cliente cujo último sync é
- * antigo. A "reserva" é atômica (UPDATE ... RETURNING), então duas abas
- * abertas ao mesmo tempo não disparam a mesma coleta duas vezes.
- */
-export async function refreshStaleIntegrations(clientId: string) {
-  const threshold = new Date(Date.now() - STALE_AFTER_MS);
-  const claimed = await db
-    .update(clientIntegrations)
-    .set({ lastSyncedAt: new Date() })
-    .where(
-      and(
-        eq(clientIntegrations.clientId, clientId),
-        ne(clientIntegrations.status, "pausada"),
-        or(
-          isNull(clientIntegrations.lastSyncedAt),
-          lt(clientIntegrations.lastSyncedAt, threshold),
-        ),
-      ),
-    )
-    .returning({ id: clientIntegrations.id });
-  for (const c of claimed) await syncIntegration(c.id);
-  return claimed.length;
-}
 
 /** Descarta os snapshots de uma integração (ex: trocou a conta de anúncios). */
 export async function clearSnapshots(clientId: string, platform: string) {

@@ -6,12 +6,7 @@ import { eq } from "drizzle-orm";
 import { getCurrentUser, can } from "@/lib/session";
 import { canAccessClient } from "@/lib/scope";
 import { listTasksByClient } from "@/lib/task-service";
-import { after } from "next/server";
-import {
-  getClientIntegrations,
-  buildPerformanceBlocks,
-  refreshStaleIntegrations,
-} from "@/lib/metrics-service";
+import { getClientIntegrations, buildPerformanceBlocks } from "@/lib/metrics-service";
 import { PortalContacts } from "./portal-contacts";
 import { IntegrationsPanel } from "./integrations-panel";
 import { PerformanceDashboard } from "@/components/performance-dashboard";
@@ -22,9 +17,6 @@ import { listActiveUsers } from "@/lib/queries";
 import { parseTaskFilters, hasActiveFilters } from "@/lib/task-filters";
 import { TaskFilterBar } from "@/components/task-filter-bar";
 import type { TaskArea } from "@/db/schema";
-
-// Folga para a coleta em segundo plano (after) terminar.
-export const maxDuration = 60;
 
 export default async function ClientProjectPage({
   params,
@@ -80,8 +72,6 @@ export default async function ClientProjectPage({
     canManageIntegrations ? getClientIntegrations(id) : Promise.resolve([]),
     showPerformance ? buildPerformanceBlocks(id) : Promise.resolve([]),
   ]);
-  // Dados com mais de 3h: coleta de novo depois de responder (não atrasa a página).
-  if (showPerformance) after(() => refreshStaleIntegrations(id));
 
   // Agrupa por área (o projeto do cliente cruza áreas — D7).
   const byArea = new Map<string, TaskCardData[]>();

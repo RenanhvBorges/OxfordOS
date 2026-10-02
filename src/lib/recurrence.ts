@@ -69,7 +69,11 @@ export async function materializeRecurrences(
             : null,
           dueDate: due,
         })
+        // Outra execução já criou esta ocorrência: segue para a próxima.
+        .onConflictDoNothing()
         .returning();
+      cursor = due;
+      if (!instance) continue;
 
       await db.insert(taskActivity).values({
         taskId: instance.id,
@@ -80,11 +84,32 @@ export async function materializeRecurrences(
 
       created++;
       generatedForSeries++;
-      cursor = due;
     }
 
     if (generatedForSeries > 0) seriesTouched++;
   }
 
   return { created, series: seriesTouched };
+}
+
+// Última execução nesta instância do servidor (gatilho preguiçoso abaixo).
+let lastRunAt = 0;
+const MIN_INTERVAL_MS = 30 * 60 * 1000;
+
+/**
+ * Gera as ocorrências pendentes no máximo a cada 30 min por instância. É
+ * chamado (em segundo plano) quando alguém da equipe usa o sistema — dispensa
+ * agendador externo. Duplicatas entre instâncias são barradas pelo índice
+ * único (série, prazo).
+ */
+export async function materializeRecurrencesIfDue() {
+  const now = Date.now();
+  if (now - lastRunAt < MIN_INTERVAL_MS) return;
+  lastRunAt = now;
+  try {
+    await materializeRecurrences();
+  } catch (err) {
+    lastRunAt = 0; // tenta de novo na próxima navegação
+    console.error("Recorrência falhou:", err);
+  }
 }

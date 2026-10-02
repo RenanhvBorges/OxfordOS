@@ -293,10 +293,10 @@ export function IntegracoesClient({
       <Card className="p-6">
         <h2 className="mb-1 text-lg font-semibold text-ink-900">Coleta de dados</h2>
         <p className="mb-3 text-sm text-ink-600">
-          Os dados são coletados automaticamente uma vez por dia e sempre que
-          alguém abre o dashboard de um cliente com dados de mais de 3 horas.
-          Para conectar a conta de cada cliente, abra o cliente → Integrações de
-          anúncios.
+          A coleta é manual: use o botão abaixo para atualizar todos os
+          clientes, ou “Sincronizar” na página de um cliente (Integrações de
+          anúncios). Os dashboards mostram sempre a última coleta, com a hora
+          em que foi feita.
         </p>
         <Button
           variant="secondary"

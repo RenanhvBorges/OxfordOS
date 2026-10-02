@@ -32,9 +32,7 @@ export function proxy(request: NextRequest) {
   // ---- Modo Interno ----
   const isPublic =
     INTERNAL_PUBLIC.some((r) => pathname.startsWith(r)) ||
-    pathname.startsWith("/api/auth") ||
-    // Cron da Vercel: autenticado por CRON_SECRET dentro da rota.
-    pathname.startsWith("/api/cron");
+    pathname.startsWith("/api/auth");
   if (isPublic) return NextResponse.next();
 
   const sessionCookie = getSessionCookie(request);
