@@ -1,5 +1,6 @@
 import type { AdsProvider, FetchParams, CampaignMetrics } from "./types";
 import { sumCampaigns } from "./types";
+import type { DailyPoint, Period } from "./types";
 import type { AdPlatform } from "@/db/schema";
 
 /**
@@ -30,6 +31,41 @@ const CAMPAIGN_NAMES: Record<AdPlatform, string[]> = {
     "Performance Max — Catálogo",
   ],
 };
+
+const DAYS_BY_PERIOD: Record<Period, number> = {
+  today: 1,
+  last_7d: 7,
+  last_30d: 30,
+  this_month: 15,
+  last_month: 30,
+};
+
+/** Divide os totais em dias, com variação determinística (dados de exemplo). */
+function sampleDaily(
+  totals: { spend: number; impressions: number; clicks: number; conversions: number; revenue: number },
+  period: Period,
+  rnd: () => number,
+): DailyPoint[] {
+  const n = DAYS_BY_PERIOD[period];
+  const weights = Array.from({ length: n }, () => 0.5 + rnd());
+  const sum = weights.reduce((a, b) => a + b, 0);
+  const end = Date.now();
+  return weights.map((w, i) => {
+    const share = w / sum;
+    const date = new Date(end - (n - 1 - i) * 86400000).toISOString().slice(0, 10);
+    return {
+      date,
+      spend: Math.round(totals.spend * share * 100) / 100,
+      impressions: Math.round(totals.impressions * share),
+      clicks: Math.round(totals.clicks * share),
+      conversions: Math.round(totals.conversions * share),
+      revenue: Math.round(totals.revenue * share * 100) / 100,
+      leads: 0,
+      purchases: 0,
+      messages: 0,
+    };
+  });
+}
 
 export function makeSampleProvider(platform: AdPlatform): AdsProvider {
   return {
@@ -66,7 +102,12 @@ export function makeSampleProvider(platform: AdPlatform): AdsProvider {
         };
       });
 
-      return { ...sumCampaigns(campaigns, "BRL"), source: "sample" as const };
+      const result = sumCampaigns(campaigns, "BRL");
+      return {
+        ...result,
+        daily: sampleDaily(result.totals, period, rnd),
+        source: "sample" as const,
+      };
     },
   };
 }

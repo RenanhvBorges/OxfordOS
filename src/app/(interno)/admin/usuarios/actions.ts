@@ -5,6 +5,7 @@ import { db } from "@/db";
 import { users, userRoles } from "@/db/schema";
 import { requireAdmin } from "@/lib/session";
 import { createInvitation, syncAdminFlag } from "@/lib/invitations";
+import { onlyActiveRoleIds } from "@/lib/queries";
 import { eq } from "drizzle-orm";
 
 export type ActionResult = { ok: boolean; error?: string; message?: string };
@@ -15,7 +16,9 @@ export async function inviteCollaboratorAction(
   const admin = await requireAdmin();
   const name = String(formData.get("name") || "").trim();
   const email = String(formData.get("email") || "").trim();
-  const roleIds = formData.getAll("roleIds").map(String).filter(Boolean);
+  const roleIds = await onlyActiveRoleIds(
+    formData.getAll("roleIds").map(String).filter(Boolean),
+  );
 
   if (!name || !email) {
     return { ok: false, error: "Nome e e-mail são obrigatórios." };
@@ -58,9 +61,10 @@ export async function setUserActiveAction(
 
 export async function updateUserRolesAction(
   userId: string,
-  roleIds: string[],
+  requestedRoleIds: string[],
 ): Promise<ActionResult> {
   await requireAdmin();
+  const roleIds = await onlyActiveRoleIds(requestedRoleIds);
 
   // Substitui o conjunto de cargos do usuário.
   await db.transaction(async (tx) => {

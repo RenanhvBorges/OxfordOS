@@ -3,7 +3,14 @@
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { clients, clientUsers } from "@/db/schema";
-import { requirePermission } from "@/lib/session";
+import { requirePermission, getCurrentUser, can } from "@/lib/session";
+import { canAccessClient } from "@/lib/scope";
+import {
+  clientDeletionSummary,
+  deleteClientCascade,
+  type ClientDeletionSummary,
+} from "@/lib/client-service";
+import { sanitizeKpiKeys, MAX_KPIS, MAX_CHARTS } from "@/lib/ads/kpis";
 import { generateClientMagicLink } from "@/lib/client-auth";
 import { eq, and } from "drizzle-orm";
 
@@ -114,4 +121,92 @@ export async function generatePortalAccessLinkAction(
     url: res.url,
     message: `Link gerado (válido por ${res.expiresInMin} min). Copiado — compartilhe com o contato.`,
   };
+}
+
+// --- Dashboard interno do cliente: KPIs e gráficos (definidos pelo PM) ---
+
+/**
+ * Salva os KPIs/gráficos do dashboard INTERNO do cliente. `null` restaura o
+ * padrão. O portal do cliente não usa isto: PM e cliente veem os mesmos números.
+ */
+export async function saveDashboardConfigAction(
+  clientId: string,
+  config: { kpis: string[]; charts: string[] } | null,
+): Promise<ClientActionResult> {
+  const user = await getCurrentUser();
+  if (!user) return { ok: false, error: "Não autenticado." };
+  if (!(user.isAdmin || can(user, "clientes.definir_kpis"))) {
+    return { ok: false, error: "Sem permissão para definir os KPIs." };
+  }
+  if (!(await canAccessClient(user, clientId))) {
+    return { ok: false, error: "Cliente não encontrado." };
+  }
+
+  let value: { kpis: string[]; charts: string[] } | null = null;
+  if (config) {
+    const kpis = sanitizeKpiKeys(config.kpis, MAX_KPIS);
+    if (kpis.length === 0) {
+      return { ok: false, error: "Escolha pelo menos um KPI." };
+    }
+    value = { kpis, charts: sanitizeKpiKeys(config.charts, MAX_CHARTS) };
+  }
+
+  await db
+    .update(clients)
+    .set({ dashboardConfig: value, updatedAt: new Date() })
+    .where(eq(clients.id, clientId));
+  revalidatePath(`/clientes/${clientId}`);
+  return {
+    ok: true,
+    message: value ? "Dashboard personalizado." : "Dashboard voltou ao padrão.",
+  };
+}
+
+// --- Exclusão definitiva de cliente ---
+
+async function requireDeleter(clientId: string) {
+  const user = await getCurrentUser();
+  if (!user) return { error: "Não autenticado." } as const;
+  if (!(user.isAdmin || can(user, "clientes.excluir"))) {
+    return { error: "Sem permissão para excluir clientes." } as const;
+  }
+  if (!(await canAccessClient(user, clientId))) {
+    return { error: "Cliente não encontrado." } as const;
+  }
+  return { user } as const;
+}
+
+/** O que seria apagado (para a confirmação). */
+export async function getClientDeletionSummaryAction(
+  clientId: string,
+): Promise<{ ok: boolean; error?: string; summary?: ClientDeletionSummary }> {
+  const auth = await requireDeleter(clientId);
+  if ("error" in auth) return { ok: false, error: auth.error };
+  return { ok: true, summary: await clientDeletionSummary(clientId) };
+}
+
+export async function deleteClientAction(
+  clientId: string,
+  confirmName: string,
+): Promise<ClientActionResult> {
+  const auth = await requireDeleter(clientId);
+  if ("error" in auth) return { ok: false, error: auth.error };
+
+  const [client] = await db
+    .select({ name: clients.name })
+    .from(clients)
+    .where(eq(clients.id, clientId))
+    .limit(1);
+  if (!client) return { ok: false, error: "Cliente não encontrado." };
+  if (confirmName.trim().toLowerCase() !== client.name.trim().toLowerCase()) {
+    return { ok: false, error: "O nome digitado não confere com o do cliente." };
+  }
+
+  const res = await deleteClientCascade(clientId);
+  if (!res.ok) return { ok: false, error: res.error };
+
+  for (const path of ["/clientes", "/", "/cronograma", "/gestao", "/filas"]) {
+    revalidatePath(path);
+  }
+  return { ok: true, message: `Cliente "${client.name}" excluído.` };
 }

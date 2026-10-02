@@ -68,6 +68,30 @@ falhar, o build falha e a versão anterior continua no ar. Sem banco
 configurado (build local), o passo é pulado. `npm run build:app` builda sem
 migrar.
 
+## Escopo atual: setor de Operações
+
+O desenvolvimento está focado no setor de Operações. Os cargos de outros
+setores (CFO, CMO, CSO, Closer, SDR) estão **desativados** (`roles.is_active`):
+não concedem acesso e não aparecem nas telas de Admin; as atribuições já feitas
+não são apagadas. Para reativar, mude `active` do cargo em `src/lib/rbac.ts` e
+rode `npm run db:seed`. CEO e COO seguem ativos (são os administradores).
+
+### Dashboard do cliente (PM)
+
+- **KPIs e gráficos personalizáveis** (permissão `clientes.definir_kpis`): em
+  *Clientes → cliente → Performance*, "Personalizar KPIs e gráficos" define quais
+  KPIs aparecem (e em que ordem) e quais gráficos diários são exibidos. Vale só
+  para o painel interno; o **portal do cliente sempre mostra o conjunto
+  padrão**, para PM e cliente olharem os mesmos números. Catálogo em
+  `src/lib/ads/kpis.ts`.
+- **Gráficos diários** por KPI (linha ou barras, com tabela equivalente). A série
+  diária vem da própria coleta: após atualizar o sistema, clique em
+  "Sincronizar" para gerar os gráficos de dados já coletados.
+- **Excluir cliente** (permissão `clientes.excluir`, PM só os seus): apaga o
+  cliente com tarefas, contatos, entregáveis e integrações, pedindo para digitar
+  o nome. Clientes com decisões de aprovação registradas **não podem ser
+  excluídos** (o log é imutável) — só desativados.
+
 ## Ambientes
 
 - **Modo Interno** (`/`, `/tarefas`, `/clientes`, `/filas`, `/cronograma`,

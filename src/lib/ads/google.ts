@@ -1,5 +1,12 @@
-import type { AdsProvider, FetchParams, CampaignMetrics, AdAccount, Period } from "./types";
-import { sumCampaigns, AdsApiError } from "./types";
+import type {
+  AdsProvider,
+  FetchParams,
+  CampaignMetrics,
+  AdAccount,
+  Period,
+  DailyPoint,
+} from "./types";
+import { sumCampaigns, fillDailyGaps, AdsApiError } from "./types";
 
 /**
  * Google Ads API — métricas por campanha via GAQL (searchStream), leitura.
@@ -125,6 +132,7 @@ interface GoogleRow {
     manager?: boolean;
   };
   campaign?: { id?: string; name?: string };
+  segments?: { date?: string };
   metrics?: {
     costMicros?: string;
     impressions?: string;
@@ -211,7 +219,38 @@ export const googleAdsProvider: AdsProvider = {
       // Campanhas sem nenhuma entrega no período só poluem a tabela.
       .filter((c) => c.spend > 0 || c.impressions > 0 || c.conversions > 0);
 
-    return { ...sumCampaigns(campaigns, currency), source: "live" };
+    // Série diária do mesmo período (base dos gráficos). Falha aqui não
+    // derruba a coleta: os totais e as campanhas continuam valendo.
+    let daily: DailyPoint[] | undefined;
+    let dailyError: string | undefined;
+    try {
+      const dayRows = await search(
+        customerId,
+        `SELECT segments.date, metrics.cost_micros, metrics.impressions,
+                metrics.clicks, metrics.conversions, metrics.conversions_value
+         FROM customer
+         WHERE segments.date DURING ${DURING[period]}
+         ORDER BY segments.date`,
+        accessToken,
+        cred.loginCustomerId,
+      );
+      daily = fillDailyGaps(
+        dayRows
+          .filter((r) => r.segments?.date)
+          .map((r) => ({
+            date: r.segments!.date!,
+            spend: Number(r.metrics?.costMicros || 0) / 1_000_000,
+            impressions: Number(r.metrics?.impressions || 0),
+            clicks: Number(r.metrics?.clicks || 0),
+            conversions: Number(r.metrics?.conversions || 0),
+            revenue: Number(r.metrics?.conversionsValue || 0),
+          })),
+      );
+    } catch (err) {
+      dailyError = err instanceof Error ? err.message : String(err);
+    }
+
+    return { ...sumCampaigns(campaigns, currency), daily, dailyError, source: "live" };
   },
 };
 

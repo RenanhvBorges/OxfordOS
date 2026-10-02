@@ -46,10 +46,19 @@ export interface MetricTotals {
   messages?: number;
 }
 
+/** Um dia da série diária (data no fuso da conta de anúncios, yyyy-MM-dd). */
+export interface DailyPoint extends MetricTotals {
+  date: string;
+}
+
 export interface MetricsPayload {
   currency: string;
   totals: MetricTotals;
   campaigns: CampaignMetrics[];
+  // Série diária do período (base dos gráficos). Ausente em snapshots antigos
+  // ou quando a coleta diária falhou (ver dailyError).
+  daily?: DailyPoint[];
+  dailyError?: string;
   // "live" = API oficial; "sample" = dados de exemplo. Snapshots antigos
   // (sem o campo) eram de exemplo.
   source?: "live" | "sample";
@@ -134,4 +143,28 @@ export function sumCampaigns(
   // Maiores investimentos primeiro.
   const sorted = [...campaigns].sort((a, b) => b.spend - a.spend);
   return { currency, totals, campaigns: sorted };
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function zeroDay(date: string): DailyPoint {
+  return { date, spend: 0, impressions: 0, clicks: 0, conversions: 0, revenue: 0, leads: 0, purchases: 0, messages: 0 };
+}
+
+/**
+ * Ordena a série e preenche com zeros os dias sem entrega ENTRE o primeiro e o
+ * último dia retornado (as APIs omitem dias sem métricas; sem isso o gráfico
+ * ligaria dois dias distantes como se fossem vizinhos).
+ */
+export function fillDailyGaps(points: DailyPoint[]): DailyPoint[] {
+  if (points.length === 0) return [];
+  const byDate = new Map(points.map((p) => [p.date, p]));
+  const dates = [...byDate.keys()].sort();
+  const out: DailyPoint[] = [];
+  const end = Date.parse(`${dates[dates.length - 1]}T00:00:00Z`);
+  for (let t = Date.parse(`${dates[0]}T00:00:00Z`); t <= end; t += DAY_MS) {
+    const date = new Date(t).toISOString().slice(0, 10);
+    out.push(byDate.get(date) ?? zeroDay(date));
+  }
+  return out;
 }

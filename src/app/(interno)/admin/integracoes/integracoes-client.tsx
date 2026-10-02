@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { Button, Card, Badge, Input } from "@/components/ui";
 import { fmtRelative } from "@/lib/format";
+import { PlatformLogo } from "@/components/platform-logo";
 import type { AdAccount } from "@/lib/ads/types";
 import {
   saveMetaTokenAction,
@@ -113,6 +114,7 @@ export function IntegracoesClient({
       {/* ---------------- Meta ---------------- */}
       <Card className="p-6">
         <div className="mb-1 flex items-center gap-2">
+          <PlatformLogo platform="meta_ads" size={22} />
           <h2 className="text-lg font-semibold text-ink-900">Meta Ads</h2>
           <Badge color={meta.connected ? "green" : "slate"}>
             {meta.connected ? "Conectada" : "Não conectada"}
@@ -183,6 +185,7 @@ export function IntegracoesClient({
       {/* ---------------- Google ---------------- */}
       <Card className="p-6">
         <div className="mb-1 flex items-center gap-2">
+          <PlatformLogo platform="google_ads" size={22} />
           <h2 className="text-lg font-semibold text-ink-900">Google Ads</h2>
           <Badge color={google.connected ? "green" : "slate"}>
             {google.connected ? "Conectado" : "Não conectado"}

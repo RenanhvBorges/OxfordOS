@@ -10,6 +10,8 @@ import { getClientIntegrations, buildPerformanceBlocks } from "@/lib/metrics-ser
 import { PortalContacts } from "./portal-contacts";
 import { IntegrationsPanel } from "./integrations-panel";
 import { PerformanceDashboard } from "@/components/performance-dashboard";
+import { DashboardSettings } from "./dashboard-settings";
+import { resolveDashboardConfig } from "@/lib/ads/kpis";
 import { TaskCard, type TaskCardData } from "@/components/task-card";
 import { Button, Card, Badge } from "@/components/ui";
 import { AREA_META } from "@/lib/tasks";
@@ -38,6 +40,7 @@ export default async function ClientProjectPage({
       name: clients.name,
       company: clients.company,
       isActive: clients.isActive,
+      dashboardConfig: clients.dashboardConfig,
       pmName: users.name,
     })
     .from(clients)
@@ -72,6 +75,10 @@ export default async function ClientProjectPage({
     canManageIntegrations ? getClientIntegrations(id) : Promise.resolve([]),
     showPerformance ? buildPerformanceBlocks(id) : Promise.resolve([]),
   ]);
+
+  // KPIs/gráficos do dashboard interno (definidos pelo PM; nulo = padrão).
+  const dashCfg = resolveDashboardConfig(client.dashboardConfig);
+  const canDefineKpis = user.isAdmin || can(user, "clientes.definir_kpis");
 
   // Agrupa por área (o projeto do cliente cruza áreas — D7).
   const byArea = new Map<string, TaskCardData[]>();
@@ -146,7 +153,21 @@ export default async function ClientProjectPage({
           <h2 className="mb-3 text-sm font-semibold text-ink-700">
             Performance de campanhas
           </h2>
-          <PerformanceDashboard blocks={perfBlocks} />
+          {canDefineKpis && (
+            <div className="mb-4">
+              <DashboardSettings
+                clientId={client.id}
+                initialKpis={dashCfg.kpis}
+                initialCharts={dashCfg.charts}
+                isCustom={dashCfg.customKpis || client.dashboardConfig !== null}
+              />
+            </div>
+          )}
+          <PerformanceDashboard
+            blocks={perfBlocks}
+            kpis={dashCfg.customKpis ? dashCfg.kpis : undefined}
+            charts={dashCfg.charts}
+          />
         </section>
       )}
 

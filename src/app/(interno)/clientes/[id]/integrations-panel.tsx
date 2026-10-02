@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { Button, Input, Card, Badge } from "@/components/ui";
 import { fmtRelative } from "@/lib/format";
+import { PlatformLogo } from "@/components/platform-logo";
 import {
   saveIntegrationAction,
   syncIntegrationAction,
@@ -125,6 +126,7 @@ export function IntegrationsPanel({
               <li key={i.id} className="flex items-center justify-between gap-3 py-3">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
+                    <PlatformLogo platform={i.platform} size={16} />
                     <span className="text-sm font-medium text-ink-800">
                       {plat?.label ?? i.platform}
                     </span>
