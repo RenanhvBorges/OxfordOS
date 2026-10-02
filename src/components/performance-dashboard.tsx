@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Card } from "@/components/ui";
 import { PlatformLogo } from "@/components/platform-logo";
 import { KpiChartCard } from "@/components/kpi-chart";
@@ -8,9 +8,11 @@ import {
   DEFAULT_KPIS,
   KPI_BY_KEY,
   kpiValue,
+  type ChartSpec,
   type KpiDef,
   type KpiKey,
 } from "@/lib/ads/kpis";
+import { combineBlocks, type BlockLike } from "@/lib/ads/combine";
 import {
   computeKpis,
   PERIODS,
@@ -26,13 +28,7 @@ import {
   fmtRelative,
 } from "@/lib/format";
 
-export interface PlatformBlock {
-  platform: "meta_ads" | "google_ads";
-  label: string;
-  collectedAt: string | null;
-  error: string | null;
-  periods: Partial<Record<Period, MetricsPayload>>;
-}
+export type PlatformBlock = BlockLike;
 
 const PERIOD_TABS: { key: Period; label: string }[] = PERIODS.map((key) => ({
   key,
@@ -53,10 +49,16 @@ export function PerformanceDashboard({
    * o mesmo do portal do cliente.
    */
   kpis?: KpiKey[];
-  /** KPIs dos gráficos diários (só no painel interno). Ausente = sem gráficos. */
-  charts?: KpiKey[];
+  /** Gráficos configurados (só no painel interno). Ausente = sem gráficos. */
+  charts?: ChartSpec[];
 }) {
-  const [platformIdx, setPlatformIdx] = useState(0);
+  // Aba "Geral" (todas as plataformas somadas): só no painel interno.
+  const combined = useMemo(
+    () => (audience === "interno" ? combineBlocks(blocks) : null),
+    [blocks, audience],
+  );
+  const tabs = combined ? [combined, ...blocks] : blocks;
+  const [tabKey, setTabKey] = useState<string | null>(null);
   const [period, setPeriod] = useState<Period>("last_30d");
 
   if (blocks.length === 0) {
@@ -69,26 +71,54 @@ export function PerformanceDashboard({
     );
   }
 
-  const block = blocks[Math.min(platformIdx, blocks.length - 1)];
+  const block = tabs.find((t) => t.platform === tabKey) ?? tabs[0];
   const payload = block.periods[period];
+
+  const chartsNode =
+    charts && charts.length > 0 ? (
+      <section className="space-y-2">
+        <p className="text-xs text-ink-500">
+          Cada gráfico tem a sua visão (geral, plataforma ou comparação) e o seu
+          KPI — dá para trocar na hora. O período segue o filtro acima.
+        </p>
+        <div className="grid gap-3 lg:grid-cols-2">
+          {charts.map((spec, i) => (
+            <KpiChartCard
+              key={`${i}-${JSON.stringify(spec)}`}
+              blocks={blocks}
+              period={period}
+              initial={spec}
+            />
+          ))}
+        </div>
+      </section>
+    ) : null;
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         {/* Plataformas */}
-        <div className="flex gap-1">
-          {blocks.map((b, i) => (
+        <div className="flex flex-wrap gap-1">
+          {tabs.map((b) => (
             <button
               key={b.platform}
-              onClick={() => setPlatformIdx(i)}
+              onClick={() => setTabKey(b.platform)}
               className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
-                i === platformIdx
+                b.platform === block.platform
                   ? "bg-brand-50 text-brand-700"
                   : "text-ink-500 hover:bg-ink-100"
               }`}
             >
               <span className="flex items-center gap-2">
-                <PlatformLogo platform={b.platform} size={16} />
+                {b.platform === "geral" ? (
+                  <span className="flex items-center gap-1">
+                    {blocks.map((x) => (
+                      <PlatformLogo key={x.platform} platform={x.platform} size={14} />
+                    ))}
+                  </span>
+                ) : (
+                  <PlatformLogo platform={b.platform} size={16} />
+                )}
                 {b.label}
               </span>
             </button>
@@ -120,22 +150,24 @@ export function PerformanceDashboard({
       )}
 
       {!payload ? (
-        <Card className="p-10 text-center">
-          <p className="text-sm text-ink-500">
-            {audience === "interno"
-              ? "Sem dados coletados ainda para este período. Use “Sincronizar” nas integrações do cliente."
-              : "Os dados deste período ainda estão sendo coletados. Volte em alguns minutos."}
-          </p>
-        </Card>
+        <>
+          <Card className="p-10 text-center">
+            <p className="text-sm text-ink-500">
+              {audience === "interno"
+                ? "Sem dados coletados ainda para este período. Use “Sincronizar” nas integrações do cliente."
+                : "Os dados deste período ainda estão sendo coletados. Volte em alguns minutos."}
+            </p>
+          </Card>
+          {chartsNode}
+        </>
       ) : (
         <PayloadView
           payload={payload}
           collectedAt={block.collectedAt}
           platform={block.platform}
           platformLabel={block.label}
-          period={period}
           kpis={kpis}
-          charts={charts}
+          chartsSlot={chartsNode}
         />
       )}
     </div>
@@ -163,17 +195,15 @@ function PayloadView({
   collectedAt,
   platform,
   platformLabel,
-  period,
   kpis,
-  charts,
+  chartsSlot,
 }: {
   payload: MetricsPayload;
   collectedAt: string | null;
   platform: string;
   platformLabel: string;
-  period: Period;
   kpis?: KpiKey[];
-  charts?: KpiKey[];
+  chartsSlot?: ReactNode;
 }) {
   const k = computeKpis(payload.totals);
   const cur = payload.currency;
@@ -195,20 +225,6 @@ function PayloadView({
   ].filter((b) => b.count > 0);
   // Com KPIs personalizados pelo PM o detalhe vira KPI do catálogo (sem duplicar).
   const showBreakdown = !kpis && breakdown.length > 0;
-
-  const daily = payload.daily;
-  const chartKeys = charts ?? [];
-  let chartsNote: string | null = null;
-  if (chartKeys.length > 0) {
-    if (!daily) {
-      chartsNote = payload.dailyError
-        ? `Não foi possível coletar a série diária: ${payload.dailyError}`
-        : "Clique em “Sincronizar” nas integrações do cliente para gerar os gráficos.";
-    } else if (daily.length < 2) {
-      chartsNote =
-        "Os gráficos mostram a evolução dia a dia — escolha um período de 7 dias ou mais.";
-    }
-  }
 
   return (
     <div className="space-y-4">
@@ -247,32 +263,20 @@ function PayloadView({
         </div>
       )}
 
-      {chartKeys.length > 0 &&
-        (chartsNote ? (
-          <Card className="px-5 py-4">
-            <p className="text-sm text-ink-500">{chartsNote}</p>
-          </Card>
-        ) : (
-          daily && (
-            <div className="grid gap-3 lg:grid-cols-2">
-              {chartKeys.map((key, i) => (
-                <KpiChartCard
-                  key={`${platform}-${period}-${i}-${key}`}
-                  points={daily}
-                  platform={platform}
-                  currency={cur}
-                  initialKpi={key}
-                />
-              ))}
-            </div>
-          )
-        ))}
+      {chartsSlot}
 
       <Card className="overflow-hidden p-0">
         <div className="flex items-center justify-between border-b border-ink-100 px-5 py-3">
           <h3 className="flex items-center gap-2 text-sm font-semibold text-ink-700">
-            <PlatformLogo platform={platform} size={16} />
-            Campanhas · {platformLabel}
+            {platform === "geral" ? (
+              <span className="flex items-center gap-1">
+                <PlatformLogo platform="meta_ads" size={14} />
+                <PlatformLogo platform="google_ads" size={14} />
+              </span>
+            ) : (
+              <PlatformLogo platform={platform} size={16} />
+            )}
+            Campanhas · {platform === "geral" ? "todas as plataformas" : platformLabel}
           </h3>
           {collectedAt && (
             <span className="text-xs text-ink-400">
@@ -308,12 +312,12 @@ function PayloadView({
                   });
                   return (
                     <tr
-                      key={c.campaignId}
+                      key={`${c.platform ?? platform}-${c.campaignId || c.campaignName}`}
                       className="border-b border-ink-50 last:border-0"
                     >
                       <td className="px-5 py-2.5 font-medium text-ink-800">
                         <span className="flex items-center gap-2">
-                          <PlatformLogo platform={platform} size={14} className="shrink-0" />
+                          <PlatformLogo platform={c.platform ?? platform} size={14} className="shrink-0" />
                           <span className="truncate">{c.campaignName}</span>
                         </span>
                       </td>

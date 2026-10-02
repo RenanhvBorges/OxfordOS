@@ -2,27 +2,27 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Card } from "@/components/ui";
-import { KPI_LIST, KPI_BY_KEY, kpiValue, type KpiDef } from "@/lib/ads/kpis";
-import type { DailyPoint } from "@/lib/ads/types";
-import {
-  fmtCurrency,
-  fmtNumber,
-  fmtPercent,
-  fmtDecimal,
-  fmtCompact,
-} from "@/lib/format";
+import { PlatformLogo } from "@/components/platform-logo";
+import { KpiDonut } from "@/components/kpi-donut";
+import { KPI_LIST, KPI_BY_KEY, CHART_TYPES, CHART_TYPE_LABEL, type ChartSpec, type ChartType, type ChartScope, type DonutDimension, type KpiDef } from "@/lib/ads/kpis";
+import { buildTimeSeries, buildDonut, scopeOptions, type Series } from "@/lib/ads/chart-data";
+import type { BlockLike } from "@/lib/ads/combine";
+import type { Period } from "@/lib/ads/types";
+import { fmtCurrency, fmtNumber, fmtPercent, fmtDecimal, fmtCompact } from "@/lib/format";
 
 /**
- * Gráfico diário de UM KPI (linha ou barras), em SVG puro.
- * Segue as regras do guia de dataviz: série única (sem legenda — o título diz
- * o que é), linha 2px, marcador ≥ 8px com anel da cor da superfície, barras
- * ≤ 24px com topo arredondado, grade hairline sólida, crosshair + tooltip,
- * navegação por teclado e a mesma informação em tabela.
+ * Cartão de gráfico do dashboard interno. Cada cartão tem o seu KPI, tipo
+ * (linha, barras, rosca) e visão (geral, uma plataforma ou comparar
+ * plataformas) — o período segue o filtro do dashboard. SVG puro, seguindo as
+ * regras de dataviz: 2px nas linhas, marcadores ≥ 8px com anel, barras ≤ 24px
+ * com topo arredondado, grade hairline, crosshair + tooltip, teclado, legenda
+ * (2+ séries) e a mesma informação em tabela.
  */
 
 const H = 220;
 const M = { top: 18, right: 16, bottom: 28, left: 52 };
 const BAR_MAX = 24;
+const GAP = 2; // intervalo de superfície entre marcas encostadas
 
 function niceStep(max: number, intervals = 4): number {
   const rough = max / intervals;
@@ -43,6 +43,19 @@ function fmtValue(def: KpiDef, v: number, currency: string): string {
     default:
       return fmtNumber(v);
   }
+}
+
+/** Valor curto para o centro da rosca. */
+function fmtCompactValue(def: KpiDef, v: number, currency: string): string {
+  if (def.format === "currency") {
+    return new Intl.NumberFormat("pt-BR", {
+      style: "currency",
+      currency,
+      notation: "compact",
+      maximumFractionDigits: 1,
+    }).format(v);
+  }
+  return fmtCompact(v);
 }
 
 function fmtTick(def: KpiDef, v: number, step: number): string {
@@ -85,36 +98,41 @@ function useWidth<T extends HTMLElement>() {
   return [ref, width] as const;
 }
 
-export function KpiChartCard({
-  points,
-  platform,
+// ---------------------------------------------------------------------------
+// Linha / barras (1 ou mais séries)
+// ---------------------------------------------------------------------------
+
+function SeriesChart({
+  dates,
+  series,
+  def,
   currency,
-  initialKpi,
+  type,
+  stacked,
+  asTable,
 }: {
-  points: DailyPoint[];
-  platform: string;
+  dates: string[];
+  series: Series[];
+  def: KpiDef;
   currency: string;
-  initialKpi: string;
+  type: "line" | "bar";
+  stacked: boolean;
+  asTable: boolean;
 }) {
-  const [kpi, setKpi] = useState(initialKpi);
-  const [type, setType] = useState<"line" | "bar">("line");
-  const [asTable, setAsTable] = useState(false);
   const [active, setActive] = useState<number | null>(null);
   const [wrapRef, width] = useWidth<HTMLDivElement>();
+  const n = dates.length;
+  const S = series.length;
+  const multi = S > 1;
 
-  const def = KPI_BY_KEY[kpi] ?? KPI_LIST[0];
-  const options = KPI_LIST.filter((k) => !("breakdown" in k && k.breakdown) || platform === "meta_ads");
-
-  const values = useMemo(
-    () => points.map((p) => kpiValue(def.key, p, platform)),
-    [points, def.key, platform],
+  const totals = useMemo(
+    () => dates.map((_, i) => series.reduce((sum, s) => sum + (s.values[i] ?? 0), 0)),
+    [dates, series],
   );
-  const n = points.length;
-  const present = values.filter((v): v is number => v !== null);
-  const max = present.length ? Math.max(...present) : 0;
-  const min = present.length ? Math.min(...present) : 0;
+  const all = series.flatMap((s) => s.values).filter((v): v is number => v !== null);
+  const max = stacked ? Math.max(0, ...totals) : all.length ? Math.max(...all) : 0;
+  const min = all.length ? Math.min(...all) : 0;
 
-  // Escala Y (sempre a partir de 0) e posições X.
   const step = max > 0 ? niceStep(max) : 1;
   const yMax = max > 0 ? Math.ceil(max / step) * step : 1;
   const ticks: number[] = [];
@@ -131,44 +149,332 @@ export function KpiChartCard({
       : n === 1
         ? M.left + plotW / 2
         : M.left + (i * plotW) / (n - 1);
-  const barW = Math.min(BAR_MAX, band * 0.7);
 
-  // Segmentos contínuos da linha (null interrompe).
-  const segments: { i: number; v: number }[][] = [];
-  values.forEach((v, i) => {
-    if (v === null) return;
-    const last = segments[segments.length - 1];
-    if (last && last[last.length - 1].i === i - 1) last.push({ i, v });
-    else segments.push([{ i, v }]);
-  });
+  // Barras: empilhadas (uma coluna por dia) ou agrupadas (uma por série).
+  const groupW = stacked || !multi ? Math.min(BAR_MAX, band * 0.7) : Math.min(BAR_MAX * S, band * 0.8);
+  const barW = stacked || !multi ? groupW : (groupW - GAP * (S - 1)) / S;
 
   const lastIdx = (() => {
-    for (let i = n - 1; i >= 0; i--) if (values[i] !== null) return i;
+    const v = series[0].values;
+    for (let i = n - 1; i >= 0; i--) if (v[i] !== null) return i;
     return -1;
   })();
-  const peakIdx = present.length ? values.findIndex((v) => v === max) : -1;
-  const labelIdx = type === "line" ? lastIdx : peakIdx;
+  const peakIdx = !multi && all.length ? series[0].values.findIndex((v) => v === max) : -1;
+  const labelIdx = multi ? -1 : type === "line" ? lastIdx : peakIdx;
 
-  // Rótulos do eixo X sem sobreposição.
   const maxLabels = Math.max(2, Math.floor(plotW / 64));
   const xStep = Math.max(1, Math.ceil((n - 1) / (maxLabels - 1)));
   const xLabels: number[] = [];
   for (let i = 0; i < n; i += xStep) xLabels.push(i);
 
   function indexFromPointer(clientX: number, el: SVGSVGElement) {
-    const rect = el.getBoundingClientRect();
-    const x = clientX - rect.left;
+    const x = clientX - el.getBoundingClientRect().left;
     if (type === "bar") return Math.min(n - 1, Math.max(0, Math.floor((x - M.left) / band)));
     if (n === 1) return 0;
     return Math.min(n - 1, Math.max(0, Math.round(((x - M.left) / plotW) * (n - 1))));
   }
 
-  const activeValue = active !== null ? values[active] : null;
-  const summary = `${def.label} por dia, ${n} dias, de ${fmtDayShort(points[0].date)} a ${fmtDayShort(points[n - 1].date)}.${
-    present.length
-      ? ` Mínimo ${fmtValue(def, min, currency)}, máximo ${fmtValue(def, max, currency)}.`
-      : " Sem dados no período."
-  }`;
+  const fmt = (v: number | null) => (v === null ? "—" : fmtValue(def, v, currency));
+  const summary = `${def.label} por dia, ${n} dias, de ${fmtDayShort(dates[0])} a ${fmtDayShort(dates[n - 1])}. ${
+    multi ? `Séries: ${series.map((s) => s.label).join(", ")}. ` : ""
+  }${all.length ? `Mínimo ${fmtValue(def, min, currency)}, máximo ${fmtValue(def, max, currency)}.` : "Sem dados no período."}`;
+
+  if (asTable) {
+    return (
+      <div className="max-h-[260px] overflow-auto rounded-lg border border-ink-100">
+        <table className="w-full text-sm">
+          <thead className="sticky top-0 bg-white">
+            <tr className="border-b border-ink-100 text-left text-xs uppercase tracking-wide text-ink-400">
+              <th className="px-3 py-2 font-medium">Dia</th>
+              {series.map((s) => (
+                <th key={s.key} className="px-3 py-2 text-right font-medium">
+                  {multi ? s.label : def.short}
+                </th>
+              ))}
+              {stacked && <th className="px-3 py-2 text-right font-medium">Total</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {dates.map((d, i) => (
+              <tr key={d} className="border-b border-ink-50 last:border-0">
+                <td className="px-3 py-1.5 text-ink-600">{fmtDayLong(d)}</td>
+                {series.map((s) => (
+                  <td key={s.key} className="px-3 py-1.5 text-right tabular-nums text-ink-900">
+                    {fmt(s.values[i])}
+                  </td>
+                ))}
+                {stacked && (
+                  <td className="px-3 py-1.5 text-right font-semibold tabular-nums text-ink-950">{fmt(totals[i])}</td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      {multi && (
+        <ul className="mb-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-700">
+          {series.map((s) => (
+            <li key={s.key} className="flex items-center gap-1.5">
+              <span
+                className={type === "line" ? "inline-block h-0.5 w-4 rounded" : "inline-block h-2.5 w-2.5 rounded-sm"}
+                style={{ background: s.color }}
+              />
+              <PlatformLogo platform={s.platform} size={12} />
+              {s.label}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div ref={wrapRef} className="relative">
+        <svg
+          width={width}
+          height={H}
+          viewBox={`0 0 ${width} ${H}`}
+          role="img"
+          aria-label={summary}
+          tabIndex={0}
+          className="block touch-pan-y font-sans outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
+          onPointerMove={(e) => setActive(indexFromPointer(e.clientX, e.currentTarget))}
+          onPointerLeave={() => setActive(null)}
+          onFocus={() => setActive((a) => a ?? Math.max(0, lastIdx))}
+          onBlur={() => setActive(null)}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowLeft") {
+              e.preventDefault();
+              setActive((a) => Math.max(0, (a ?? n) - 1));
+            } else if (e.key === "ArrowRight") {
+              e.preventDefault();
+              setActive((a) => Math.min(n - 1, (a ?? -1) + 1));
+            } else if (e.key === "Escape") setActive(null);
+          }}
+        >
+          {ticks.map((t) => (
+            <g key={t}>
+              <line x1={M.left} x2={width - M.right} y1={y(t)} y2={y(t)} className={t === 0 ? "stroke-ink-200" : "stroke-ink-100"} strokeWidth={1} />
+              <text x={M.left - 8} y={y(t)} dy="0.32em" textAnchor="end" className="fill-ink-500 text-[11px] tabular-nums">
+                {fmtTick(def, t, step)}
+              </text>
+            </g>
+          ))}
+          {xLabels.map((i) => (
+            <text key={i} x={xAt(i)} y={H - 8} textAnchor="middle" className="fill-ink-500 text-[11px] tabular-nums">
+              {fmtDayShort(dates[i])}
+            </text>
+          ))}
+
+          {type === "line" ? (
+            series.map((s) => {
+              const segs: { i: number; v: number }[][] = [];
+              s.values.forEach((v, i) => {
+                if (v === null) return;
+                const last = segs[segs.length - 1];
+                if (last && last[last.length - 1].i === i - 1) last.push({ i, v });
+                else segs.push([{ i, v }]);
+              });
+              const endI = (() => {
+                for (let i = n - 1; i >= 0; i--) if (s.values[i] !== null) return i;
+                return -1;
+              })();
+              return (
+                <g key={s.key}>
+                  {segs.map((seg, k) =>
+                    seg.length > 1 ? (
+                      <g key={k}>
+                        {!multi && (
+                          <path
+                            d={`M${xAt(seg[0].i)},${baseY} ${seg.map((p) => `L${xAt(p.i)},${y(p.v)}`).join(" ")} L${xAt(seg[seg.length - 1].i)},${baseY} Z`}
+                            fill={s.color}
+                            fillOpacity={0.1}
+                          />
+                        )}
+                        <path
+                          d={seg.map((p, j) => `${j === 0 ? "M" : "L"}${xAt(p.i)},${y(p.v)}`).join(" ")}
+                          fill="none"
+                          stroke={s.color}
+                          strokeWidth={2}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </g>
+                    ) : (
+                      <circle key={k} cx={xAt(seg[0].i)} cy={y(seg[0].v)} r={4} strokeWidth={2} stroke="white" fill={s.color} />
+                    ),
+                  )}
+                  {endI >= 0 && (
+                    <circle cx={xAt(endI)} cy={y(s.values[endI]!)} r={4} strokeWidth={2} stroke="white" fill={s.color} />
+                  )}
+                </g>
+              );
+            })
+          ) : stacked ? (
+            dates.map((_, i) => {
+              let cum = 0;
+              const cx = xAt(i);
+              return (
+                <g key={i}>
+                  {series.map((s, si) => {
+                    const v = s.values[i] ?? 0;
+                    if (v <= 0) return null;
+                    const bottom = y(cum);
+                    cum += v;
+                    const top = y(cum);
+                    const h = bottom - top;
+                    const isTop = si === series.reduce((acc, ss, k) => ((ss.values[i] ?? 0) > 0 ? k : acc), -1);
+                    const r = isTop ? Math.min(4, barW / 2, h) : 0;
+                    const x0 = cx - barW / 2;
+                    const x1 = cx + barW / 2;
+                    // 2px de superfície entre segmentos (não desenha borda).
+                    const bot = cum - v > 0 && h > GAP + 2 ? bottom - GAP : bottom;
+                    return (
+                      <path
+                        key={s.key}
+                        d={`M${x0},${bot} V${top + r} ${r ? `Q${x0},${top} ${x0 + r},${top} H${x1 - r} Q${x1},${top} ${x1},${top + r}` : `H${x1}`} V${bot} Z`}
+                        fill={s.color}
+                        opacity={active === null || active === i ? 1 : 0.55}
+                      />
+                    );
+                  })}
+                </g>
+              );
+            })
+          ) : (
+            series.map((s, si) =>
+              s.values.map((v, i) => {
+                if (v === null || v <= 0) return null;
+                const x0 = xAt(i) - groupW / 2 + si * (barW + (multi ? GAP : 0));
+                const x1 = x0 + barW;
+                const top = y(v);
+                const h = baseY - top;
+                const r = Math.min(4, barW / 2, h);
+                return (
+                  <path
+                    key={`${s.key}-${i}`}
+                    d={`M${x0},${baseY} V${top + r} Q${x0},${top} ${x0 + r},${top} H${x1 - r} Q${x1},${top} ${x1},${top + r} V${baseY} Z`}
+                    fill={s.color}
+                    opacity={active === null || active === i ? 1 : 0.55}
+                  />
+                );
+              }),
+            )
+          )}
+
+          {labelIdx >= 0 && series[0].values[labelIdx] !== null && (
+            <text
+              x={Math.min(width - M.right, Math.max(M.left + 24, xAt(labelIdx)))}
+              y={y(series[0].values[labelIdx]!) - 10}
+              textAnchor={labelIdx > n * 0.8 && type === "line" ? "end" : "middle"}
+              className="fill-ink-700 text-[12px] font-semibold"
+              stroke="white"
+              strokeWidth={3}
+              paintOrder="stroke"
+            >
+              {fmt(series[0].values[labelIdx])}
+            </text>
+          )}
+
+          {active !== null && type === "line" && (
+            <g>
+              <line x1={xAt(active)} x2={xAt(active)} y1={M.top} y2={baseY} className="stroke-ink-300" strokeWidth={1} />
+              {series.map(
+                (s) =>
+                  s.values[active] !== null && (
+                    <circle key={s.key} cx={xAt(active)} cy={y(s.values[active]!)} r={5} strokeWidth={2} stroke="white" fill={multi ? s.color : "#d97757"} />
+                  ),
+              )}
+            </g>
+          )}
+        </svg>
+
+        {active !== null && (
+          <div
+            className="pointer-events-none absolute top-1 z-10 min-w-40 rounded-lg border border-ink-200 bg-white px-3 py-2 shadow-md"
+            style={
+              xAt(active) > width / 2
+                ? { left: xAt(active) - 12, transform: "translateX(-100%)" }
+                : { left: xAt(active) + 12 }
+            }
+          >
+            <p className="text-xs text-ink-500">{fmtDayLong(dates[active])}</p>
+            {series.map((s) => (
+              <p key={s.key} className="mt-0.5 flex items-center justify-between gap-4">
+                <span className="flex items-center gap-1.5 text-xs text-ink-600">
+                  <span className="inline-block h-0.5 w-3 rounded" style={{ background: s.color }} />
+                  {multi ? s.label : def.short}
+                </span>
+                <span className="text-sm font-semibold tabular-nums text-ink-950">{fmt(s.values[active])}</span>
+              </p>
+            ))}
+            {stacked && (
+              <p className="mt-1 flex items-center justify-between gap-4 border-t border-ink-100 pt-1">
+                <span className="text-xs text-ink-600">Total</span>
+                <span className="text-sm font-semibold tabular-nums text-ink-950">{fmt(totals[active])}</span>
+              </p>
+            )}
+          </div>
+        )}
+        <div className="sr-only" aria-live="polite">
+          {active !== null
+            ? `${fmtDayLong(dates[active])}: ${series.map((s) => `${s.label} ${fmt(s.values[active])}`).join("; ")}`
+            : ""}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Cartão
+// ---------------------------------------------------------------------------
+
+const selectCls =
+  "h-8 rounded-lg border border-ink-200 bg-white px-2 text-xs text-ink-800 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/25";
+
+export function KpiChartCard({
+  blocks,
+  period,
+  initial,
+}: {
+  blocks: BlockLike[];
+  period: Period;
+  initial: ChartSpec;
+}) {
+  const [spec, setSpec] = useState<ChartSpec>(initial);
+  const [asTable, setAsTable] = useState(false);
+
+  const scopes = scopeOptions(blocks);
+  // Visão salva que não existe mais (plataforma desconectada) cai na primeira.
+  const scope: ChartScope = scopes.some((s) => s.value === spec.scope) ? spec.scope : scopes[0].value;
+  const hasMeta = blocks.some((b) => b.platform === "meta_ads");
+  const def = KPI_BY_KEY[spec.kpi] ?? KPI_LIST[0];
+  const donut = spec.type === "donut";
+  const kpiOptions = KPI_LIST.filter(
+    (k) => (!("breakdown" in k && k.breakdown) || hasMeta) && (!donut || ("additive" in k && k.additive)),
+  );
+  const canSplitByPlatform = blocks.length >= 2;
+  const by: DonutDimension = spec.by === "platform" && !canSplitByPlatform ? "campaign" : spec.by;
+
+  const series = donut ? null : buildTimeSeries(blocks, period, scope, def.key);
+  const slices = donut ? buildDonut(blocks, period, scope, by, def.key) : null;
+
+  function setType(type: ChartType) {
+    setSpec((s) => ({
+      ...s,
+      type,
+      kpi: type === "donut" && !KPI_BY_KEY[s.kpi]?.additive ? "spend" : s.kpi,
+    }));
+    setAsTable(false);
+  }
+
+  const scopeLabel = scopes.find((s) => s.value === scope)?.label ?? "";
+  const title = donut
+    ? `${def.label} por ${by === "platform" ? "plataforma" : "campanha"}`
+    : `${def.label} por dia`;
+  const subtitle = donut && by === "platform" ? "Todas as plataformas" : scopeLabel;
 
   const btn = (on: boolean) =>
     `rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
@@ -177,201 +483,109 @@ export function KpiChartCard({
 
   return (
     <Card className="min-w-0 p-4">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+      <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <h3 className="truncate text-sm font-semibold text-ink-800">{def.label} por dia</h3>
-          <p className="text-xs text-ink-500">
-            {fmtDayShort(points[0].date)} – {fmtDayShort(points[n - 1].date)}
-          </p>
+          <h3 className="truncate text-sm font-semibold text-ink-800">{title}</h3>
+          <p className="truncate text-xs text-ink-500">{subtitle}</p>
         </div>
-        <div className="flex flex-wrap items-center gap-1">
-          <select
-            aria-label="KPI do gráfico"
-            value={def.key}
-            onChange={(e) => {
-              setKpi(e.target.value);
-              setActive(null);
-            }}
-            className="h-8 rounded-lg border border-ink-200 bg-white px-2 text-xs text-ink-800 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/25"
-          >
-            {options.map((k) => (
-              <option key={k.key} value={k.key}>
-                {k.label}
-              </option>
-            ))}
-          </select>
-          <button type="button" className={btn(type === "line" && !asTable)} onClick={() => { setType("line"); setAsTable(false); }}>
-            Linha
-          </button>
-          <button type="button" className={btn(type === "bar" && !asTable)} onClick={() => { setType("bar"); setAsTable(false); }}>
-            Barras
-          </button>
+        <div className="flex flex-wrap items-center justify-end gap-1">
+          {CHART_TYPES.map((t) => (
+            <button key={t} type="button" className={btn(spec.type === t && !asTable)} onClick={() => setType(t)}>
+              {CHART_TYPE_LABEL[t]}
+            </button>
+          ))}
           <button type="button" className={btn(asTable)} onClick={() => setAsTable((v) => !v)}>
             Tabela
           </button>
         </div>
       </div>
 
-      {asTable ? (
-        <div className="max-h-[220px] overflow-auto rounded-lg border border-ink-100">
-          <table className="w-full text-sm">
-            <thead className="sticky top-0 bg-white">
-              <tr className="border-b border-ink-100 text-left text-xs uppercase tracking-wide text-ink-400">
-                <th className="px-3 py-2 font-medium">Dia</th>
-                <th className="px-3 py-2 text-right font-medium">{def.short}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {points.map((p, i) => (
-                <tr key={p.date} className="border-b border-ink-50 last:border-0">
-                  <td className="px-3 py-1.5 text-ink-600">{fmtDayLong(p.date)}</td>
-                  <td className="px-3 py-1.5 text-right tabular-nums text-ink-900">
-                    {values[i] === null ? "—" : fmtValue(def, values[i]!, currency)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        <div ref={wrapRef} className="relative">
-          <svg
-            width={width}
-            height={H}
-            viewBox={`0 0 ${width} ${H}`}
-            role="img"
-            aria-label={summary}
-            tabIndex={0}
-            className="block touch-pan-y font-sans outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
-            onPointerMove={(e) => setActive(indexFromPointer(e.clientX, e.currentTarget))}
-            onPointerLeave={() => setActive(null)}
-            onFocus={() => setActive((a) => a ?? Math.max(0, lastIdx))}
-            onBlur={() => setActive(null)}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowLeft") {
-                e.preventDefault();
-                setActive((a) => Math.max(0, (a ?? n) - 1));
-              } else if (e.key === "ArrowRight") {
-                e.preventDefault();
-                setActive((a) => Math.min(n - 1, (a ?? -1) + 1));
-              } else if (e.key === "Escape") setActive(null);
-            }}
+      <div className="mb-3 flex flex-wrap items-center gap-1.5">
+        <select
+          aria-label="KPI do gráfico"
+          value={def.key}
+          onChange={(e) => setSpec((s) => ({ ...s, kpi: e.target.value as ChartSpec["kpi"] }))}
+          className={selectCls}
+        >
+          {kpiOptions.map((k) => (
+            <option key={k.key} value={k.key}>
+              {k.label}
+            </option>
+          ))}
+        </select>
+        {donut && canSplitByPlatform && (
+          <select
+            aria-label="Dividir por"
+            value={by}
+            onChange={(e) => setSpec((s) => ({ ...s, by: e.target.value as DonutDimension }))}
+            className={selectCls}
           >
-            {/* Grade e eixo Y */}
-            {ticks.map((t) => (
-              <g key={t}>
-                <line x1={M.left} x2={width - M.right} y1={y(t)} y2={y(t)} className={t === 0 ? "stroke-ink-200" : "stroke-ink-100"} strokeWidth={1} />
-                <text x={M.left - 8} y={y(t)} dy="0.32em" textAnchor="end" className="fill-ink-500 text-[11px] tabular-nums">
-                  {fmtTick(def, t, step)}
-                </text>
-              </g>
+            <option value="campaign">Por campanha</option>
+            <option value="platform">Por plataforma</option>
+          </select>
+        )}
+        {!(donut && by === "platform") && (
+          <select
+            aria-label="Visão do gráfico"
+            value={scope}
+            onChange={(e) => setSpec((s) => ({ ...s, scope: e.target.value as ChartScope }))}
+            className={selectCls}
+          >
+            {scopes.map((s) => (
+              <option key={s.value} value={s.value}>
+                {s.label}
+              </option>
             ))}
+          </select>
+        )}
+      </div>
 
-            {/* Eixo X */}
-            {xLabels.map((i) => (
-              <text key={i} x={xAt(i)} y={H - 8} textAnchor="middle" className="fill-ink-500 text-[11px] tabular-nums">
-                {fmtDayShort(points[i].date)}
-              </text>
-            ))}
-
-            {/* Marcas */}
-            {type === "line" ? (
-              <>
-                {segments.map((seg, k) =>
-                  seg.length > 1 ? (
-                    <g key={k}>
-                      <path
-                        d={`M${xAt(seg[0].i)},${baseY} ${seg.map((p) => `L${xAt(p.i)},${y(p.v)}`).join(" ")} L${xAt(seg[seg.length - 1].i)},${baseY} Z`}
-                        className="fill-brand-400/10"
-                      />
-                      <path
-                        d={seg.map((p, j) => `${j === 0 ? "M" : "L"}${xAt(p.i)},${y(p.v)}`).join(" ")}
-                        fill="none"
-                        strokeWidth={2}
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        className="stroke-brand-400"
-                      />
-                    </g>
-                  ) : (
-                    <circle key={k} cx={xAt(seg[0].i)} cy={y(seg[0].v)} r={4} strokeWidth={2} className="fill-brand-400 stroke-white" />
-                  ),
-                )}
-                {lastIdx >= 0 && (
-                  <circle cx={xAt(lastIdx)} cy={y(values[lastIdx]!)} r={4} strokeWidth={2} className="fill-brand-400 stroke-white" />
-                )}
-              </>
-            ) : (
-              values.map((v, i) => {
-                if (v === null || v <= 0) return null;
-                const cx = xAt(i);
-                const top = y(v);
-                const h = baseY - top;
-                const r = Math.min(4, barW / 2, h);
-                const x0 = cx - barW / 2;
-                const x1 = cx + barW / 2;
-                return (
-                  <path
-                    key={i}
-                    d={`M${x0},${baseY} V${top + r} Q${x0},${top} ${x0 + r},${top} H${x1 - r} Q${x1},${top} ${x1},${top + r} V${baseY} Z`}
-                    className={i === active ? "fill-brand-600" : "fill-brand-400"}
-                  />
-                );
-              })
-            )}
-
-            {/* Rótulo seletivo: ponto final (linha) ou pico (barras) */}
-            {labelIdx >= 0 && values[labelIdx] !== null && (
-              <text
-                x={Math.min(width - M.right, Math.max(M.left + 24, xAt(labelIdx)))}
-                y={y(values[labelIdx]!) - 10}
-                textAnchor={labelIdx > n * 0.8 && type === "line" ? "end" : "middle"}
-                className="fill-ink-700 text-[12px] font-semibold"
-                stroke="white"
-                strokeWidth={3}
-                paintOrder="stroke"
-              >
-                {fmtValue(def, values[labelIdx]!, currency)}
-              </text>
-            )}
-
-            {/* Crosshair + marcador ativo (linha) */}
-            {active !== null && type === "line" && (
-              <g>
-                <line x1={xAt(active)} x2={xAt(active)} y1={M.top} y2={baseY} className="stroke-ink-300" strokeWidth={1} />
-                {activeValue !== null && (
-                  <circle cx={xAt(active)} cy={y(activeValue)} r={5} strokeWidth={2} className="fill-accent-500 stroke-white" />
-                )}
-              </g>
-            )}
-          </svg>
-
-          {active !== null && (
-            <div
-              className="pointer-events-none absolute top-1 z-10 min-w-36 rounded-lg border border-ink-200 bg-white px-3 py-2 shadow-md"
-              style={
-                xAt(active) > width / 2
-                  ? { left: xAt(active) - 12, transform: "translateX(-100%)" }
-                  : { left: xAt(active) + 12 }
-              }
-            >
-              <p className="text-xs text-ink-500">{fmtDayLong(points[active].date)}</p>
-              <p className="text-base font-semibold leading-tight text-ink-950">
-                {activeValue === null ? "—" : fmtValue(def, activeValue, currency)}
-              </p>
-              <p className="mt-0.5 flex items-center gap-1.5 text-xs text-ink-600">
-                <span className="inline-block h-0.5 w-3 rounded bg-brand-400" />
-                {def.short}
-              </p>
-            </div>
-          )}
-          <div className="sr-only" aria-live="polite">
-            {active !== null
-              ? `${fmtDayLong(points[active].date)}: ${activeValue === null ? "sem valor" : fmtValue(def, activeValue, currency)}`
-              : ""}
-          </div>
-        </div>
+      {!donut && series && !series.ok && <p className="rounded-lg bg-ink-50 px-3 py-6 text-center text-sm text-ink-500">{series.note}</p>}
+      {!donut && series?.ok && (
+        <SeriesChart
+          key={`${scope}-${def.key}-${spec.type}`}
+          dates={series.dates}
+          series={series.series}
+          def={def}
+          currency={series.currency}
+          type={spec.type as "line" | "bar"}
+          stacked={spec.type === "bar" && series.stackable}
+          asTable={asTable}
+        />
       )}
+
+      {donut && slices && !slices.ok && <p className="rounded-lg bg-ink-50 px-3 py-6 text-center text-sm text-ink-500">{slices.note}</p>}
+      {donut && slices?.ok &&
+        (asTable ? (
+          <div className="max-h-[260px] overflow-auto rounded-lg border border-ink-100">
+            <table className="w-full text-sm">
+              <thead className="sticky top-0 bg-white">
+                <tr className="border-b border-ink-100 text-left text-xs uppercase tracking-wide text-ink-400">
+                  <th className="px-3 py-2 font-medium">{by === "platform" ? "Plataforma" : "Campanha"}</th>
+                  <th className="px-3 py-2 text-right font-medium">{def.short}</th>
+                  <th className="px-3 py-2 text-right font-medium">%</th>
+                </tr>
+              </thead>
+              <tbody>
+                {slices.slices.map((s) => (
+                  <tr key={s.key} className="border-b border-ink-50 last:border-0">
+                    <td className="px-3 py-1.5 text-ink-700">{s.label}</td>
+                    <td className="px-3 py-1.5 text-right tabular-nums text-ink-900">{fmtValue(def, s.value, slices.currency)}</td>
+                    <td className="px-3 py-1.5 text-right tabular-nums text-ink-500">{fmtPercent(s.value / slices.total, 1)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <KpiDonut
+            slices={slices.slices}
+            total={slices.total}
+            format={(v) => fmtValue(def, v, slices.currency)}
+            compactFormat={(v) => fmtCompactValue(def, v, slices.currency)}
+            centerLabel="Total"
+          />
+        ))}
     </Card>
   );
 }

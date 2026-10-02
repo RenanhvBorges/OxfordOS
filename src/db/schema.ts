@@ -190,7 +190,8 @@ export const rolePermissions = pgTable(
 /** Personalização do dashboard interno do cliente (chaves de lib/ads/kpis). */
 export interface DashboardConfig {
   kpis?: string[];
-  charts?: string[];
+  // Cada gráfico: { kpi, type, scope, by } (formato antigo: só a chave do KPI).
+  charts?: unknown[];
 }
 
 export const clients = pgTable(

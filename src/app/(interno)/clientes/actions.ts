@@ -10,7 +10,7 @@ import {
   deleteClientCascade,
   type ClientDeletionSummary,
 } from "@/lib/client-service";
-import { sanitizeKpiKeys, MAX_KPIS, MAX_CHARTS } from "@/lib/ads/kpis";
+import { sanitizeKpiKeys, sanitizeCharts, MAX_KPIS, MAX_CHARTS } from "@/lib/ads/kpis";
 import { generateClientMagicLink } from "@/lib/client-auth";
 import { eq, and } from "drizzle-orm";
 
@@ -131,7 +131,7 @@ export async function generatePortalAccessLinkAction(
  */
 export async function saveDashboardConfigAction(
   clientId: string,
-  config: { kpis: string[]; charts: string[] } | null,
+  config: { kpis: string[]; charts: unknown[] } | null,
 ): Promise<ClientActionResult> {
   const user = await getCurrentUser();
   if (!user) return { ok: false, error: "Não autenticado." };
@@ -142,13 +142,13 @@ export async function saveDashboardConfigAction(
     return { ok: false, error: "Cliente não encontrado." };
   }
 
-  let value: { kpis: string[]; charts: string[] } | null = null;
+  let value: { kpis: string[]; charts: unknown[] } | null = null;
   if (config) {
     const kpis = sanitizeKpiKeys(config.kpis, MAX_KPIS);
     if (kpis.length === 0) {
       return { ok: false, error: "Escolha pelo menos um KPI." };
     }
-    value = { kpis, charts: sanitizeKpiKeys(config.charts, MAX_CHARTS) };
+    value = { kpis, charts: sanitizeCharts(config.charts, MAX_CHARTS) };
   }
 
   await db

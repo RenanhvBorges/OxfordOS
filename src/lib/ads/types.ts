@@ -33,6 +33,8 @@ export interface CampaignMetrics {
   leads?: number;
   purchases?: number;
   messages?: number; // conversas iniciadas (WhatsApp/Direct/Messenger)
+  // Plataforma de origem (preenchido ao combinar plataformas na visão "Geral").
+  platform?: string;
 }
 
 export interface MetricTotals {

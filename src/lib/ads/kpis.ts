@@ -14,6 +14,8 @@ export interface KpiDef {
   format: KpiFormat;
   /** Só existe para plataformas que detalham o resultado (Meta). */
   breakdown?: boolean;
+  /** Pode ser somado entre plataformas/campanhas (serve para rosca/pizza). */
+  additive?: boolean;
   /** Valor a partir dos totais (null = indefinido, ex: divisão por zero). */
   value: (t: MetricTotals) => number | null;
 }
@@ -21,19 +23,19 @@ export interface KpiDef {
 const div = (a: number, b: number) => (b > 0 ? a / b : null);
 
 export const KPI_LIST = [
-  { key: "spend", label: "Investimento", short: "Investimento", format: "currency", value: (t) => t.spend },
-  { key: "revenue", label: "Receita", short: "Receita", format: "currency", value: (t) => t.revenue },
+  { key: "spend", additive: true, label: "Investimento", short: "Investimento", format: "currency", value: (t) => t.spend },
+  { key: "revenue", additive: true, label: "Receita", short: "Receita", format: "currency", value: (t) => t.revenue },
   { key: "roas", label: "ROAS", short: "ROAS", format: "ratio", value: (t) => div(t.revenue, t.spend) },
-  { key: "conversions", label: "Resultados", short: "Resultados", format: "number", value: (t) => t.conversions },
+  { key: "conversions", additive: true, label: "Resultados", short: "Resultados", format: "number", value: (t) => t.conversions },
   { key: "cpa", label: "Custo por resultado", short: "Custo/resultado", format: "currency", value: (t) => div(t.spend, t.conversions) },
-  { key: "leads", label: "Leads", short: "Leads", format: "number", breakdown: true, value: (t) => t.leads ?? 0 },
+  { key: "leads", additive: true, label: "Leads", short: "Leads", format: "number", breakdown: true, value: (t) => t.leads ?? 0 },
   { key: "cpl", label: "Custo por lead (CPL)", short: "CPL", format: "currency", breakdown: true, value: (t) => div(t.spend, t.leads ?? 0) },
-  { key: "purchases", label: "Compras", short: "Compras", format: "number", breakdown: true, value: (t) => t.purchases ?? 0 },
+  { key: "purchases", additive: true, label: "Compras", short: "Compras", format: "number", breakdown: true, value: (t) => t.purchases ?? 0 },
   { key: "costPerPurchase", label: "Custo por compra", short: "Custo/compra", format: "currency", breakdown: true, value: (t) => div(t.spend, t.purchases ?? 0) },
-  { key: "messages", label: "Conversas iniciadas", short: "Conversas", format: "number", breakdown: true, value: (t) => t.messages ?? 0 },
+  { key: "messages", additive: true, label: "Conversas iniciadas", short: "Conversas", format: "number", breakdown: true, value: (t) => t.messages ?? 0 },
   { key: "costPerMessage", label: "Custo por conversa", short: "Custo/conversa", format: "currency", breakdown: true, value: (t) => div(t.spend, t.messages ?? 0) },
-  { key: "impressions", label: "Impressões", short: "Impressões", format: "number", value: (t) => t.impressions },
-  { key: "clicks", label: "Cliques", short: "Cliques", format: "number", value: (t) => t.clicks },
+  { key: "impressions", additive: true, label: "Impressões", short: "Impressões", format: "number", value: (t) => t.impressions },
+  { key: "clicks", additive: true, label: "Cliques", short: "Cliques", format: "number", value: (t) => t.clicks },
   { key: "ctr", label: "CTR", short: "CTR", format: "percent", value: (t) => div(t.clicks, t.impressions) },
   { key: "cpc", label: "CPC", short: "CPC", format: "currency", value: (t) => div(t.spend, t.clicks) },
   { key: "cpm", label: "CPM (custo por mil impressões)", short: "CPM", format: "currency", value: (t) => { const v = div(t.spend, t.impressions); return v === null ? null : v * 1000; } },
@@ -58,14 +60,88 @@ export const DEFAULT_KPIS: KpiKey[] = [
   "cpc",
 ];
 
-/** Gráficos padrão do dashboard interno. */
-export const DEFAULT_CHARTS: KpiKey[] = ["spend", "conversions"];
-
 export const MAX_KPIS = 12;
-export const MAX_CHARTS = 4;
+export const MAX_CHARTS = 12;
 
-/** Plataformas que detalham leads/compras/conversas. */
-const BREAKDOWN_PLATFORMS = new Set(["meta_ads"]);
+/** Plataformas que detalham leads/compras/conversas ("geral" inclui a Meta). */
+const BREAKDOWN_PLATFORMS = new Set(["meta_ads", "geral"]);
+
+// ---------------------------------------------------------------------------
+// Gráficos do dashboard interno
+// ---------------------------------------------------------------------------
+
+export const CHART_TYPES = ["line", "bar", "donut"] as const;
+export type ChartType = (typeof CHART_TYPES)[number];
+
+export const CHART_TYPE_LABEL: Record<ChartType, string> = {
+  line: "Linha",
+  bar: "Barras",
+  donut: "Rosca",
+};
+
+/**
+ * Visão do gráfico: "geral" soma todas as plataformas; "comparar" mostra uma
+ * série por plataforma; ou uma plataforma específica.
+ */
+export const CHART_SCOPES = ["geral", "comparar", "meta_ads", "google_ads"] as const;
+export type ChartScope = (typeof CHART_SCOPES)[number];
+
+/** Rosca: dividir por plataforma ou por campanha. */
+export const DONUT_DIMENSIONS = ["platform", "campaign"] as const;
+export type DonutDimension = (typeof DONUT_DIMENSIONS)[number];
+
+export interface ChartSpec {
+  kpi: KpiKey;
+  type: ChartType;
+  scope: ChartScope;
+  /** Só para rosca. */
+  by: DonutDimension;
+}
+
+/** Gráficos padrão: evolução do investimento e dos resultados + rosca por campanha. */
+export const DEFAULT_CHARTS: ChartSpec[] = [
+  { kpi: "spend", type: "line", scope: "geral", by: "campaign" },
+  { kpi: "conversions", type: "line", scope: "geral", by: "campaign" },
+  { kpi: "spend", type: "donut", scope: "geral", by: "campaign" },
+];
+
+export function isAdditiveKpi(key: string): boolean {
+  return Boolean(KPI_BY_KEY[key]?.additive);
+}
+
+/** Aceita o formato antigo (só a chave do KPI) e o novo (objeto). */
+export function normalizeChartSpec(input: unknown): ChartSpec | null {
+  const raw =
+    typeof input === "string"
+      ? { kpi: input }
+      : input && typeof input === "object"
+        ? (input as Record<string, unknown>)
+        : null;
+  if (!raw || typeof raw.kpi !== "string" || !(raw.kpi in KPI_BY_KEY)) return null;
+  const type = (CHART_TYPES as readonly string[]).includes(raw.type as string)
+    ? (raw.type as ChartType)
+    : "line";
+  const scope = (CHART_SCOPES as readonly string[]).includes(raw.scope as string)
+    ? (raw.scope as ChartScope)
+    : "geral";
+  const by = (DONUT_DIMENSIONS as readonly string[]).includes(raw.by as string)
+    ? (raw.by as DonutDimension)
+    : "campaign";
+  // Rosca só faz sentido para valores que se somam (não para ROAS, CTR, custo…).
+  const kpi = (type === "donut" && !isAdditiveKpi(raw.kpi) ? "spend" : raw.kpi) as KpiKey;
+  return { kpi, type, scope, by };
+}
+
+export function sanitizeCharts(input: unknown, max = MAX_CHARTS): ChartSpec[] {
+  if (!Array.isArray(input)) return [];
+  const out: ChartSpec[] = [];
+  for (const item of input) {
+    const spec = normalizeChartSpec(item);
+    if (spec) out.push(spec);
+    if (out.length >= max) break;
+  }
+  return out;
+}
 
 /** Valor do KPI para uma plataforma (null = não se aplica / indefinido). */
 export function kpiValue(
@@ -96,13 +172,12 @@ export function sanitizeKpiKeys(input: unknown, max: number): KpiKey[] {
 
 /** Configuração efetiva do dashboard interno (cai no padrão se não houver). */
 export function resolveDashboardConfig(
-  config: { kpis?: string[]; charts?: string[] } | null | undefined,
-): { kpis: KpiKey[]; charts: KpiKey[]; customKpis: boolean } {
+  config: { kpis?: string[]; charts?: unknown[] } | null | undefined,
+): { kpis: KpiKey[]; charts: ChartSpec[]; customKpis: boolean } {
   const kpis = sanitizeKpiKeys(config?.kpis, MAX_KPIS);
-  const charts = sanitizeKpiKeys(config?.charts, MAX_CHARTS);
   return {
     kpis: kpis.length > 0 ? kpis : DEFAULT_KPIS,
-    charts: config?.charts ? charts : DEFAULT_CHARTS,
+    charts: config?.charts ? sanitizeCharts(config.charts) : DEFAULT_CHARTS,
     customKpis: kpis.length > 0,
   };
 }

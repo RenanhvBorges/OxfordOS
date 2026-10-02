@@ -78,14 +78,24 @@ rode `npm run db:seed`. CEO e COO seguem ativos (são os administradores).
 
 ### Dashboard do cliente (PM)
 
-- **KPIs e gráficos personalizáveis** (permissão `clientes.definir_kpis`): em
+- **KPIs personalizáveis** (permissão `clientes.definir_kpis`): em
   *Clientes → cliente → Performance*, "Personalizar KPIs e gráficos" define quais
-  KPIs aparecem (e em que ordem) e quais gráficos diários são exibidos. Vale só
-  para o painel interno; o **portal do cliente sempre mostra o conjunto
-  padrão**, para PM e cliente olharem os mesmos números. Catálogo em
-  `src/lib/ads/kpis.ts`.
-- **Gráficos diários** por KPI (linha ou barras, com tabela equivalente). A série
-  diária vem da própria coleta: após atualizar o sistema, clique em
+  KPIs aparecem nos cartões (e em que ordem). Vale só para o painel interno; o
+  **portal do cliente sempre mostra o conjunto padrão**, para PM e cliente
+  olharem os mesmos números. Catálogo em `src/lib/ads/kpis.ts`.
+- **Aba "Geral"** (só no painel interno, com 2+ plataformas na mesma moeda):
+  soma Meta + Google nos cartões e na tabela de campanhas (cada campanha com o
+  logo da sua plataforma). KPIs derivados (ROAS, CPA, CTR…) são recalculados
+  sobre os totais somados.
+- **Gráficos** (até 12 por cliente): cada um com o seu **KPI**, **tipo** (linha,
+  barras ou rosca) e **visão** — *Todas as plataformas*, uma plataforma ou
+  *Comparar plataformas* (uma série por plataforma; barras empilhadas quando o
+  KPI se soma). A rosca divide por **campanha** (5 maiores + "Outras") ou por
+  **plataforma**, e só aceita KPIs que se somam. Cada cartão tem tooltip,
+  teclado e tabela equivalente, e dá para trocar KPI/tipo/visão na hora (o que
+  fica salvo é definido pelo PM no painel). O período segue o filtro do
+  dashboard. Lógica em `src/lib/ads/chart-data.ts` e `combine.ts`.
+- A série diária vem da própria coleta: após atualizar o sistema, clique em
   "Sincronizar" para gerar os gráficos de dados já coletados.
 - **Excluir cliente** (permissão `clientes.excluir`, PM só os seus): apaga o
   cliente com tarefas, contatos, entregáveis e integrações, pedindo para digitar
