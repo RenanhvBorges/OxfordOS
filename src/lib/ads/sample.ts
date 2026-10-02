@@ -4,8 +4,7 @@ import type { AdPlatform } from "@/db/schema";
 
 /**
  * Provider de dados de EXEMPLO — determinístico a partir do id da conta.
- * Permite ver os dashboards funcionando sem credenciais reais. Trocar por
- * dados reais é só definir ADS_MODE=live e cadastrar as credenciais.
+ * Usado apenas com ADS_MODE=sample (demonstração/desenvolvimento local).
  */
 function seededRandom(seed: number) {
   let s = seed % 2147483647;
@@ -36,7 +35,13 @@ export function makeSampleProvider(platform: AdPlatform): AdsProvider {
   return {
     platform,
     async fetchMetrics({ externalAccountId, period }: FetchParams) {
-      const factor = period === "last_30d" ? 4.3 : 1;
+      const factor = {
+        today: 0.15,
+        last_7d: 1,
+        last_30d: 4.3,
+        this_month: 2,
+        last_month: 4.3,
+      }[period];
       const rnd = seededRandom(hash(externalAccountId + platform + period));
       const names = CAMPAIGN_NAMES[platform];
 
@@ -61,7 +66,7 @@ export function makeSampleProvider(platform: AdPlatform): AdsProvider {
         };
       });
 
-      return sumCampaigns(campaigns, "BRL");
+      return { ...sumCampaigns(campaigns, "BRL"), source: "sample" as const };
     },
   };
 }

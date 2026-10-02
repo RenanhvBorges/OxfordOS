@@ -1,0 +1,78 @@
+import { db } from "@/db";
+import { platformCredentials, type AdPlatform } from "@/db/schema";
+import { eq } from "drizzle-orm";
+import { decrypt, encrypt } from "../crypto";
+
+/**
+ * Credenciais das plataformas de anúncio. Ordem de prioridade:
+ *  1. credencial própria da integração do cliente (raro — contas fora do BM/MCC);
+ *  2. conexão da Oxford (tabela platform_credentials, cadastrada pelo Admin);
+ *  3. variável de ambiente (META_ACCESS_TOKEN / GOOGLE_ADS_REFRESH_TOKEN).
+ */
+
+export async function getPlatformCredential(platform: AdPlatform) {
+  const [row] = await db
+    .select()
+    .from(platformCredentials)
+    .where(eq(platformCredentials.platform, platform))
+    .limit(1);
+  return row ?? null;
+}
+
+export async function savePlatformCredential(params: {
+  platform: AdPlatform;
+  credential: string;
+  accountLabel: string | null;
+  updatedBy: string;
+}) {
+  const values = {
+    platform: params.platform,
+    credentialCipher: encrypt(params.credential),
+    accountLabel: params.accountLabel,
+    updatedBy: params.updatedBy,
+    updatedAt: new Date(),
+  };
+  await db
+    .insert(platformCredentials)
+    .values(values)
+    .onConflictDoUpdate({ target: platformCredentials.platform, set: values });
+}
+
+export async function deletePlatformCredential(platform: AdPlatform) {
+  await db.delete(platformCredentials).where(eq(platformCredentials.platform, platform));
+}
+
+const ENV_FALLBACK: Record<AdPlatform, string> = {
+  meta_ads: "META_ACCESS_TOKEN",
+  google_ads: "GOOGLE_ADS_REFRESH_TOKEN",
+};
+
+/** Credencial padrão da Oxford para a plataforma (decifrada), ou null. */
+export async function resolveOxfordCredential(
+  platform: AdPlatform,
+): Promise<string | null> {
+  const row = await getPlatformCredential(platform);
+  if (row) {
+    try {
+      return decrypt(row.credentialCipher);
+    } catch {
+      // Chave de cifragem trocada: cai para o env, se houver.
+    }
+  }
+  return process.env[ENV_FALLBACK[platform]] || null;
+}
+
+/** Credencial efetiva de uma integração de cliente. */
+export async function resolveIntegrationCredential(integration: {
+  platform: string;
+  credentialCipher: string | null;
+}): Promise<string | null> {
+  if (integration.credentialCipher) {
+    try {
+      return decrypt(integration.credentialCipher);
+    } catch {
+      // Ignora a própria e tenta a da Oxford.
+    }
+  }
+  return resolveOxfordCredential(integration.platform as AdPlatform);
+}

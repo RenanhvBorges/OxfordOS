@@ -7,7 +7,9 @@ import {
   saveIntegrationAction,
   syncIntegrationAction,
   removeIntegrationAction,
+  listAdAccountsAction,
 } from "./integration-actions";
+import type { AdAccount } from "@/lib/ads/types";
 
 interface Integration {
   id: string;
@@ -23,6 +25,9 @@ const PLATFORMS = [
   { key: "meta_ads", label: "Meta Ads", hint: "ID da conta (act_...)" },
   { key: "google_ads", label: "Google Ads", hint: "Customer ID (só dígitos)" },
 ];
+
+const selectCls =
+  "h-10 w-full rounded-lg border border-ink-200 bg-white px-3 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/25";
 
 const STATUS_META: Record<string, { label: string; color: "green" | "amber" | "red" }> = {
   ativa: { label: "Ativa", color: "green" },
@@ -42,6 +47,26 @@ export function IntegrationsPanel({
   const [pending, startTransition] = useTransition();
   const [open, setOpen] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [platform, setPlatform] = useState(PLATFORMS[0].key);
+  const [accounts, setAccounts] = useState<AdAccount[] | null>(null);
+  const [accountId, setAccountId] = useState("");
+  const [loadingAccounts, setLoadingAccounts] = useState(false);
+
+  async function loadAccounts(p: string) {
+    setAccounts(null);
+    setAccountId("");
+    setLoadingAccounts(true);
+    const res = await listAdAccountsAction(p);
+    setLoadingAccounts(false);
+    if (res.ok) setAccounts(res.accounts ?? []);
+    else setMsg({ ok: false, text: res.error ?? "" });
+  }
+
+  function openForm() {
+    setMsg(null);
+    setOpen(true);
+    void loadAccounts(platform);
+  }
 
   function save(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -53,6 +78,7 @@ export function IntegrationsPanel({
       setMsg({ ok: res.ok, text: res.error ?? res.message ?? "" });
       if (res.ok) {
         el.reset();
+        setAccountId("");
         setOpen(false);
       }
     });
@@ -67,6 +93,7 @@ export function IntegrationsPanel({
   }
 
   function remove(id: string) {
+    if (!confirm("Remover esta integração? Os dados coletados deixam de aparecer.")) return;
     startTransition(async () => {
       await removeIntegrationAction(id, clientId);
     });
@@ -79,7 +106,7 @@ export function IntegrationsPanel({
           Integrações de anúncios ({integrations.length})
         </h2>
         {canManage && !open && (
-          <Button size="sm" variant="secondary" onClick={() => setOpen(true)}>
+          <Button size="sm" variant="secondary" onClick={openForm}>
             Conectar plataforma
           </Button>
         )}
@@ -102,8 +129,8 @@ export function IntegrationsPanel({
                       {plat?.label ?? i.platform}
                     </span>
                     <Badge color={st.color}>{st.label}</Badge>
-                    {!i.hasCredential && (
-                      <Badge color="amber">sem token</Badge>
+                    {i.hasCredential && (
+                      <Badge color="slate">token próprio</Badge>
                     )}
                   </div>
                   <p className="truncate text-xs text-ink-500">
@@ -146,7 +173,13 @@ export function IntegrationsPanel({
         <form onSubmit={save} className="space-y-2 border-t border-ink-100 pt-3">
           <select
             name="platform"
-            className="h-10 w-full rounded-lg border border-ink-200 bg-white px-3 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/25"
+            value={platform}
+            onChange={(e) => {
+              setPlatform(e.target.value);
+              setMsg(null);
+              void loadAccounts(e.target.value);
+            }}
+            className={selectCls}
           >
             {PLATFORMS.map((p) => (
               <option key={p.key} value={p.key}>
@@ -154,19 +187,53 @@ export function IntegrationsPanel({
               </option>
             ))}
           </select>
+
+          {loadingAccounts ? (
+            <p className="text-xs text-ink-400">Buscando contas de anúncios…</p>
+          ) : accounts && accounts.length > 0 ? (
+            <select
+              value={accounts.some((a) => a.id === accountId) ? accountId : ""}
+              onChange={(e) => setAccountId(e.target.value)}
+              className={selectCls}
+            >
+              <option value="">Escolha a conta de anúncios do cliente…</option>
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name} ({a.id}){a.currency ? ` · ${a.currency}` : ""}
+                </option>
+              ))}
+            </select>
+          ) : null}
+
           <Input
             name="externalAccountId"
-            placeholder="ID da conta de anúncios"
+            value={accountId}
+            onChange={(e) => setAccountId(e.target.value)}
+            placeholder={PLATFORMS.find((p) => p.key === platform)?.hint}
             required
           />
-          <Input
-            name="credential"
-            type="password"
-            placeholder="Token de acesso (deixe em branco p/ manter)"
-          />
+
+          <details className="text-xs text-ink-500">
+            <summary className="cursor-pointer select-none">
+              Avançado: credencial própria desta conta
+            </summary>
+            <p className="my-2">
+              Só use se a conta não estiver no Business Manager / MCC da Oxford.
+              Em branco, usa a conexão da Oxford (ou mantém a já salva).
+            </p>
+            <Input
+              name="credential"
+              type="password"
+              placeholder={
+                platform === "meta_ads"
+                  ? "Token de acesso (ads_read)"
+                  : "Refresh token OAuth"
+              }
+            />
+          </details>
           <div className="flex gap-2">
             <Button type="submit" size="sm" disabled={pending}>
-              Salvar
+              {pending ? "Conectando…" : "Salvar e coletar"}
             </Button>
             <Button
               type="button"

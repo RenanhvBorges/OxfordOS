@@ -1,14 +1,24 @@
 import { redirect } from "next/navigation";
 import { getCurrentClient } from "@/lib/client-auth";
-import { buildPerformanceBlocks } from "@/lib/metrics-service";
+import { after } from "next/server";
+import {
+  buildPerformanceBlocks,
+  refreshStaleIntegrations,
+} from "@/lib/metrics-service";
 import { Card } from "@/components/ui";
 import { PerformanceDashboard } from "@/components/performance-dashboard";
+
+// Folga para a coleta em segundo plano (after) terminar.
+export const maxDuration = 60;
 
 export default async function PortalDesempenhoPage() {
   const client = await getCurrentClient();
   if (!client) redirect("/portal/login");
 
   const blocks = await buildPerformanceBlocks(client.clientId);
+  // Dados com mais de 3h: coleta de novo depois de responder (não atrasa a página).
+  const clientId = client.clientId;
+  after(() => refreshStaleIntegrations(clientId));
 
   return (
     <div className="space-y-6">
@@ -30,7 +40,7 @@ export default async function PortalDesempenhoPage() {
           </p>
         </Card>
       ) : (
-        <PerformanceDashboard blocks={blocks} />
+        <PerformanceDashboard blocks={blocks} audience="cliente" />
       )}
     </div>
   );

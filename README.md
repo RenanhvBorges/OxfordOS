@@ -35,16 +35,27 @@ setor de Operações (substituto de Monday/Trello/ClickUp). Ver o
   Meta/Google Ads (credenciais cifradas por cliente), sync com cache resiliente
   e dashboards de KPIs (interno + portal).
 
-### Ativar dados reais de anúncios
+### Dados reais de anúncios (Meta Ads e Google Ads)
 
-O app roda com dados de exemplo por padrão (`ADS_MODE=sample`). Para dados reais:
+Os dashboards usam as **APIs oficiais** (somente leitura). A configuração é
+feita uma vez, pela Oxford, e vale para todos os clientes:
 
-1. `ADS_MODE=live` no `.env`, com as credenciais de nível app (Meta
-   `META_API_VERSION`; Google `GOOGLE_ADS_DEVELOPER_TOKEN`,
-   `GOOGLE_ADS_CLIENT_ID/SECRET`, `GOOGLE_ADS_LOGIN_CUSTOMER_ID`).
-2. Em cada cliente (página do projeto → Integrações de anúncios), cadastre a
-   conta de anúncios e o token de acesso (armazenado cifrado).
-3. `npm run ads:sync` (agende via cron) coleta as métricas.
+1. **Meta** — em *Administração → Integrações*, cole o token de um **Usuário
+   do Sistema** do Business Manager da Oxford (permissão `ads_read`, validade
+   "Nunca", com acesso às contas de anúncios dos clientes).
+2. **Google** — configure na Vercel `GOOGLE_ADS_DEVELOPER_TOKEN`,
+   `GOOGLE_ADS_CLIENT_ID` e `GOOGLE_ADS_CLIENT_SECRET` (cliente OAuth "Web",
+   redirect `https://<domínio>/api/integracoes/google/callback`). Depois clique
+   em **Conectar Google Ads** em *Administração → Integrações* com a conta que
+   administra o MCC.
+3. Em cada cliente (*Clientes → cliente → Integrações de anúncios*), escolha a
+   conta de anúncios na lista. A primeira coleta acontece na hora.
+
+Atualização: a Vercel Cron chama `/api/cron/diario` todo dia às 6h (BRT)
+— gera tarefas recorrentes e coleta métricas (`CRON_SECRET` obrigatório).
+Além disso, abrir o dashboard de um cliente com dados de mais de 3 horas
+dispara nova coleta em segundo plano. `ADS_MODE=sample` liga dados de exemplo
+(só para demonstração).
 
 ## Ambientes
 
@@ -90,7 +101,7 @@ Acesse http://localhost:3000 e entre com o admin criado no passo 4.
 | `npm run db:bootstrap-admin` | Cria o primeiro admin |
 | `npm run tasks:recurrence` | Gera ocorrências de tarefas recorrentes (rodar via cron) |
 | `npm run db:demo` | Semeia dados de demonstração (usuários, cliente, tarefas) |
-| `npm run ads:sync` | Coleta métricas das integrações de anúncios (rodar via cron) |
+| `npm run ads:sync` | Coleta métricas de todas as integrações (manual; em produção roda pela Vercel Cron) |
 
 ## Convites e acesso — sem e-mail
 

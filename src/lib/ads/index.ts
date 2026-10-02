@@ -9,25 +9,25 @@ export * from "./types";
 /**
  * Seleciona o provider de métricas por plataforma.
  *
- * ADS_MODE=live  → usa a API real (Meta/Google). Requer credenciais.
- * ADS_MODE!=live → usa o provider de EXEMPLO (dashboards funcionam sem chaves).
- *
- * Assim, ligar os dados reais é só configurar o ambiente + cadastrar as
- * credenciais dos clientes — sem mudança de código.
+ * Padrão: APIs oficiais (Meta Marketing API / Google Ads API).
+ * ADS_MODE=sample → dados de EXEMPLO (só para demonstração/dev local).
  */
 export function resolveProvider(platform: AdPlatform): AdsProvider {
-  const live = process.env.ADS_MODE === "live";
-  if (!live) return makeSampleProvider(platform);
+  if (isSampleMode()) return makeSampleProvider(platform);
   switch (platform) {
     case "meta_ads":
       return metaAdsProvider;
     case "google_ads":
       return googleAdsProvider;
     default:
-      return makeSampleProvider(platform);
+      throw new Error(`Plataforma não suportada: ${platform}`);
   }
 }
 
+export function isSampleMode(): boolean {
+  return process.env.ADS_MODE === "sample";
+}
+
 export function isLiveMode(): boolean {
-  return process.env.ADS_MODE === "live";
+  return !isSampleMode();
 }

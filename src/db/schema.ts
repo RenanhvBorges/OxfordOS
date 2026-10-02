@@ -564,6 +564,24 @@ export const clientIntegrations = pgTable(
 );
 
 /**
+ * Credencial de nível Oxford por plataforma (uma por plataforma). É o acesso
+ * padrão usado para todas as contas de clientes: na Meta, o token do Usuário
+ * do Sistema do Business Manager da Oxford; no Google, o refresh token OAuth
+ * da conta de administrador (MCC). A credencial própria de uma integração,
+ * se houver, tem prioridade. Sempre CIFRADA.
+ */
+export const platformCredentials = pgTable("platform_credentials", {
+  platform: text("platform").primaryKey(),
+  credentialCipher: text("credential_cipher").notNull(),
+  // Identificação legível da conta conectada (ex: nome do usuário/MCC).
+  accountLabel: text("account_label"),
+  updatedBy: uuid("updated_by").references(() => users.id, {
+    onDelete: "set null",
+  }),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+/**
  * Snapshot de métricas coletadas (cache — requisito §9). O dashboard sempre
  * serve o último snapshot + "atualizado em", nunca quebra se a API externa
  * falhar. `payload` guarda os totais + o detalhe por campanha.

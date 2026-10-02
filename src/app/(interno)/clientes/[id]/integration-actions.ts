@@ -6,7 +6,11 @@ import { clientIntegrations, AD_PLATFORM, type AdPlatform } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 import { getCurrentUser, can } from "@/lib/session";
 import { encrypt } from "@/lib/crypto";
-import { syncIntegration } from "@/lib/metrics-service";
+import { syncIntegration, clearSnapshots } from "@/lib/metrics-service";
+import { resolveOxfordCredential } from "@/lib/ads/credentials";
+import { listMetaAdAccounts, normalizeMetaAccountId } from "@/lib/ads/meta";
+import { listGoogleAdAccounts, normalizeCustomerId } from "@/lib/ads/google";
+import { AdsApiError, type AdAccount } from "@/lib/ads";
 
 export type IntegrationResult = { ok: boolean; error?: string; message?: string };
 
@@ -25,8 +29,12 @@ export async function saveIntegrationAction(
   if (!AD_PLATFORM.includes(platform)) {
     return { ok: false, error: "Plataforma inválida." };
   }
-  const externalAccountId = String(formData.get("externalAccountId") ?? "").trim();
-  if (!externalAccountId) {
+  const rawAccountId = String(formData.get("externalAccountId") ?? "").trim();
+  const externalAccountId =
+    platform === "meta_ads"
+      ? normalizeMetaAccountId(rawAccountId)
+      : normalizeCustomerId(rawAccountId);
+  if (!rawAccountId || externalAccountId.replace(/\D/g, "") === "") {
     return { ok: false, error: "Informe o ID da conta de anúncios." };
   }
   const rawCredential = String(formData.get("credential") ?? "").trim();
@@ -45,28 +53,44 @@ export async function saveIntegrationAction(
     )
     .limit(1);
 
+  let integrationId: string;
   if (match) {
+    integrationId = match.id;
+    // Trocou a conta: os números antigos são de outra conta, descarta.
+    if (match.externalAccountId !== externalAccountId) {
+      await clearSnapshots(clientId, platform);
+    }
     await db
       .update(clientIntegrations)
       .set({
         externalAccountId,
         ...(credentialCipher ? { credentialCipher } : {}),
         status: "ativa",
+        lastError: null,
         updatedAt: new Date(),
       })
       .where(eq(clientIntegrations.id, match.id));
   } else {
-    await db.insert(clientIntegrations).values({
-      clientId,
-      platform,
-      externalAccountId,
-      credentialCipher: credentialCipher ?? null,
-      status: "ativa",
-    });
+    const [created] = await db
+      .insert(clientIntegrations)
+      .values({
+        clientId,
+        platform,
+        externalAccountId,
+        credentialCipher: credentialCipher ?? null,
+        status: "ativa",
+      })
+      .returning({ id: clientIntegrations.id });
+    integrationId = created.id;
   }
 
+  // Primeira coleta já na hora: confirma que a conexão funciona.
+  const sync = await syncIntegration(integrationId);
   revalidatePath(`/clientes/${clientId}`);
-  return { ok: true, message: "Integração salva." };
+  if (!sync.ok) {
+    return { ok: false, error: `Integração salva, mas a coleta falhou: ${sync.error}` };
+  }
+  return { ok: true, message: "Integração salva e dados coletados." };
 }
 
 export async function syncIntegrationAction(
@@ -96,4 +120,37 @@ export async function removeIntegrationAction(
   await db.delete(clientIntegrations).where(eq(clientIntegrations.id, integrationId));
   revalidatePath(`/clientes/${clientId}`);
   return { ok: true, message: "Integração removida." };
+}
+
+export type AccountsResult = { ok: boolean; error?: string; accounts?: AdAccount[] };
+
+/** Contas de anúncios visíveis pela conexão da Oxford (para escolher na UI). */
+export async function listAdAccountsAction(platform: string): Promise<AccountsResult> {
+  const user = await getCurrentUser();
+  if (!user) return { ok: false, error: "Não autenticado." };
+  if (!(can(user, "clientes.gerenciar_integracoes") || user.isAdmin)) {
+    return { ok: false, error: "Sem permissão." };
+  }
+  if (!AD_PLATFORM.includes(platform as AdPlatform)) {
+    return { ok: false, error: "Plataforma inválida." };
+  }
+  const credential = await resolveOxfordCredential(platform as AdPlatform);
+  if (!credential) {
+    return {
+      ok: false,
+      error: "Plataforma ainda não conectada pela Oxford (Administração → Integrações). Digite o ID manualmente.",
+    };
+  }
+  try {
+    const accounts =
+      platform === "meta_ads"
+        ? await listMetaAdAccounts(credential)
+        : await listGoogleAdAccounts(credential);
+    return { ok: true, accounts };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof AdsApiError ? err.message : "Não foi possível listar as contas.",
+    };
+  }
 }
