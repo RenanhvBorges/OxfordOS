@@ -187,47 +187,47 @@ export async function decideDeliverable(params: {
   decision: "aprovado" | "reprovado";
   comment: string | null;
 }): Promise<{ ok: boolean; error?: string }> {
-  const [d] = await db
-    .select()
-    .from(deliverables)
-    .where(eq(deliverables.id, params.deliverableId))
-    .limit(1);
-  if (!d) return { ok: false, error: "Entregável não encontrado." };
-  if (d.status !== "pendente") {
-    return { ok: false, error: "Este entregável não está pendente de decisão." };
-  }
+  // Tudo numa transação, e a troca de status é condicional (só sai de
+  // "pendente" uma vez): dois cliques ou duas abas não geram duas decisões
+  // no log imutável — a segunda simplesmente não encontra mais o pendente.
+  return db.transaction(async (tx) => {
+    const [d] = await tx
+      .update(deliverables)
+      .set({ status: params.decision, decidedAt: new Date(), updatedAt: new Date() })
+      .where(
+        and(eq(deliverables.id, params.deliverableId), eq(deliverables.status, "pendente")),
+      )
+      .returning();
+    if (!d) {
+      return { ok: false, error: "Este entregável já foi decidido." };
+    }
 
-  // 1) Log imutável (append-only; trigger no banco impede edição/remoção).
-  await db.insert(approvalLog).values({
-    deliverableId: d.id,
-    decision: params.decision,
-    comment: params.comment,
-    decidedByClientUserId: params.clientUserId,
-    decidedByName: params.clientUserName,
-  });
-
-  // 2) Status do entregável.
-  await db
-    .update(deliverables)
-    .set({ status: params.decision, decidedAt: new Date(), updatedAt: new Date() })
-    .where(eq(deliverables.id, d.id));
-
-  // 3) Status da tarefa de origem + rastro para o CS/operador.
-  if (d.taskId) {
-    const newTaskStatus = params.decision === "aprovado" ? "aprovada" : "reprovada";
-    await db
-      .update(tasks)
-      .set({ status: newTaskStatus, updatedAt: new Date() })
-      .where(eq(tasks.id, d.taskId));
-    await db.insert(taskActivity).values({
-      taskId: d.taskId,
-      userId: null,
-      action: params.decision === "aprovado" ? "cliente_aprovou" : "cliente_reprovou",
-      detail: params.comment
-        ? `${params.clientUserName}: ${params.comment}`
-        : params.clientUserName,
+    // Log imutável (append-only; trigger no banco impede edição/remoção).
+    await tx.insert(approvalLog).values({
+      deliverableId: d.id,
+      decision: params.decision,
+      comment: params.comment,
+      decidedByClientUserId: params.clientUserId,
+      decidedByName: params.clientUserName,
     });
-  }
 
-  return { ok: true };
+    // Status da tarefa de origem + rastro para o CS/operador.
+    if (d.taskId) {
+      const newTaskStatus = params.decision === "aprovado" ? "aprovada" : "reprovada";
+      await tx
+        .update(tasks)
+        .set({ status: newTaskStatus, updatedAt: new Date() })
+        .where(eq(tasks.id, d.taskId));
+      await tx.insert(taskActivity).values({
+        taskId: d.taskId,
+        userId: null,
+        action: params.decision === "aprovado" ? "cliente_aprovou" : "cliente_reprovou",
+        detail: params.comment
+          ? `${params.clientUserName}: ${params.comment}`
+          : params.clientUserName,
+      });
+    }
+
+    return { ok: true };
+  });
 }

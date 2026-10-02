@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Card } from "@/components/ui";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { decideAction } from "./actions";
 
 interface DeliverableView {
@@ -16,21 +17,28 @@ export function ApprovalItem({ deliverable }: { deliverable: DeliverableView }) 
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [comment, setComment] = useState("");
+  // Decisão aguardando confirmação no pop-up (null = pop-up fechado).
   const [confirming, setConfirming] = useState<"aprovado" | "reprovado" | null>(
     null,
   );
   const [error, setError] = useState<string | null>(null);
 
-  function decide(decision: "aprovado" | "reprovado") {
+  function ask(decision: "aprovado" | "reprovado") {
     // Reprovar exige comentário (para o time saber o que ajustar).
     if (decision === "reprovado" && !comment.trim()) {
-      setError("Conte o que precisa ajustar para reprovar.");
-      setConfirming("reprovado");
+      setError("Conte no comentário o que precisa ajustar para reprovar.");
       return;
     }
     setError(null);
+    setConfirming(decision);
+  }
+
+  function confirm() {
+    if (!confirming || pending) return;
+    const decision = confirming;
     startTransition(async () => {
       const res = await decideAction(deliverable.id, decision, comment);
+      setConfirming(null);
       if (!res.ok) setError(res.error ?? "Falha ao registrar.");
       else router.refresh();
     });
@@ -77,25 +85,38 @@ export function ApprovalItem({ deliverable }: { deliverable: DeliverableView }) 
       {error && <p className="mt-2 text-sm text-danger">{error}</p>}
 
       <div className="mt-3 flex gap-2">
-        <Button
-          onClick={() => decide("aprovado")}
-          disabled={pending}
-        >
+        <Button onClick={() => ask("aprovado")} disabled={pending}>
           Aprovar
         </Button>
         <Button
           variant="secondary"
-          onClick={() => decide("reprovado")}
+          onClick={() => ask("reprovado")}
           disabled={pending}
         >
           Reprovar
         </Button>
       </div>
-      {confirming === "reprovado" && !comment.trim() && (
-        <p className="mt-2 text-xs text-ink-400">
-          Escreva o comentário acima e clique em Reprovar de novo.
+
+      <ConfirmDialog
+        open={confirming !== null}
+        title={confirming === "aprovado" ? "Confirmar aprovação?" : "Confirmar reprovação?"}
+        confirmLabel={confirming === "aprovado" ? "Sim, aprovar" : "Sim, reprovar"}
+        confirmVariant={confirming === "aprovado" ? "primary" : "danger"}
+        pending={pending}
+        onConfirm={confirm}
+        onCancel={() => setConfirming(null)}
+      >
+        <p>
+          Você está {confirming === "aprovado" ? "aprovando" : "reprovando"}{" "}
+          <strong>{deliverable.title}</strong>.
         </p>
-      )}
+        {comment.trim() && (
+          <p className="mt-2 rounded-lg bg-paper px-3 py-2 italic">“{comment.trim()}”</p>
+        )}
+        <p className="mt-2">
+          A decisão fica registrada no histórico e não pode ser desfeita.
+        </p>
+      </ConfirmDialog>
     </Card>
   );
 }

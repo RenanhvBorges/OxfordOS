@@ -7,11 +7,16 @@ import { TaskCard, type TaskCardData } from "@/components/task-card";
 import { Card } from "@/components/ui";
 import { AREA_META, STATUS_META } from "@/lib/tasks";
 import { TASK_AREA, type TaskArea, type TaskStatus } from "@/db/schema";
+import { listActiveUsers, listClients } from "@/lib/queries";
+import { parseTaskFilters, hasActiveFilters } from "@/lib/task-filters";
+import { TaskFilterBar } from "@/components/task-filter-bar";
 
 export default async function AreaQueuePage({
   params,
+  searchParams,
 }: {
   params: Promise<{ area: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { area } = await params;
   const user = await getCurrentUser();
@@ -20,7 +25,13 @@ export default async function AreaQueuePage({
   // Escopo por cargo: só acessa filas de áreas que supervisiona/opera.
   if (!canAccessArea(user, area)) redirect("/filas");
 
-  const tasks = (await listTasksByArea(area)) as unknown as TaskCardData[];
+  const filters = parseTaskFilters(await searchParams);
+  const [rows, users, clients] = await Promise.all([
+    listTasksByArea(area, filters),
+    listActiveUsers(),
+    listClients(),
+  ]);
+  const tasks = rows as unknown as TaskCardData[];
 
   const groups = new Map<TaskStatus, TaskCardData[]>();
   for (const t of tasks) {
@@ -44,9 +55,20 @@ export default async function AreaQueuePage({
         </h1>
       </div>
 
+      <TaskFilterBar
+        users={users.map((u) => ({ id: u.id, name: u.name }))}
+        clients={clients.map((c) => ({ id: c.id, name: c.name }))}
+        showArea={false}
+        resultCount={tasks.length}
+      />
+
       {tasks.length === 0 ? (
         <Card className="p-10 text-center">
-          <p className="text-sm text-ink-500">Nenhuma tarefa nesta fila.</p>
+          <p className="text-sm text-ink-500">
+            {hasActiveFilters(filters)
+              ? "Nenhuma tarefa com esses filtros."
+              : "Nenhuma tarefa em aberto nesta fila."}
+          </p>
         </Card>
       ) : (
         <div className="space-y-6">

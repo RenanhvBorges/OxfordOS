@@ -18,6 +18,9 @@ import { PerformanceDashboard } from "@/components/performance-dashboard";
 import { TaskCard, type TaskCardData } from "@/components/task-card";
 import { Button, Card, Badge } from "@/components/ui";
 import { AREA_META } from "@/lib/tasks";
+import { listActiveUsers } from "@/lib/queries";
+import { parseTaskFilters, hasActiveFilters } from "@/lib/task-filters";
+import { TaskFilterBar } from "@/components/task-filter-bar";
 import type { TaskArea } from "@/db/schema";
 
 // Folga para a coleta em segundo plano (after) terminar.
@@ -25,8 +28,10 @@ export const maxDuration = 60;
 
 export default async function ClientProjectPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { id } = await params;
   const user = await getCurrentUser();
@@ -49,7 +54,12 @@ export default async function ClientProjectPage({
     .limit(1);
   if (!client) notFound();
 
-  const tasks = (await listTasksByClient(id)) as unknown as TaskCardData[];
+  const filters = parseTaskFilters(await searchParams);
+  const [taskRows, activeUsers] = await Promise.all([
+    listTasksByClient(id, filters),
+    listActiveUsers(),
+  ]);
+  const tasks = taskRows as unknown as TaskCardData[];
 
   const contacts = await db
     .select({
@@ -106,10 +116,17 @@ export default async function ClientProjectPage({
         </div>
       </div>
 
+      <TaskFilterBar
+        users={activeUsers.map((u) => ({ id: u.id, name: u.name }))}
+        resultCount={tasks.length}
+      />
+
       {tasks.length === 0 ? (
         <Card className="p-10 text-center">
           <p className="text-sm text-ink-500">
-            Nenhuma tarefa para este cliente ainda.
+            {hasActiveFilters(filters)
+              ? "Nenhuma tarefa com esses filtros."
+              : "Nenhuma tarefa em aberto para este cliente."}
           </p>
         </Card>
       ) : (

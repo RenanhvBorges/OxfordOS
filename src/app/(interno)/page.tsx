@@ -5,13 +5,30 @@ import { TaskCard, type TaskCardData } from "@/components/task-card";
 import { Button, Card } from "@/components/ui";
 import { STATUS_META } from "@/lib/tasks";
 import type { TaskStatus } from "@/db/schema";
+import { listClients } from "@/lib/queries";
+import { visibleClientIdsFor } from "@/lib/scope";
+import { parseTaskFilters, hasActiveFilters } from "@/lib/task-filters";
+import { TaskFilterBar } from "@/components/task-filter-bar";
 
 // Dashboard universal "Minhas Tarefas" (Princípio de design 3).
-export default async function HomePage() {
+export default async function HomePage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const user = await getCurrentUser();
   if (!user) return null;
 
-  const tasks = (await listMyTasks(user.id)) as unknown as TaskCardData[];
+  const filters = parseTaskFilters(await searchParams);
+  const [rows, allClients, visibleIds] = await Promise.all([
+    listMyTasks(user.id, filters),
+    listClients(),
+    visibleClientIdsFor(user),
+  ]);
+  const tasks = rows as unknown as TaskCardData[];
+  const clientOptions = allClients
+    .filter((c) => visibleIds === "all" || visibleIds.includes(c.id))
+    .map((c) => ({ id: c.id, name: c.name }));
 
   // Agrupa por status na ordem da máquina de estados.
   const groups = new Map<TaskStatus, TaskCardData[]>();
@@ -43,10 +60,16 @@ export default async function HomePage() {
         )}
       </div>
 
-      {tasks.length === 0 ? (
+      <TaskFilterBar clients={clientOptions} resultCount={tasks.length} />
+
+      {tasks.length === 0 && hasActiveFilters(filters) ? (
+        <Card className="p-10 text-center">
+          <p className="text-sm text-ink-500">Nenhuma tarefa com esses filtros.</p>
+        </Card>
+      ) : tasks.length === 0 ? (
         <Card className="p-10 text-center">
           <p className="text-sm text-ink-500">
-            Você não tem tarefas atribuídas. Quando algo for seu, aparece aqui.
+            Nenhuma tarefa em aberto com você. Quando algo for seu, aparece aqui.
           </p>
           {can(user, "tarefas.criar") && (
             <Link href="/tarefas/nova" className="mt-4 inline-block">

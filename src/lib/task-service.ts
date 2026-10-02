@@ -8,7 +8,23 @@ import {
   users,
   type TaskStatus,
 } from "@/db/schema";
-import { and, eq, desc, asc, inArray, isNull, sql } from "drizzle-orm";
+import {
+  and,
+  eq,
+  ne,
+  desc,
+  asc,
+  inArray,
+  isNull,
+  isNotNull,
+  lt,
+  lte,
+  ilike,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
+import { NONE, type TaskFilters } from "./task-filters";
 import { allowedTransitions } from "./tasks";
 import { alias } from "drizzle-orm/pg-core";
 
@@ -44,25 +60,71 @@ function baseTaskQuery() {
 
 export type TaskListItem = Awaited<ReturnType<typeof listMyTasks>>[number];
 
-/** Tarefas do usuário (dashboard universal). Só tarefas de topo (sem subtarefas). */
-export async function listMyTasks(userId: string) {
+/** Fim do dia de hoje no horário de Brasília (UTC-3, sem horário de verão). */
+function endOfTodayBRT(): Date {
+  const brt = new Date(Date.now() - 3 * 60 * 60 * 1000);
+  const y = brt.getUTCFullYear();
+  const m = brt.getUTCMonth();
+  const d = brt.getUTCDate();
+  return new Date(Date.UTC(y, m, d, 23 + 3, 59, 59, 999));
+}
+
+/** Traduz os filtros da URL em condições SQL. */
+function filterConditions(f: TaskFilters | undefined): SQL[] {
+  if (!f) return [];
+  const conds: SQL[] = [];
+  const now = new Date();
+
+  if (f.status) {
+    conds.push(eq(tasks.status, f.status));
+  } else if (f.situacao === "abertas") {
+    conds.push(ne(tasks.status, "concluida"));
+  } else if (f.situacao === "concluidas") {
+    conds.push(eq(tasks.status, "concluida"));
+  } else if (f.situacao === "atrasadas") {
+    conds.push(ne(tasks.status, "concluida"), isNotNull(tasks.dueDate), lt(tasks.dueDate, now));
+  }
+
+  if (f.responsavel === NONE) conds.push(isNull(tasks.assigneeId));
+  else if (f.responsavel) conds.push(eq(tasks.assigneeId, f.responsavel));
+
+  if (f.cliente === NONE) conds.push(isNull(tasks.clientId));
+  else if (f.cliente) conds.push(eq(tasks.clientId, f.cliente));
+
+  if (f.area) conds.push(eq(tasks.area, f.area));
+
+  if (f.prazo === "sem_prazo") conds.push(isNull(tasks.dueDate));
+  else if (f.prazo === "hoje") conds.push(lte(tasks.dueDate, endOfTodayBRT()));
+  else if (f.prazo === "semana") {
+    conds.push(lte(tasks.dueDate, new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)));
+  }
+
+  if (f.q) {
+    const term = `%${f.q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
+    conds.push(or(ilike(tasks.title, term), ilike(tasks.description, term))!);
+  }
+  return conds;
+}
+
+function listTasks(base: SQL, filters?: TaskFilters) {
   return baseTaskQuery()
-    .where(and(eq(tasks.assigneeId, userId), isNull(tasks.parentTaskId)))
-    .orderBy(asc(tasks.dueDate), desc(tasks.createdAt));
+    .where(and(base, isNull(tasks.parentTaskId), ...filterConditions(filters)))
+    .orderBy(sql`${tasks.dueDate} asc nulls last`, desc(tasks.createdAt));
+}
+
+/** Tarefas do usuário (dashboard universal). Só tarefas de topo (sem subtarefas). */
+export async function listMyTasks(userId: string, filters?: TaskFilters) {
+  return listTasks(eq(tasks.assigneeId, userId), filters);
 }
 
 /** Tarefas de um cliente/projeto (visão PM, cruzando áreas). */
-export async function listTasksByClient(clientId: string) {
-  return baseTaskQuery()
-    .where(and(eq(tasks.clientId, clientId), isNull(tasks.parentTaskId)))
-    .orderBy(asc(tasks.dueDate), desc(tasks.createdAt));
+export async function listTasksByClient(clientId: string, filters?: TaskFilters) {
+  return listTasks(eq(tasks.clientId, clientId), filters);
 }
 
 /** Fila de uma área (visão do operador/Head). */
-export async function listTasksByArea(area: string) {
-  return baseTaskQuery()
-    .where(and(eq(tasks.area, area), isNull(tasks.parentTaskId)))
-    .orderBy(asc(tasks.dueDate), desc(tasks.createdAt));
+export async function listTasksByArea(area: string, filters?: TaskFilters) {
+  return listTasks(eq(tasks.area, area), filters);
 }
 
 /** Contagem de tarefas abertas por área, para o índice de filas. */
