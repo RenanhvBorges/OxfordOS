@@ -80,10 +80,13 @@ rode `npm run db:seed`. CEO e COO seguem ativos (são os administradores).
 
 - **KPIs personalizáveis** (permissão `clientes.definir_kpis`): em
   *Clientes → cliente → Performance*, "Personalizar KPIs e gráficos" define quais
-  KPIs aparecem nos cartões (e em que ordem). Vale só para o painel interno; o
-  **portal do cliente sempre mostra o conjunto padrão**, para PM e cliente
-  olharem os mesmos números. Catálogo em `src/lib/ads/kpis.ts`.
-- **Aba "Geral"** (só no painel interno, com 2+ plataformas na mesma moeda):
+  KPIs aparecem nos cartões (e em que ordem) e quais gráficos aparecem.
+  O **portal do cliente espelha esse dashboard** (mesmos KPIs, gráficos e aba
+  Geral), então PM e cliente olham sempre os mesmos números; as mudanças
+  aparecem para o cliente assim que o PM salva. Mensagens de erro das
+  integrações nunca vão para o navegador do cliente. Catálogo em
+  `src/lib/ads/kpis.ts`.
+- **Aba "Geral"** (com 2+ plataformas na mesma moeda):
   soma Meta + Google nos cartões e na tabela de campanhas (cada campanha com o
   logo da sua plataforma). KPIs derivados (ROAS, CPA, CTR…) são recalculados
   sobre os totais somados.

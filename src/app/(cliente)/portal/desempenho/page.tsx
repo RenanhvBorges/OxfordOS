@@ -1,14 +1,33 @@
 import { redirect } from "next/navigation";
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { clients } from "@/db/schema";
 import { getCurrentClient } from "@/lib/client-auth";
 import { buildPerformanceBlocks } from "@/lib/metrics-service";
+import { resolveDashboardConfig } from "@/lib/ads/kpis";
+import { redactForClient } from "@/lib/ads/combine";
 import { Card } from "@/components/ui";
 import { PerformanceDashboard } from "@/components/performance-dashboard";
 
+/**
+ * Dashboard do cliente: ESPELHO do dashboard que o PM monta (mesmos KPIs,
+ * mesmos gráficos, mesma aba Geral) — PM e cliente sempre olham os mesmos
+ * números. Só muda o que é interno: mensagens de erro das integrações nunca
+ * chegam ao navegador do cliente.
+ */
 export default async function PortalDesempenhoPage() {
   const client = await getCurrentClient();
   if (!client) redirect("/portal/login");
 
-  const blocks = await buildPerformanceBlocks(client.clientId);
+  const [blocks, [row]] = await Promise.all([
+    buildPerformanceBlocks(client.clientId),
+    db
+      .select({ dashboardConfig: clients.dashboardConfig })
+      .from(clients)
+      .where(eq(clients.id, client.clientId))
+      .limit(1),
+  ]);
+  const cfg = resolveDashboardConfig(row?.dashboardConfig);
 
   return (
     <div className="space-y-6">
@@ -30,7 +49,12 @@ export default async function PortalDesempenhoPage() {
           </p>
         </Card>
       ) : (
-        <PerformanceDashboard blocks={blocks} audience="cliente" />
+        <PerformanceDashboard
+          blocks={redactForClient(blocks)}
+          audience="cliente"
+          kpis={cfg.customKpis ? cfg.kpis : undefined}
+          charts={cfg.charts}
+        />
       )}
     </div>
   );

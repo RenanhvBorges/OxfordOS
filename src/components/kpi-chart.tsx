@@ -5,7 +5,7 @@ import { Card } from "@/components/ui";
 import { PlatformLogo } from "@/components/platform-logo";
 import { KpiDonut } from "@/components/kpi-donut";
 import { KPI_LIST, KPI_BY_KEY, CHART_TYPES, CHART_TYPE_LABEL, type ChartSpec, type ChartType, type ChartScope, type DonutDimension, type KpiDef } from "@/lib/ads/kpis";
-import { buildTimeSeries, buildDonut, scopeOptions, type Series } from "@/lib/ads/chart-data";
+import { buildTimeSeries, buildDonut, scopeOptions, type FailKind, type Series } from "@/lib/ads/chart-data";
 import type { BlockLike } from "@/lib/ads/combine";
 import type { Period } from "@/lib/ads/types";
 import { fmtCurrency, fmtNumber, fmtPercent, fmtDecimal, fmtCompact } from "@/lib/format";
@@ -434,14 +434,27 @@ function SeriesChart({
 const selectCls =
   "h-8 rounded-lg border border-ink-200 bg-white px-2 text-xs text-ink-800 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/25";
 
+/** Mensagem de falha: o cliente não vê instruções internas ("Sincronizar…"). */
+function failNote(
+  r: { note: string; kind: FailKind },
+  audience: "interno" | "cliente",
+): string {
+  if (audience === "cliente" && (r.kind === "no-data" || r.kind === "no-daily")) {
+    return "Os dados deste período ainda estão sendo coletados. Volte em alguns minutos.";
+  }
+  return r.note;
+}
+
 export function KpiChartCard({
   blocks,
   period,
   initial,
+  audience = "interno",
 }: {
   blocks: BlockLike[];
   period: Period;
   initial: ChartSpec;
+  audience?: "interno" | "cliente";
 }) {
   const [spec, setSpec] = useState<ChartSpec>(initial);
   const [asTable, setAsTable] = useState(false);
@@ -540,7 +553,7 @@ export function KpiChartCard({
         )}
       </div>
 
-      {!donut && series && !series.ok && <p className="rounded-lg bg-ink-50 px-3 py-6 text-center text-sm text-ink-500">{series.note}</p>}
+      {!donut && series && !series.ok && <p className="rounded-lg bg-ink-50 px-3 py-6 text-center text-sm text-ink-500">{failNote(series, audience)}</p>}
       {!donut && series?.ok && (
         <SeriesChart
           key={`${scope}-${def.key}-${spec.type}`}
@@ -554,7 +567,7 @@ export function KpiChartCard({
         />
       )}
 
-      {donut && slices && !slices.ok && <p className="rounded-lg bg-ink-50 px-3 py-6 text-center text-sm text-ink-500">{slices.note}</p>}
+      {donut && slices && !slices.ok && <p className="rounded-lg bg-ink-50 px-3 py-6 text-center text-sm text-ink-500">{failNote(slices, audience)}</p>}
       {donut && slices?.ok &&
         (asTable ? (
           <div className="max-h-[260px] overflow-auto rounded-lg border border-ink-100">

@@ -280,9 +280,9 @@ export function DashboardSettings({
       {open && (
         <Card className="space-y-5 p-5">
           <p className="rounded-lg bg-brand-50 px-3 py-2 text-xs text-ink-600">
-            Vale só para este painel interno. O portal do cliente continua
-            mostrando o conjunto padrão — assim você e o cliente sempre olham os
-            mesmos números.
+            O portal do cliente espelha este dashboard: o cliente vê os mesmos
+            KPIs, gráficos e abas assim que você salvar — assim você e o cliente
+            sempre olham os mesmos números.
           </p>
           <div className="grid gap-6 md:grid-cols-2">
             <KpiPicker

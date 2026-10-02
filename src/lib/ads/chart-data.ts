@@ -34,9 +34,12 @@ export interface Series {
   values: (number | null)[];
 }
 
+/** Motivo da falha: "no-data"/"no-daily" são situações internas (falta sincronizar). */
+export type FailKind = "no-data" | "no-daily" | "short" | "invalid";
+
 export type TimeSeriesResult =
   | { ok: true; dates: string[]; series: Series[]; currency: string; stackable: boolean }
-  | { ok: false; note: string };
+  | { ok: false; note: string; kind: FailKind };
 
 export interface Slice {
   key: string;
@@ -48,7 +51,7 @@ export interface Slice {
 
 export type DonutResult =
   | { ok: true; slices: Slice[]; total: number; currency: string }
-  | { ok: false; note: string };
+  | { ok: false; note: string; kind: FailKind };
 
 export interface ScopeOption {
   value: ChartScope;
@@ -88,16 +91,19 @@ export function buildTimeSeries(
   scope: ChartScope,
   kpi: string,
 ): TimeSeriesResult {
-  if (!KPI_BY_KEY[kpi]) return { ok: false, note: "KPI desconhecido." };
+  if (!KPI_BY_KEY[kpi]) return { ok: false, note: "KPI desconhecido.", kind: "invalid" };
   const targets = targetBlocks(blocks, scope);
-  if (!targets) return { ok: false, note: "Visão indisponível (plataformas em moedas diferentes ou sem dados)." };
+  if (!targets) {
+    return { ok: false, note: "Visão indisponível (plataformas em moedas diferentes ou sem dados).", kind: "invalid" };
+  }
 
   const parts = targets.map((b) => ({ b, payload: b.periods[period] }));
-  if (parts.some((p) => !p.payload)) return { ok: false, note: NO_DATA };
+  if (parts.some((p) => !p.payload)) return { ok: false, note: NO_DATA, kind: "no-data" };
   const missing = parts.find((p) => !p.payload!.daily);
   if (missing) {
     return {
       ok: false,
+      kind: "no-daily",
       note: missing.payload!.dailyError
         ? `Não foi possível coletar a série diária: ${missing.payload!.dailyError}`
         : "Clique em “Sincronizar” nas integrações do cliente para gerar os gráficos.",
@@ -107,7 +113,11 @@ export function buildTimeSeries(
   const dailies = parts.map((p) => fillDailyGaps(p.payload!.daily!));
   const dates = [...new Set(dailies.flatMap((d) => d.map((x) => x.date)))].sort();
   if (dates.length < 2) {
-    return { ok: false, note: "Os gráficos mostram a evolução dia a dia — escolha um período de 7 dias ou mais." };
+    return {
+      ok: false,
+      note: "Os gráficos mostram a evolução dia a dia — escolha um período de 7 dias ou mais.",
+      kind: "short",
+    };
   }
 
   const series: Series[] = parts.map((p, i) => {
@@ -149,15 +159,15 @@ export function buildDonut(
   kpi: string,
 ): DonutResult {
   if (!isAdditiveKpi(kpi)) {
-    return { ok: false, note: "Rosca só funciona com valores que se somam (investimento, resultados, cliques…)." };
+    return { ok: false, note: "Rosca só funciona com valores que se somam (investimento, resultados, cliques…).", kind: "invalid" };
   }
   // Rosca soma entre plataformas: exige moeda única.
   if (blocks.length >= 2 && !sameCurrency(blocks)) {
-    return { ok: false, note: "Plataformas em moedas diferentes: não dá para somar numa rosca." };
+    return { ok: false, note: "Plataformas em moedas diferentes: não dá para somar numa rosca.", kind: "invalid" };
   }
 
   const withData = blocks.filter((b) => b.periods[period]);
-  if (withData.length === 0) return { ok: false, note: NO_DATA };
+  if (withData.length === 0) return { ok: false, note: NO_DATA, kind: "no-data" };
   const currency = withData[0].periods[period]!.currency;
 
   let slices: Slice[];
@@ -177,7 +187,7 @@ export function buildDonut(
       scope === "geral" || scope === "comparar"
         ? withData
         : withData.filter((b) => b.platform === scope);
-    if (scoped.length === 0) return { ok: false, note: NO_DATA };
+    if (scoped.length === 0) return { ok: false, note: NO_DATA, kind: "no-data" };
     const items = scoped
       .flatMap((b) =>
         b.periods[period]!.campaigns.map((c) => ({
@@ -205,6 +215,8 @@ export function buildDonut(
   }
 
   const total = slices.reduce((sum, s) => sum + s.value, 0);
-  if (slices.length === 0 || total <= 0) return { ok: false, note: "Sem valores no período para esta visão." };
+  if (slices.length === 0 || total <= 0) {
+    return { ok: false, note: "Sem valores no período para esta visão.", kind: "no-data" };
+  }
   return { ok: true, slices, total, currency };
 }

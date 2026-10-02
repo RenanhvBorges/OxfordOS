@@ -44,19 +44,13 @@ export function PerformanceDashboard({
   blocks: PlatformBlock[];
   /** No portal o cliente não vê o detalhe técnico de falhas de coleta. */
   audience?: "interno" | "cliente";
-  /**
-   * KPIs definidos pelo PM (só no painel interno). Ausente = conjunto padrão,
-   * o mesmo do portal do cliente.
-   */
+  /** KPIs definidos pelo PM. Ausente = conjunto padrão. */
   kpis?: KpiKey[];
   /** Gráficos configurados (só no painel interno). Ausente = sem gráficos. */
   charts?: ChartSpec[];
 }) {
-  // Aba "Geral" (todas as plataformas somadas): só no painel interno.
-  const combined = useMemo(
-    () => (audience === "interno" ? combineBlocks(blocks) : null),
-    [blocks, audience],
-  );
+  // Aba "Geral" (todas as plataformas somadas), igual para PM e cliente.
+  const combined = useMemo(() => combineBlocks(blocks), [blocks]);
   const tabs = combined ? [combined, ...blocks] : blocks;
   const [tabKey, setTabKey] = useState<string | null>(null);
   const [period, setPeriod] = useState<Period>("last_30d");
@@ -88,6 +82,7 @@ export function PerformanceDashboard({
               blocks={blocks}
               period={period}
               initial={spec}
+              audience={audience}
             />
           ))}
         </div>

@@ -121,3 +121,21 @@ export function combineBlocks(blocks: BlockLike[]): BlockLike | null {
     periods,
   };
 }
+
+/**
+ * Versão dos blocos para o NAVEGADOR DO CLIENTE (portal): remove as mensagens
+ * de erro das integrações. Elas são internas (token expirado, conta sem
+ * acesso…) e, mesmo escondidas na tela, iriam junto nos dados da página.
+ */
+export function redactForClient(blocks: BlockLike[]): BlockLike[] {
+  return blocks.map((b) => ({
+    ...b,
+    error: null,
+    periods: Object.fromEntries(
+      Object.entries(b.periods).map(([period, payload]) => [
+        period,
+        payload ? { ...payload, dailyError: undefined } : payload,
+      ]),
+    ) as BlockLike["periods"],
+  }));
+}
