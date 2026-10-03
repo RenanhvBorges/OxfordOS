@@ -577,7 +577,12 @@ export const clientIntegrations = pgTable(
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
   (t) => [
-    uniqueIndex("client_integration_uniq").on(t.clientId, t.platform),
+    // Um cliente pode ter várias contas da mesma plataforma (uma por ID).
+    uniqueIndex("client_integration_uniq").on(
+      t.clientId,
+      t.platform,
+      t.externalAccountId,
+    ),
     index("client_integrations_client_idx").on(t.clientId),
   ],
 );
@@ -613,6 +618,11 @@ export const metricSnapshots = pgTable(
       .notNull()
       .references(() => clients.id, { onDelete: "cascade" }),
     platform: text("platform").notNull(),
+    // Conta de anúncios de origem (null = snapshots antigos, anteriores às
+    // múltiplas contas por plataforma).
+    integrationId: uuid("integration_id").references(() => clientIntegrations.id, {
+      onDelete: "cascade",
+    }),
     // Período coberto (ex: "last_30d", "last_7d").
     period: text("period").notNull(),
     payload: jsonb("payload").notNull(),
@@ -620,6 +630,7 @@ export const metricSnapshots = pgTable(
   },
   (t) => [
     index("metric_snapshots_lookup_idx").on(t.clientId, t.platform, t.period),
+    index("metric_snapshots_integration_idx").on(t.integrationId, t.period),
     index("metric_snapshots_collected_idx").on(t.collectedAt),
   ],
 );

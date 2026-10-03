@@ -71,6 +71,13 @@
       "when": 1790975062743,
       "tag": "0009_operacoes_foco_kpis",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1790988466575,
+      "tag": "0010_multi_contas_anuncios",
+      "breakpoints": true
     }
   ]
 }

@@ -105,7 +105,6 @@ function KpiPicker({
 }
 
 const SCOPE_LABEL: Record<ChartScope, string> = {
-  geral: "Todas as plataformas (geral)",
   comparar: "Comparar plataformas",
   meta_ads: "Meta Ads",
   google_ads: "Google Ads",
@@ -191,13 +190,11 @@ function ChartEditor({
                   )}
                   {!(donut && c.by === "platform") && (
                     <select aria-label={`Visão do gráfico ${i + 1}`} value={c.scope} onChange={(e) => update(i, { scope: e.target.value as ChartScope })} className={selCls}>
-                      {(Object.keys(SCOPE_LABEL) as ChartScope[])
-                        .filter((s) => !(donut && s === "comparar"))
-                        .map((s) => (
-                          <option key={s} value={s}>
-                            {SCOPE_LABEL[s]}
-                          </option>
-                        ))}
+                      {(Object.keys(SCOPE_LABEL) as ChartScope[]).map((s) => (
+                        <option key={s} value={s}>
+                          {SCOPE_LABEL[s]}
+                        </option>
+                      ))}
                     </select>
                   )}
                 </div>
@@ -210,7 +207,7 @@ function ChartEditor({
       <button
         type="button"
         disabled={charts.length >= MAX_CHARTS}
-        onClick={() => onChange([...charts, { kpi: "spend", type: "line", scope: "geral", by: "campaign" }])}
+        onClick={() => onChange([...charts, { kpi: "spend", type: "line", scope: "comparar", by: "campaign" }])}
         className="mt-3 rounded-full border border-ink-200 bg-white px-3 py-1.5 text-xs font-medium text-ink-700 transition-colors hover:border-brand-500 hover:bg-brand-50 disabled:cursor-not-allowed disabled:opacity-40"
       >
         + Adicionar gráfico

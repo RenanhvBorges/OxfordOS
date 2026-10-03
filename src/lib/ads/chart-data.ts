@@ -1,4 +1,4 @@
-import { combineBlocks, sameCurrency, type BlockLike } from "./combine";
+import { sameCurrency, type BlockLike } from "./combine";
 import {
   KPI_BY_KEY,
   kpiValue,
@@ -58,26 +58,22 @@ export interface ScopeOption {
   label: string;
 }
 
-/** Visões disponíveis para os blocos atuais. */
+/** Visões disponíveis para os blocos atuais ("comparar" é a padrão). */
 export function scopeOptions(blocks: BlockLike[]): ScopeOption[] {
-  const out: ScopeOption[] = [{ value: "geral", label: "Todas as plataformas" }];
+  const out: ScopeOption[] = [];
+  // Comparar só existe com 2+ plataformas na mesma moeda.
   if (blocks.length >= 2 && sameCurrency(blocks)) {
     out.push({ value: "comparar", label: "Comparar plataformas" });
   }
   for (const b of blocks) out.push({ value: b.platform as ChartScope, label: b.label });
-  // "Geral" só soma de verdade com moeda única; com moedas diferentes some.
-  return blocks.length >= 2 && !sameCurrency(blocks) ? out.slice(1) : out;
+  return out;
 }
 
 /** Blocos que a visão escolhida usa (null = indisponível). */
 function targetBlocks(blocks: BlockLike[], scope: ChartScope): BlockLike[] | null {
-  if (scope === "geral") {
-    if (blocks.length === 1) return blocks;
-    const combined = combineBlocks(blocks);
-    return combined ? [combined] : null;
-  }
   if (scope === "comparar") {
-    return blocks.length >= 2 && sameCurrency(blocks) ? blocks : null;
+    if (blocks.length === 0) return null;
+    return blocks.length === 1 || sameCurrency(blocks) ? blocks : null;
   }
   const one = blocks.find((b) => b.platform === scope);
   return one ? [one] : null;
@@ -124,7 +120,7 @@ export function buildTimeSeries(
     const byDate = new Map<string, DailyPoint>(dailies[i].map((d) => [d.date, d]));
     return {
       key: p.b.platform,
-      label: scope === "geral" ? "Geral" : p.b.label,
+      label: p.b.label,
       platform: p.b.platform,
       color: PLATFORM_COLOR[p.b.platform] ?? PLATFORM_COLOR.geral,
       values: dates.map((date) => {
@@ -184,7 +180,7 @@ export function buildDonut(
       .sort((a, b) => b.value - a.value);
   } else {
     const scoped =
-      scope === "geral" || scope === "comparar"
+      scope === "comparar"
         ? withData
         : withData.filter((b) => b.platform === scope);
     if (scoped.length === 0) return { ok: false, note: NO_DATA, kind: "no-data" };

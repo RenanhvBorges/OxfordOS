@@ -13,6 +13,7 @@ import {
   type Period,
   type MetricsPayload,
 } from "./ads";
+import { combinePayloads } from "./ads/combine";
 import { resolveIntegrationCredential } from "./ads/credentials";
 
 /**
@@ -80,18 +81,18 @@ export async function syncIntegration(integrationId: string): Promise<{
         .values({
           clientId: integration.clientId,
           platform: integration.platform,
+          integrationId: integration.id,
           period,
           payload,
         })
         .returning({ id: metricSnapshots.id });
-      // Só o snapshot mais recente de cada período é servido: descarta os
+      // Só o snapshot mais recente de cada conta/período é servido: descarta os
       // anteriores para a tabela não crescer sem limite.
       await db
         .delete(metricSnapshots)
         .where(
           and(
-            eq(metricSnapshots.clientId, integration.clientId),
-            eq(metricSnapshots.platform, integration.platform),
+            eq(metricSnapshots.integrationId, integration.id),
             eq(metricSnapshots.period, period),
             ne(metricSnapshots.id, inserted.id),
           ),
@@ -139,18 +140,10 @@ export async function syncAllIntegrations() {
 
 
 /** Descarta os snapshots de uma integração (ex: trocou a conta de anúncios). */
-export async function clearSnapshots(clientId: string, platform: string) {
+export async function clearSnapshots(integrationId: string) {
   await db
     .delete(metricSnapshots)
-    .where(
-      and(eq(metricSnapshots.clientId, clientId), eq(metricSnapshots.platform, platform)),
-    );
-}
-
-export interface LatestMetrics {
-  payload: MetricsPayload;
-  collectedAt: Date;
-  platform: AdPlatform;
+    .where(eq(metricSnapshots.integrationId, integrationId));
 }
 
 /**
@@ -159,33 +152,6 @@ export interface LatestMetrics {
  */
 function sourceFilter() {
   return isSampleMode() ? undefined : sql`${metricSnapshots.payload}->>'source' = 'live'`;
-}
-
-/** Último snapshot de um cliente/plataforma/período (o cache servido). */
-export async function getLatestSnapshot(
-  clientId: string,
-  platform: AdPlatform,
-  period: Period,
-): Promise<LatestMetrics | null> {
-  const [row] = await db
-    .select()
-    .from(metricSnapshots)
-    .where(
-      and(
-        eq(metricSnapshots.clientId, clientId),
-        eq(metricSnapshots.platform, platform),
-        eq(metricSnapshots.period, period),
-        sourceFilter(),
-      ),
-    )
-    .orderBy(desc(metricSnapshots.collectedAt))
-    .limit(1);
-  if (!row) return null;
-  return {
-    payload: row.payload as MetricsPayload,
-    collectedAt: row.collectedAt,
-    platform,
-  };
 }
 
 /** Integrações de um cliente (para saber quais plataformas exibir). */
@@ -209,42 +175,81 @@ export interface PerformanceBlock {
   periods: Partial<Record<Period, MetricsPayload>>;
 }
 
-/** Monta os blocos de performance (por plataforma) para os dashboards. */
+/**
+ * Monta os blocos de performance (um por plataforma) para os dashboards.
+ * Com mais de uma conta na mesma plataforma, os números das contas são somados
+ * (totais, campanhas e série diária) — um período só entra se TODAS as contas
+ * têm dado dele e na mesma moeda, senão a soma mentiria.
+ */
 export async function buildPerformanceBlocks(
   clientId: string,
 ): Promise<PerformanceBlock[]> {
   const [integrations, snapshots] = await Promise.all([
     getClientIntegrations(clientId),
-    // Último snapshot de cada (plataforma, período), numa query só.
+    // Último snapshot de cada (conta, período), numa query só.
     db
-      .selectDistinctOn([metricSnapshots.platform, metricSnapshots.period])
+      .selectDistinctOn([metricSnapshots.integrationId, metricSnapshots.period])
       .from(metricSnapshots)
       .where(and(eq(metricSnapshots.clientId, clientId), sourceFilter()))
       .orderBy(
-        metricSnapshots.platform,
+        metricSnapshots.integrationId,
         metricSnapshots.period,
         desc(metricSnapshots.collectedAt),
       ),
   ]);
 
-  return integrations
-    .filter((i) => i.status !== "pausada")
-    .map((integ) => {
-      const platform = integ.platform as AdPlatform;
-      const periods: Partial<Record<Period, MetricsPayload>> = {};
-      let collectedAt: string | null = null;
-      for (const snap of snapshots) {
-        if (snap.platform !== platform) continue;
-        periods[snap.period as Period] = snap.payload as MetricsPayload;
-        const iso = snap.collectedAt.toISOString();
-        if (!collectedAt || iso > collectedAt) collectedAt = iso;
+  const active = integrations.filter((i) => i.status !== "pausada");
+  const platforms = [...new Set(active.map((i) => i.platform as AdPlatform))];
+
+  return platforms.map((platform) => {
+    const accounts = active.filter((i) => i.platform === platform);
+    const periods: Partial<Record<Period, MetricsPayload>> = {};
+    const notes: string[] = [];
+
+    for (const period of PERIODS) {
+      const payloads = accounts.map((a) => {
+        const snap = snapshots.find(
+          (s) => s.integrationId === a.id && s.period === period,
+        );
+        return snap ? (snap.payload as MetricsPayload) : null;
+      });
+      if (payloads.some((p) => !p)) continue;
+      const parts = payloads as MetricsPayload[];
+      if (parts.length === 1) {
+        periods[period] = parts[0];
+      } else if (new Set(parts.map((p) => p.currency)).size === 1) {
+        periods[period] = combinePayloads(parts.map((payload) => ({ platform, payload })));
+      } else if (!notes.includes(CURRENCY_NOTE)) {
+        notes.push(CURRENCY_NOTE);
       }
-      return {
-        platform,
-        label: PLATFORM_LABEL[platform],
-        collectedAt,
-        error: integ.lastError,
-        periods,
-      };
-    });
+    }
+
+    // "Atualizado em": o mais antigo entre as contas (a parte mais velha manda).
+    const newestPerAccount = accounts
+      .map((a) =>
+        snapshots
+          .filter((s) => s.integrationId === a.id)
+          .map((s) => s.collectedAt.toISOString())
+          .sort()
+          .pop(),
+      )
+      .filter((x): x is string => Boolean(x));
+    const collectedAt = newestPerAccount.sort()[0] ?? null;
+
+    const errors = accounts
+      .filter((a) => a.lastError)
+      .map((a) => (accounts.length > 1 ? `${a.externalAccountId}: ${a.lastError}` : a.lastError!));
+    const error = [...errors, ...notes].join(" · ") || null;
+
+    return {
+      platform,
+      label: PLATFORM_LABEL[platform],
+      collectedAt,
+      error,
+      periods,
+    };
+  });
 }
+
+const CURRENCY_NOTE =
+  "Contas desta plataforma em moedas diferentes: os totais não são somados.";

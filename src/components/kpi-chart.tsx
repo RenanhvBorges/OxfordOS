@@ -12,8 +12,8 @@ import { fmtCurrency, fmtNumber, fmtPercent, fmtDecimal, fmtCompact } from "@/li
 
 /**
  * Cartão de gráfico do dashboard interno. Cada cartão tem o seu KPI, tipo
- * (linha, barras, rosca) e visão (geral, uma plataforma ou comparar
- * plataformas) — o período segue o filtro do dashboard. SVG puro, seguindo as
+ * (linha, barras, rosca) e visão (comparar plataformas ou uma plataforma
+ * específica) — o período segue o filtro do dashboard. SVG puro, seguindo as
  * regras de dataviz: 2px nas linhas, marcadores ≥ 8px com anel, barras ≤ 24px
  * com topo arredondado, grade hairline, crosshair + tooltip, teclado, legenda
  * (2+ séries) e a mesma informação em tabela.
@@ -460,8 +460,11 @@ export function KpiChartCard({
   const [asTable, setAsTable] = useState(false);
 
   const scopes = scopeOptions(blocks);
-  // Visão salva que não existe mais (plataforma desconectada) cai na primeira.
-  const scope: ChartScope = scopes.some((s) => s.value === spec.scope) ? spec.scope : scopes[0].value;
+  // Visão salva que não existe mais (plataforma desconectada, ou uma só
+  // plataforma) cai na primeira disponível.
+  const scope: ChartScope = scopes.some((s) => s.value === spec.scope)
+    ? spec.scope
+    : (scopes[0]?.value ?? "comparar");
   const hasMeta = blocks.some((b) => b.platform === "meta_ads");
   const def = KPI_BY_KEY[spec.kpi] ?? KPI_LIST[0];
   const donut = spec.type === "donut";

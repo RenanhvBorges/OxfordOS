@@ -90,10 +90,14 @@ rode `npm run db:seed`. CEO e COO seguem ativos (são os administradores).
   soma Meta + Google nos cartões e na tabela de campanhas (cada campanha com o
   logo da sua plataforma). KPIs derivados (ROAS, CPA, CTR…) são recalculados
   sobre os totais somados.
+- **Várias contas por plataforma:** um cliente pode ter mais de uma conta de
+  anúncios Meta e/ou Google (cada uma é uma integração; reconectar o mesmo ID só
+  atualiza a credencial). Os números das contas da mesma plataforma são somados
+  (totais, campanhas e série diária); um período só entra se todas as contas
+  têm dado dele e na mesma moeda.
 - **Gráficos** (até 12 por cliente): cada um com o seu **KPI**, **tipo** (linha,
-  barras ou rosca) e **visão** — *Todas as plataformas*, uma plataforma ou
-  *Comparar plataformas* (uma série por plataforma; barras empilhadas quando o
-  KPI se soma). A rosca divide por **campanha** (5 maiores + "Outras") ou por
+  barras ou rosca) e **visão** — *Comparar plataformas* (padrão: uma série
+  por plataforma; barras empilhadas quando o KPI se soma) ou uma plataforma. A rosca divide por **campanha** (5 maiores + "Outras") ou por
   **plataforma**, e só aceita KPIs que se somam. Cada cartão tem tooltip,
   teclado e tabela equivalente, e dá para trocar KPI/tipo/visão na hora (o que
   fica salvo é definido pelo PM no painel). O período segue o filtro do

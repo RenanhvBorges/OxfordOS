@@ -108,13 +108,14 @@ export function IntegrationsPanel({
         </h2>
         {canManage && !open && (
           <Button size="sm" variant="secondary" onClick={openForm}>
-            Conectar plataforma
+            Conectar conta
           </Button>
         )}
       </div>
       <p className="mb-3 text-xs text-ink-400">
         Somente leitura: o app lê as métricas, nunca altera as campanhas. As
-        credenciais ficam cifradas.
+        credenciais ficam cifradas. Um cliente pode ter várias contas da mesma
+        plataforma: os números delas são somados no dashboard.
       </p>
 
       {integrations.length > 0 && (
@@ -199,7 +200,14 @@ export function IntegrationsPanel({
               className={selectCls}
             >
               <option value="">Escolha a conta de anúncios do cliente…</option>
-              {accounts.map((a) => (
+              {accounts
+                .filter(
+                  (a) =>
+                    !integrations.some(
+                      (i) => i.platform === platform && i.externalAccountId === a.id,
+                    ),
+                )
+                .map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.name} ({a.id}){a.currency ? ` · ${a.currency}` : ""}
                 </option>

@@ -80,10 +80,10 @@ export const CHART_TYPE_LABEL: Record<ChartType, string> = {
 };
 
 /**
- * Visão do gráfico: "geral" soma todas as plataformas; "comparar" mostra uma
- * série por plataforma; ou uma plataforma específica.
+ * Visão do gráfico: "comparar" (padrão) mostra uma série por plataforma; ou
+ * uma plataforma específica. Com uma só plataforma conectada, equivale a ela.
  */
-export const CHART_SCOPES = ["geral", "comparar", "meta_ads", "google_ads"] as const;
+export const CHART_SCOPES = ["comparar", "meta_ads", "google_ads"] as const;
 export type ChartScope = (typeof CHART_SCOPES)[number];
 
 /** Rosca: dividir por plataforma ou por campanha. */
@@ -100,9 +100,9 @@ export interface ChartSpec {
 
 /** Gráficos padrão: evolução do investimento e dos resultados + rosca por campanha. */
 export const DEFAULT_CHARTS: ChartSpec[] = [
-  { kpi: "spend", type: "line", scope: "geral", by: "campaign" },
-  { kpi: "conversions", type: "line", scope: "geral", by: "campaign" },
-  { kpi: "spend", type: "donut", scope: "geral", by: "campaign" },
+  { kpi: "spend", type: "line", scope: "comparar", by: "campaign" },
+  { kpi: "conversions", type: "line", scope: "comparar", by: "campaign" },
+  { kpi: "spend", type: "donut", scope: "comparar", by: "campaign" },
 ];
 
 export function isAdditiveKpi(key: string): boolean {
@@ -123,7 +123,7 @@ export function normalizeChartSpec(input: unknown): ChartSpec | null {
     : "line";
   const scope = (CHART_SCOPES as readonly string[]).includes(raw.scope as string)
     ? (raw.scope as ChartScope)
-    : "geral";
+    : "comparar"; // inclui o antigo "geral" (removido)
   const by = (DONUT_DIMENSIONS as readonly string[]).includes(raw.by as string)
     ? (raw.by as DonutDimension)
     : "campaign";

@@ -6,7 +6,7 @@ import { clientIntegrations, AD_PLATFORM, type AdPlatform } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 import { getCurrentUser, can } from "@/lib/session";
 import { encrypt } from "@/lib/crypto";
-import { syncIntegration, clearSnapshots } from "@/lib/metrics-service";
+import { syncIntegration } from "@/lib/metrics-service";
 import { resolveOxfordCredential } from "@/lib/ads/credentials";
 import { listMetaAdAccounts, normalizeMetaAccountId } from "@/lib/ads/meta";
 import { listGoogleAdAccounts, normalizeCustomerId } from "@/lib/ads/google";
@@ -14,7 +14,7 @@ import { AdsApiError, type AdAccount } from "@/lib/ads";
 
 export type IntegrationResult = { ok: boolean; error?: string; message?: string };
 
-/** Cadastra ou atualiza a integração de uma plataforma para o cliente. */
+/** Conecta uma conta de anúncios ao cliente (ou atualiza a credencial se o ID já estiver conectado). */
 export async function saveIntegrationAction(
   clientId: string,
   formData: FormData,
@@ -49,21 +49,20 @@ export async function saveIntegrationAction(
       and(
         eq(clientIntegrations.clientId, clientId),
         eq(clientIntegrations.platform, platform),
+        eq(clientIntegrations.externalAccountId, externalAccountId),
       ),
     )
     .limit(1);
 
+  // Cada conta de anúncios é uma integração própria: conectar uma segunda
+  // conta da mesma plataforma NÃO substitui a primeira. Só reconectar o mesmo
+  // ID atualiza (ex: novo token) a integração existente.
   let integrationId: string;
   if (match) {
     integrationId = match.id;
-    // Trocou a conta: os números antigos são de outra conta, descarta.
-    if (match.externalAccountId !== externalAccountId) {
-      await clearSnapshots(clientId, platform);
-    }
     await db
       .update(clientIntegrations)
       .set({
-        externalAccountId,
         ...(credentialCipher ? { credentialCipher } : {}),
         status: "ativa",
         lastError: null,
