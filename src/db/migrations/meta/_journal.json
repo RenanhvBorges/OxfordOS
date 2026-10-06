@@ -99,6 +99,13 @@
       "when": 1791292039647,
       "tag": "0013_link_acesso_permanente",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1791292824611,
+      "tag": "0014_chat_interno",
+      "breakpoints": true
     }
   ]
 }
