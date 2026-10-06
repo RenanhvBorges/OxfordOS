@@ -8,8 +8,9 @@ import {
   rolePermissions,
   invitations,
   clients,
+  clientMembers,
 } from "@/db/schema";
-import { eq, desc, isNull, asc } from "drizzle-orm";
+import { eq, desc, isNull, asc, and } from "drizzle-orm";
 
 // Consultas compartilhadas do Modo Interno (server-side).
 
@@ -100,4 +101,25 @@ export async function getRoleWithPermissions(roleId: string) {
     .where(eq(rolePermissions.roleId, roleId));
 
   return { role, permissionIds: new Set(perms.map((p) => p.permissionId)) };
+}
+
+/** Equipe de tráfego elencada em um cliente. */
+export async function listClientMembers(clientId: string) {
+  return db
+    .select({ id: users.id, name: users.name })
+    .from(clientMembers)
+    .innerJoin(users, eq(clientMembers.userId, users.id))
+    .where(eq(clientMembers.clientId, clientId))
+    .orderBy(asc(users.name));
+}
+
+/** Gestores de Tráfego ativos (candidatos à equipe de um cliente). */
+export async function listTrafficManagers() {
+  return db
+    .selectDistinct({ id: users.id, name: users.name })
+    .from(users)
+    .innerJoin(userRoles, eq(userRoles.userId, users.id))
+    .innerJoin(roles, eq(userRoles.roleId, roles.id))
+    .where(and(eq(users.isActive, true), eq(roles.key, "gestor_trafego")))
+    .orderBy(asc(users.name));
 }

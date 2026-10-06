@@ -1,13 +1,13 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/session";
-import { canAccessArea } from "@/lib/scope";
+import { canAccessArea, listVisibleClients, taskScopeCondition } from "@/lib/scope";
 import { listTasksByArea } from "@/lib/task-service";
 import { TaskCard, type TaskCardData } from "@/components/task-card";
 import { Card } from "@/components/ui";
 import { AREA_META, STATUS_META } from "@/lib/tasks";
 import { TASK_AREA, type TaskArea, type TaskStatus } from "@/db/schema";
-import { listActiveUsers, listClients } from "@/lib/queries";
+import { listActiveUsers } from "@/lib/queries";
 import { parseTaskFilters, hasActiveFilters } from "@/lib/task-filters";
 import { TaskFilterBar } from "@/components/task-filter-bar";
 
@@ -27,9 +27,9 @@ export default async function AreaQueuePage({
 
   const filters = parseTaskFilters(await searchParams);
   const [rows, users, clients] = await Promise.all([
-    listTasksByArea(area, filters),
+    taskScopeCondition(user).then((scope) => listTasksByArea(area, filters, scope)),
     listActiveUsers(),
-    listClients(),
+    listVisibleClients(user),
   ]);
   const tasks = rows as unknown as TaskCardData[];
 

@@ -203,6 +203,26 @@ export const clients = pgTable(
   (t) => [index("clients_pm_idx").on(t.pmId)],
 );
 
+// Equipe vinculada ao cliente (além do PM): gestores de tráfego "elencados"
+// só enxergam os dados dos clientes em que estão listados aqui.
+export const clientMembers = pgTable(
+  "client_members",
+  {
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    addedBy: uuid("added_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.clientId, t.userId] }),
+    index("client_members_user_idx").on(t.userId),
+  ],
+);
+
 // Acessos do cliente ao Modo Cliente (portal). Login por magic link (D18).
 export const clientUsers = pgTable(
   "client_users",
