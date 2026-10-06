@@ -166,6 +166,15 @@ Acesse http://localhost:3000 e entre com o admin criado no passo 4.
 - **Head**, **CEO** e **COO** (e Admin) veem todos os clientes.
 - Os demais cargos mantêm o escopo anterior (fila da área / tarefas próprias).
 
+## Deploy na Vercel (plano Hobby)
+
+No plano Hobby com repositório privado, a Vercel só publica commits cujo
+autor seja o dono da conta Vercel; senão o deploy fica `BLOCKED` ("commit
+author did not have contributing access"). Merges feitos pelo botão do GitHub
+usam o seu usuário como autor e podem ser barrados. Para destravar: conecte a
+conta GitHub certa em *Vercel → Account Settings → Authentication*, ou faça o
+upgrade para o Pro.
+
 ## Convites e acesso — sem e-mail
 
 O OxfordOS não envia e-mail. Convites de colaborador e links de acesso ao
