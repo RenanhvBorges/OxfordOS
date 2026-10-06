@@ -29,6 +29,7 @@ export function TaskFilterBar({
   clients,
   showArea = true,
   resultCount,
+  hideCount = false,
 }: {
   /** Omitir esconde o filtro de responsável (ex: Minhas Tarefas). */
   users?: Option[];
@@ -36,6 +37,8 @@ export function TaskFilterBar({
   clients?: Option[];
   showArea?: boolean;
   resultCount: number;
+  /** Esconde o contador (ex: cronograma, que tem o próprio). */
+  hideCount?: boolean;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -164,9 +167,11 @@ export function TaskFilterBar({
         </select>
       </div>
       <div className="flex items-center gap-3 text-xs text-ink-400">
-        <span>
-          {pending ? "Filtrando…" : `${resultCount} tarefa${resultCount === 1 ? "" : "s"}`}
-        </span>
+        {(!hideCount || pending) && (
+          <span>
+            {pending ? "Filtrando…" : `${resultCount} tarefa${resultCount === 1 ? "" : "s"}`}
+          </span>
+        )}
         {active && (
           <button
             type="button"

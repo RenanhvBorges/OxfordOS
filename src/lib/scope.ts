@@ -1,9 +1,10 @@
 import "server-only";
 import { db } from "@/db";
-import { clients, tasks } from "@/db/schema";
+import { clients, clientMembers, tasks } from "@/db/schema";
 import { eq, or, inArray, type SQL } from "drizzle-orm";
 import { TASK_AREA, type TaskArea } from "@/db/schema";
-import { headAreasFor, operatorAreasFor } from "./org";
+import { listClients } from "./queries";
+import { headAreasFor, operatorAreasFor, isHead } from "./org";
 import { can, type CurrentUser } from "./session";
 
 /**
@@ -13,9 +14,28 @@ import { can, type CurrentUser } from "./session";
  * detalhe de execução — que é do par PM ↔ operador.
  */
 
-/** Vê todas as tarefas/clientes/áreas (CEO, COO, admin). */
+/** Cargos que só enxergam os clientes em que estão elencados. */
+const CLIENT_SCOPED_ROLES = ["pm", "gestor_trafego"];
+
+/** Vê todas as tarefas/clientes/áreas (CEO, COO, admin e Heads). */
 export function seesEverything(user: CurrentUser): boolean {
-  return user.isAdmin || user.permissions.has("tarefas.ver_todas");
+  return (
+    user.isAdmin ||
+    user.permissions.has("tarefas.ver_todas") ||
+    isHead(user.roleKeys)
+  );
+}
+
+/**
+ * PM e Gestor de Tráfego: acesso restrito aos clientes em que são o PM ou
+ * constam na equipe do cliente (`client_members`). Quem enxerga tudo
+ * (Head/CEO/COO) nunca é restrito.
+ */
+export function isClientScoped(user: CurrentUser): boolean {
+  return (
+    !seesEverything(user) &&
+    user.roleKeys.some((k) => CLIENT_SCOPED_ROLES.includes(k))
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -25,6 +45,8 @@ export function seesEverything(user: CurrentUser): boolean {
 /** Áreas que o usuário pode ver no eixo de filas. "all" = todas. */
 export function visibleAreasFor(user: CurrentUser): TaskArea[] | "all" {
   if (seesEverything(user)) return "all";
+  // PM/Gestor de Tráfego trabalham por cliente, não pela fila da área inteira.
+  if (isClientScoped(user)) return [];
   const set = new Set<TaskArea>([
     ...operatorAreasFor(user.roleKeys),
     ...headAreasFor(user.roleKeys),
@@ -44,9 +66,10 @@ export function canAccessArea(user: CurrentUser, area: string): boolean {
 
 /**
  * Ids de clientes visíveis. "all" = todos.
- * - Admin/COO: todos.
- * - CS (clientes.ver sem ver_cliente): todos (leitura de relacionamento).
- * - PM (tarefas.ver_cliente): clientes onde é PM + clientes com tarefas suas.
+ * - Admin/CEO/COO/Heads: todos.
+ * - PM e Gestor de Tráfego: só os clientes em que são o PM ou constam na
+ *   equipe do cliente.
+ * - CS (clientes.ver, sem restrição): todos (leitura de relacionamento).
  * - Demais: apenas clientes onde têm tarefas atribuídas.
  */
 export async function visibleClientIdsFor(
@@ -54,20 +77,22 @@ export async function visibleClientIdsFor(
 ): Promise<string[] | "all"> {
   if (seesEverything(user)) return "all";
 
-  const isPM = user.permissions.has("tarefas.ver_cliente");
-  const isBroadReader =
-    !isPM && user.permissions.has("clientes.ver"); // CS e afins
-  if (isBroadReader) return "all";
-
   const ids = new Set<string>();
 
-  if (isPM) {
-    const owned = await db
-      .select({ id: clients.id })
-      .from(clients)
-      .where(eq(clients.pmId, user.id));
+  if (isClientScoped(user)) {
+    const [owned, member] = await Promise.all([
+      db.select({ id: clients.id }).from(clients).where(eq(clients.pmId, user.id)),
+      db
+        .select({ id: clientMembers.clientId })
+        .from(clientMembers)
+        .where(eq(clientMembers.userId, user.id)),
+    ]);
     owned.forEach((c) => ids.add(c.id));
+    member.forEach((c) => ids.add(c.id));
+    return [...ids];
   }
+
+  if (user.permissions.has("clientes.ver")) return "all";
 
   // Clientes onde o usuário tem tarefas (responsável ou criador).
   const viaTasks = await db
@@ -79,6 +104,12 @@ export async function visibleClientIdsFor(
   });
 
   return [...ids];
+}
+
+/** Clientes (com PM) que o usuário pode enxergar — para listas e seletores. */
+export async function listVisibleClients(user: CurrentUser) {
+  const [all, ids] = await Promise.all([listClients(), visibleClientIdsFor(user)]);
+  return ids === "all" ? all : all.filter((c) => ids.includes(c.id));
 }
 
 export async function canAccessClient(
@@ -119,7 +150,10 @@ export async function canViewTask(
   if (seesEverything(user)) return true;
   if (task.assigneeId === user.id || task.createdBy === user.id) return true;
 
-  if (task.clientId && user.permissions.has("tarefas.ver_cliente")) {
+  if (
+    task.clientId &&
+    (isClientScoped(user) || user.permissions.has("tarefas.ver_cliente"))
+  ) {
     const ids = await visibleClientIdsFor(user);
     if (ids === "all" || ids.includes(task.clientId)) return true;
   }
@@ -181,7 +215,7 @@ export async function canDeleteTask(
 export async function taskScopeCondition(user: CurrentUser): Promise<SQL | undefined> {
   if (seesEverything(user)) return undefined;
   const conds: SQL[] = [eq(tasks.assigneeId, user.id), eq(tasks.createdBy, user.id)];
-  if (user.permissions.has("tarefas.ver_cliente")) {
+  if (isClientScoped(user) || user.permissions.has("tarefas.ver_cliente")) {
     const ids = await visibleClientIdsFor(user);
     if (ids === "all") return undefined;
     if (ids.length > 0) conds.push(inArray(tasks.clientId, ids));
