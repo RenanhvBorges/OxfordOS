@@ -85,6 +85,20 @@
       "when": 1791252973672,
       "tag": "0011_client_members",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1791291788913,
+      "tag": "0012_chamados",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1791292039647,
+      "tag": "0013_link_acesso_permanente",
+      "breakpoints": true
     }
   ]
 }

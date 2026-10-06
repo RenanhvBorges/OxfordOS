@@ -8,6 +8,7 @@ import {
   uniqueIndex,
   index,
   jsonb,
+  integer,
 } from "drizzle-orm/pg-core";
 import { relations, sql } from "drizzle-orm";
 
@@ -247,9 +248,17 @@ export const clientUsers = pgTable(
     name: text("name").notNull(),
     email: text("email").notNull(),
     isActive: boolean("is_active").notNull().default(true),
+    // Link de acesso PERMANENTE ao portal (não expira; só deixa de valer ao ser
+    // revogado ou quando o contato é desativado/excluído). O hash serve para
+    // localizar o contato; a versão cifrada permite copiar o mesmo link depois.
+    accessTokenHash: text("access_token_hash"),
+    accessTokenCipher: text("access_token_cipher"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("client_users_email_idx").on(t.clientId, t.email)],
+  (t) => [
+    uniqueIndex("client_users_email_idx").on(t.clientId, t.email),
+    uniqueIndex("client_users_access_token_idx").on(t.accessTokenHash),
+  ],
 );
 
 // ---------------------------------------------------------------------------
@@ -564,6 +573,91 @@ export const clientSessions = pgTable("client_sessions", {
   expiresAt: timestamp("expires_at").notNull(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
+
+// ---------------------------------------------------------------------------
+// Chamados do portal do cliente (pedidos à Oxford, respondidos pelo PM)
+// ---------------------------------------------------------------------------
+
+export const TICKET_STATUS = ["aberto", "respondido", "encerrado"] as const;
+export type TicketStatus = (typeof TICKET_STATUS)[number];
+
+export const TICKET_CATEGORY = [
+  "campanhas",
+  "criativos",
+  "relatorios",
+  "acessos",
+  "outro",
+] as const;
+export type TicketCategory = (typeof TICKET_CATEGORY)[number];
+
+// Prazo de resposta: 24 horas úteis (ver lib/business-hours). `slaStage` guarda
+// o último aviso enviado ao PM: 0 nenhum, 1 faltam 12h, 2 faltam 3h,
+// 3 faltam 15min, 4 prazo encerrado.
+export const supportTickets = pgTable(
+  "support_tickets",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    openedByClientUserId: uuid("opened_by_client_user_id").references(
+      () => clientUsers.id,
+      { onDelete: "set null" },
+    ),
+    openedByName: text("opened_by_name").notNull(),
+    subject: text("subject").notNull(),
+    category: text("category").notNull().default("outro"),
+    status: text("status").notNull().default("aberto"),
+    dueAt: timestamp("due_at").notNull(),
+    slaStage: integer("sla_stage").notNull().default(0),
+    firstResponseAt: timestamp("first_response_at"),
+    closedAt: timestamp("closed_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("support_tickets_client_idx").on(t.clientId),
+    index("support_tickets_status_due_idx").on(t.status, t.dueAt),
+  ],
+);
+
+export const ticketMessages = pgTable(
+  "ticket_messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ticketId: uuid("ticket_id")
+      .notNull()
+      .references(() => supportTickets.id, { onDelete: "cascade" }),
+    // "cliente" | "equipe"
+    authorType: text("author_type").notNull(),
+    clientUserId: uuid("client_user_id").references(() => clientUsers.id, {
+      onDelete: "set null",
+    }),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    authorName: text("author_name").notNull(),
+    body: text("body").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("ticket_messages_ticket_idx").on(t.ticketId)],
+);
+
+// Notificações in-app dos colaboradores (a plataforma não envia e-mail — D20).
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    title: text("title").notNull(),
+    body: text("body"),
+    href: text("href"),
+    readAt: timestamp("read_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("notifications_user_idx").on(t.userId, t.readAt)],
+);
 
 // ---------------------------------------------------------------------------
 // Integrações de performance (Meta/Google Ads — seção 8 do PRD)
