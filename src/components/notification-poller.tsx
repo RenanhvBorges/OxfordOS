@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 
 interface Summary {
   unread: number;
+  chatUnread: number;
   latest: { id: string; title: string; body: string | null; href: string | null }[];
 }
 
@@ -16,9 +17,16 @@ const INTERVAL_MS = 60_000;
  * algo novo: atualiza os contadores do menu, mostra um aviso na tela e põe o
  * número de não lidas no título da aba.
  */
-export function NotificationPoller({ initialUnread }: { initialUnread: number }) {
+export function NotificationPoller({
+  initialUnread,
+  initialChatUnread,
+}: {
+  initialUnread: number;
+  initialChatUnread: number;
+}) {
   const router = useRouter();
   const lastUnread = useRef(initialUnread);
+  const lastChatUnread = useRef(initialChatUnread);
   const [toast, setToast] = useState<Summary["latest"][number] | null>(null);
 
   useEffect(() => {
@@ -26,7 +34,7 @@ export function NotificationPoller({ initialUnread }: { initialUnread: number })
     const setTitle = (n: number) => {
       document.title = n > 0 ? `(${n}) ${base}` : base;
     };
-    setTitle(initialUnread);
+    setTitle(initialUnread + initialChatUnread);
 
     let stopped = false;
     async function check() {
@@ -34,12 +42,15 @@ export function NotificationPoller({ initialUnread }: { initialUnread: number })
         const res = await fetch("/api/notificacoes/resumo", { cache: "no-store" });
         if (!res.ok || stopped) return;
         const data = (await res.json()) as Summary;
-        setTitle(data.unread);
+        setTitle(data.unread + data.chatUnread);
         if (data.unread > lastUnread.current && data.latest[0]) {
           setToast(data.latest[0]);
         }
-        if (data.unread !== lastUnread.current) router.refresh();
+        if (data.unread !== lastUnread.current || data.chatUnread !== lastChatUnread.current) {
+          router.refresh();
+        }
         lastUnread.current = data.unread;
+        lastChatUnread.current = data.chatUnread;
       } catch {
         /* sem rede: tenta no próximo ciclo */
       }
@@ -54,7 +65,7 @@ export function NotificationPoller({ initialUnread }: { initialUnread: number })
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [initialUnread, router]);
+  }, [initialUnread, initialChatUnread, router]);
 
   if (!toast) return null;
   return (

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/session";
 import { listNotifications, unreadCount } from "@/lib/notification-service";
 import { processSlaRemindersIfDue } from "@/lib/ticket-service";
+import { totalChatUnread } from "@/lib/chat-service";
 
 export const dynamic = "force-dynamic";
 
@@ -15,13 +16,15 @@ export async function GET() {
     return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
   }
   await processSlaRemindersIfDue();
-  const [unread, latest] = await Promise.all([
+  const [unread, latest, chatUnread] = await Promise.all([
     unreadCount(user.id),
     listNotifications(user.id, 5),
+    totalChatUnread(user),
   ]);
   return NextResponse.json(
     {
       unread,
+      chatUnread,
       latest: latest
         .filter((n) => !n.readAt)
         .map((n) => ({ id: n.id, title: n.title, body: n.body, href: n.href })),

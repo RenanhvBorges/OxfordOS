@@ -110,11 +110,16 @@ export default async function ClientProjectPage({
               {!client.isActive && " · inativo"}
             </p>
           </div>
-          {can(user, "tarefas.criar") && (
-            <Link href={`/tarefas/nova?clientId=${client.id}`}>
-              <Button>Nova tarefa</Button>
+          <div className="flex gap-2">
+            <Link href={`/chat/${client.id}`}>
+              <Button variant="secondary">Chat da equipe</Button>
             </Link>
-          )}
+            {can(user, "tarefas.criar") && (
+              <Link href={`/tarefas/nova?clientId=${client.id}`}>
+                <Button>Nova tarefa</Button>
+              </Link>
+            )}
+          </div>
         </div>
       </div>
 

@@ -176,6 +176,17 @@ administradores) em `/chamados`, com **prazo de 24 horas úteis** para responder
   `APP_URL` e `CRON_SECRET` — o workflow `avisos-chamados.yml` chama
   `/api/cron/sla` a cada 5 minutos (o GitHub pode atrasar alguns minutos).
 
+## Chat interno
+
+Cada cliente tem um chat em grupo para a equipe (`/chat`, ou o botão *Chat da
+equipe* na página do cliente). Participa quem tem acesso ao cliente — mesma
+regra do resto do sistema: PM e Gestor de Tráfego só dos clientes em que estão
+elencados; Head, CEO e COO de todos. Mensagens aparecem em até ~4 segundos
+(sem conexão em tempo real: a hospedagem é serverless), com contador de não
+lidas por cliente e no menu. Cada pessoa apaga as suas mensagens; administradores
+apagam qualquer uma (some para todos, fica o marcador "Mensagem apagada").
+Cliente inativo: chat somente leitura. O cliente do portal **não** vê este chat.
+
 ## Link de acesso ao portal (permanente)
 
 O link de acesso de cada contato (*Cliente → Contatos do portal → Copiar link de

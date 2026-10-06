@@ -660,6 +660,43 @@ export const notifications = pgTable(
 );
 
 // ---------------------------------------------------------------------------
+// Chat interno (um grupo por cliente; participa quem tem acesso ao cliente)
+// ---------------------------------------------------------------------------
+
+export const chatMessages = pgTable(
+  "chat_messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    // Snapshot do nome: a mensagem continua legível se o colaborador for excluído.
+    authorName: text("author_name").notNull(),
+    body: text("body").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    // Apagar é lógico: a conversa mostra "mensagem apagada", sem buraco.
+    deletedAt: timestamp("deleted_at"),
+  },
+  (t) => [index("chat_messages_client_idx").on(t.clientId, t.createdAt)],
+);
+
+// Até onde cada pessoa leu o chat de cada cliente (base das não lidas).
+export const chatReads = pgTable(
+  "chat_reads",
+  {
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    lastReadAt: timestamp("last_read_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.clientId, t.userId] })],
+);
+
+// ---------------------------------------------------------------------------
 // Integrações de performance (Meta/Google Ads — seção 8 do PRD)
 // ---------------------------------------------------------------------------
 
