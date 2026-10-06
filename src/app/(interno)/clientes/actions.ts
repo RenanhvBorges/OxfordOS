@@ -2,7 +2,14 @@
 
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
-import { clients, clientUsers, clientMembers } from "@/db/schema";
+import {
+  clients,
+  clientUsers,
+  clientMembers,
+  clientMagicLinks,
+  clientSessions,
+  approvalLog,
+} from "@/db/schema";
 import { requirePermission, getCurrentUser, can } from "@/lib/session";
 import { canAccessClient } from "@/lib/scope";
 import {
@@ -12,7 +19,7 @@ import {
 } from "@/lib/client-service";
 import { sanitizeKpiKeys, sanitizeCharts, MAX_KPIS, MAX_CHARTS } from "@/lib/ads/kpis";
 import { generateClientMagicLink } from "@/lib/client-auth";
-import { eq, and } from "drizzle-orm";
+import { eq, and, isNull, count } from "drizzle-orm";
 
 export type ClientActionResult = {
   ok: boolean;
@@ -136,6 +143,90 @@ export async function generatePortalAccessLinkAction(
     url: res.url,
     message: `Link gerado (válido por ${res.expiresInMin} min). Copiado — compartilhe com o contato.`,
   };
+}
+
+/** Contato do portal que pertence ao cliente (evita mexer em contato de outro cliente). */
+async function getOwnContact(contactId: string, clientId: string) {
+  const [contact] = await db
+    .select()
+    .from(clientUsers)
+    .where(and(eq(clientUsers.id, contactId), eq(clientUsers.clientId, clientId)))
+    .limit(1);
+  return contact ?? null;
+}
+
+/**
+ * Revoga o acesso ao portal: apaga os links ainda não usados (inclusive os
+ * copiados e não enviados) e encerra as sessões abertas do contato.
+ */
+export async function revokeClientContactAccessAction(
+  contactId: string,
+  clientId: string,
+): Promise<ClientActionResult> {
+  await requireClientAccess(clientId, "clientes.editar");
+  if (!(await getOwnContact(contactId, clientId))) {
+    return { ok: false, error: "Contato não encontrado neste cliente." };
+  }
+  await db
+    .delete(clientMagicLinks)
+    .where(and(eq(clientMagicLinks.clientUserId, contactId), isNull(clientMagicLinks.usedAt)));
+  await db.delete(clientSessions).where(eq(clientSessions.clientUserId, contactId));
+  revalidatePath(`/clientes/${clientId}`);
+  return { ok: true, message: "Acesso revogado: links e sessões do contato foram encerrados." };
+}
+
+export async function setClientContactActiveAction(
+  contactId: string,
+  clientId: string,
+  isActive: boolean,
+): Promise<ClientActionResult> {
+  await requireClientAccess(clientId, "clientes.editar");
+  if (!(await getOwnContact(contactId, clientId))) {
+    return { ok: false, error: "Contato não encontrado neste cliente." };
+  }
+  await db.update(clientUsers).set({ isActive }).where(eq(clientUsers.id, contactId));
+  if (!isActive) {
+    await db.delete(clientSessions).where(eq(clientSessions.clientUserId, contactId));
+  }
+  revalidatePath(`/clientes/${clientId}`);
+  return { ok: true, message: isActive ? "Contato reativado." : "Contato desativado." };
+}
+
+/**
+ * Exclui o contato do portal (e seus links e sessões). Quem já registrou
+ * decisões de aprovação não pode ser excluído: o log é imutável (auditoria),
+ * então esses contatos só podem ser desativados.
+ */
+export async function deleteClientContactAction(
+  contactId: string,
+  clientId: string,
+): Promise<ClientActionResult> {
+  await requireClientAccess(clientId, "clientes.editar");
+  const contact = await getOwnContact(contactId, clientId);
+  if (!contact) return { ok: false, error: "Contato não encontrado neste cliente." };
+
+  const [decisions] = await db
+    .select({ n: count() })
+    .from(approvalLog)
+    .where(eq(approvalLog.decidedByClientUserId, contactId));
+  if (decisions.n > 0) {
+    return {
+      ok: false,
+      error:
+        "Este contato tem decisões de aprovação registradas. Esse histórico é imutável (auditoria), então ele não pode ser excluído — use Desativar.",
+    };
+  }
+
+  try {
+    await db.delete(clientUsers).where(eq(clientUsers.id, contactId));
+  } catch {
+    return {
+      ok: false,
+      error: "Não foi possível excluir o contato (pode ter surgido uma aprovação agora). Use Desativar.",
+    };
+  }
+  revalidatePath(`/clientes/${clientId}`);
+  return { ok: true, message: `Contato "${contact.name}" excluído.` };
 }
 
 // --- Dashboard interno do cliente: KPIs e gráficos (definidos pelo PM) ---

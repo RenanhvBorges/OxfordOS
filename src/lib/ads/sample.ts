@@ -1,6 +1,6 @@
 import type { AdsProvider, FetchParams, CampaignMetrics } from "./types";
 import { sumCampaigns } from "./types";
-import type { DailyPoint, Period } from "./types";
+import { rangeDays, type DailyPoint, type DateRange, type Period } from "./types";
 import type { AdPlatform } from "@/db/schema";
 
 /**
@@ -43,13 +43,13 @@ const DAYS_BY_PERIOD: Record<Period, number> = {
 /** Divide os totais em dias, com variação determinística (dados de exemplo). */
 function sampleDaily(
   totals: { spend: number; impressions: number; clicks: number; conversions: number; revenue: number },
-  period: Period,
+  period: Period | DateRange,
   rnd: () => number,
 ): DailyPoint[] {
-  const n = DAYS_BY_PERIOD[period];
+  const n = typeof period === "string" ? DAYS_BY_PERIOD[period] : rangeDays(period);
   const weights = Array.from({ length: n }, () => 0.5 + rnd());
   const sum = weights.reduce((a, b) => a + b, 0);
-  const end = Date.now();
+  const end = typeof period === "string" ? Date.now() : Date.parse(`${period.until}T12:00:00Z`);
   return weights.map((w, i) => {
     const share = w / sum;
     const date = new Date(end - (n - 1 - i) * 86400000).toISOString().slice(0, 10);
@@ -71,14 +71,18 @@ export function makeSampleProvider(platform: AdPlatform): AdsProvider {
   return {
     platform,
     async fetchMetrics({ externalAccountId, period }: FetchParams) {
-      const factor = {
-        today: 0.15,
-        last_7d: 1,
-        last_30d: 4.3,
-        this_month: 2,
-        last_month: 4.3,
-      }[period];
-      const rnd = seededRandom(hash(externalAccountId + platform + period));
+      const factor =
+        typeof period === "string"
+          ? {
+              today: 0.15,
+              last_7d: 1,
+              last_30d: 4.3,
+              this_month: 2,
+              last_month: 4.3,
+            }[period]
+          : rangeDays(period) / 7;
+      const periodKey = typeof period === "string" ? period : `${period.since}_${period.until}`;
+      const rnd = seededRandom(hash(externalAccountId + platform + periodKey));
       const names = CAMPAIGN_NAMES[platform];
 
       const campaigns: CampaignMetrics[] = names.map((name, i) => {

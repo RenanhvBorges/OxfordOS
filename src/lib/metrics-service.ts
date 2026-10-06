@@ -10,7 +10,8 @@ import {
   isSampleMode,
   AdsApiError,
   PERIODS,
-  type Period,
+  type PeriodKey,
+  type DateRange,
   type MetricsPayload,
 } from "./ads";
 import { combinePayloads } from "./ads/combine";
@@ -172,7 +173,7 @@ export interface PerformanceBlock {
   label: string;
   collectedAt: string | null;
   error: string | null;
-  periods: Partial<Record<Period, MetricsPayload>>;
+  periods: Partial<Record<PeriodKey, MetricsPayload>>;
 }
 
 /**
@@ -203,7 +204,7 @@ export async function buildPerformanceBlocks(
 
   return platforms.map((platform) => {
     const accounts = active.filter((i) => i.platform === platform);
-    const periods: Partial<Record<Period, MetricsPayload>> = {};
+    const periods: Partial<Record<PeriodKey, MetricsPayload>> = {};
     const notes: string[] = [];
 
     for (const period of PERIODS) {
@@ -253,3 +254,61 @@ export async function buildPerformanceBlocks(
 
 const CURRENCY_NOTE =
   "Contas desta plataforma em moedas diferentes: os totais não são somados.";
+
+/**
+ * Dados de um intervalo de datas personalizado, direto das APIs (sem cache:
+ * só os períodos padrão são coletados no "Sincronizar"). Devolve blocos no
+ * mesmo formato do dashboard, com o resultado em `periods.custom`. A falha de
+ * uma conta não derruba as demais: a plataforma sem dado vem com `error`.
+ */
+export async function fetchCustomRangeBlocks(
+  clientId: string,
+  range: DateRange,
+): Promise<PerformanceBlock[]> {
+  const integrations = (await getClientIntegrations(clientId)).filter(
+    (i) => i.status !== "pausada",
+  );
+  const platforms = [...new Set(integrations.map((i) => i.platform as AdPlatform))];
+
+  const fetched = await mapLimit(integrations, CONCURRENCY, async (integration) => {
+    try {
+      const provider = resolveProvider(integration.platform as AdPlatform);
+      const credential = await resolveIntegrationCredential(integration);
+      const payload = await provider.fetchMetrics({
+        externalAccountId: integration.externalAccountId,
+        credential,
+        period: range,
+      });
+      return { integration, payload, error: null as string | null };
+    } catch (err) {
+      return { integration, payload: null, error: errorMessage(err) };
+    }
+  });
+
+  return platforms.map((platform) => {
+    const accounts = fetched.filter((f) => f.integration.platform === platform);
+    const errors = accounts.filter((a) => a.error).map((a) => a.error!);
+    const periods: Partial<Record<PeriodKey, MetricsPayload>> = {};
+    let note: string | null = null;
+
+    // Como no dashboard padrão: só soma se TODAS as contas trouxeram dado.
+    if (accounts.length > 0 && accounts.every((a) => a.payload)) {
+      const parts = accounts.map((a) => a.payload!);
+      if (parts.length === 1) {
+        periods.custom = parts[0];
+      } else if (new Set(parts.map((p) => p.currency)).size === 1) {
+        periods.custom = combinePayloads(parts.map((payload) => ({ platform, payload })));
+      } else {
+        note = CURRENCY_NOTE;
+      }
+    }
+
+    return {
+      platform,
+      label: PLATFORM_LABEL[platform],
+      collectedAt: new Date().toISOString(),
+      error: [...errors, ...(note ? [note] : [])].join(" · ") || null,
+      periods,
+    };
+  });
+}

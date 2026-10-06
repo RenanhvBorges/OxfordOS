@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, useTransition, type ReactNode } from "react";
 import { Card } from "@/components/ui";
 import { PlatformLogo } from "@/components/platform-logo";
 import { KpiChartCard } from "@/components/kpi-chart";
@@ -17,8 +17,10 @@ import {
   computeKpis,
   PERIODS,
   PERIOD_LABEL,
+  validateRange,
+  type DateRange,
   type MetricsPayload,
-  type Period,
+  type PeriodKey,
 } from "@/lib/ads/types";
 import {
   fmtCurrency,
@@ -30,16 +32,28 @@ import {
 
 export type PlatformBlock = BlockLike;
 
-const PERIOD_TABS: { key: Period; label: string }[] = PERIODS.map((key) => ({
+const PERIOD_TABS: { key: PeriodKey; label: string }[] = PERIODS.map((key) => ({
   key,
   label: PERIOD_LABEL[key],
 }));
+
+export type CustomRangeLoader = (
+  range: DateRange,
+) => Promise<{ ok: boolean; error?: string; blocks?: PlatformBlock[] }>;
+
+const fmtDayBR = (d: string) => d.split("-").reverse().join("/");
+
+/** Hoje no fuso de Brasília (yyyy-MM-dd), para limitar o seletor de datas. */
+function todayBR(): string {
+  return new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
+}
 
 export function PerformanceDashboard({
   blocks,
   audience = "interno",
   kpis,
   charts,
+  loadCustom,
 }: {
   blocks: PlatformBlock[];
   /** No portal o cliente não vê o detalhe técnico de falhas de coleta. */
@@ -48,12 +62,50 @@ export function PerformanceDashboard({
   kpis?: KpiKey[];
   /** Gráficos configurados (só no painel interno). Ausente = sem gráficos. */
   charts?: ChartSpec[];
+  /** Busca um intervalo de datas personalizado. Ausente = só períodos padrão. */
+  loadCustom?: CustomRangeLoader;
 }) {
-  // Aba "Geral" (todas as plataformas somadas), igual para PM e cliente.
-  const combined = useMemo(() => combineBlocks(blocks), [blocks]);
-  const tabs = combined ? [combined, ...blocks] : blocks;
   const [tabKey, setTabKey] = useState<string | null>(null);
-  const [period, setPeriod] = useState<Period>("last_30d");
+  const [period, setPeriod] = useState<PeriodKey>("last_30d");
+
+  // Intervalo personalizado: buscado direto nas APIs ao aplicar.
+  const [range, setRange] = useState<DateRange>(() => {
+    const until = todayBR();
+    return { since: new Date(Date.parse(`${until}T12:00:00Z`) - 29 * 86_400_000).toISOString().slice(0, 10), until };
+  });
+  const [customBlocks, setCustomBlocks] = useState<PlatformBlock[] | null>(null);
+  const [appliedRange, setAppliedRange] = useState<DateRange | null>(null);
+  const [customError, setCustomError] = useState<string | null>(null);
+  const [loading, startLoading] = useTransition();
+
+  function applyCustom() {
+    if (!loadCustom) return;
+    const invalid = validateRange(range, todayBR());
+    if (invalid) {
+      setCustomError(invalid);
+      return;
+    }
+    setCustomError(null);
+    startLoading(async () => {
+      const res = await loadCustom(range);
+      if (!res.ok || !res.blocks) {
+        setCustomError(res.error ?? "Não foi possível carregar o período.");
+        return;
+      }
+      setCustomBlocks(res.blocks);
+      setAppliedRange(range);
+      setPeriod("custom");
+    });
+  }
+
+  // Blocos da visão ativa: os coletados, ou os do intervalo personalizado.
+  const activeBlocks = useMemo(
+    () => (period === "custom" ? (customBlocks ?? []) : blocks),
+    [period, customBlocks, blocks],
+  );
+  // Aba "Geral" (todas as plataformas somadas), igual para PM e cliente.
+  const combined = useMemo(() => combineBlocks(activeBlocks), [activeBlocks]);
+  const tabs = combined ? [combined, ...activeBlocks] : activeBlocks;
 
   if (blocks.length === 0) {
     return (
@@ -79,7 +131,7 @@ export function PerformanceDashboard({
           {charts.map((spec, i) => (
             <KpiChartCard
               key={`${i}-${JSON.stringify(spec)}`}
-              blocks={blocks}
+              blocks={activeBlocks}
               period={period}
               initial={spec}
               audience={audience}
@@ -107,7 +159,7 @@ export function PerformanceDashboard({
               <span className="flex items-center gap-2">
                 {b.platform === "geral" ? (
                   <span className="flex items-center gap-1">
-                    {blocks.map((x) => (
+                    {activeBlocks.map((x) => (
                       <PlatformLogo key={x.platform} platform={x.platform} size={14} />
                     ))}
                   </span>
@@ -134,8 +186,62 @@ export function PerformanceDashboard({
               {p.label}
             </button>
           ))}
+          {loadCustom && (
+            <button
+              onClick={() => (customBlocks ? setPeriod("custom") : undefined)}
+              disabled={!customBlocks}
+              className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
+                period === "custom"
+                  ? "bg-brand-500 text-white"
+                  : "text-ink-500 hover:bg-ink-100 disabled:opacity-60 disabled:hover:bg-transparent"
+              }`}
+              title="Escolha as datas abaixo e clique em Aplicar"
+            >
+              {appliedRange
+                ? `${fmtDayBR(appliedRange.since)} – ${fmtDayBR(appliedRange.until)}`
+                : "Personalizado"}
+            </button>
+          )}
         </div>
       </div>
+
+      {loadCustom && (
+        <div className="flex flex-wrap items-end gap-2 rounded-lg border border-ink-100 bg-white p-3">
+          <label className="text-xs text-ink-500">
+            De
+            <input
+              type="date"
+              value={range.since}
+              max={range.until}
+              onChange={(e) => setRange({ ...range, since: e.target.value })}
+              className="mt-0.5 block h-9 rounded-lg border border-ink-200 bg-white px-2.5 text-sm text-ink-800"
+            />
+          </label>
+          <label className="text-xs text-ink-500">
+            Até
+            <input
+              type="date"
+              value={range.until}
+              min={range.since}
+              max={todayBR()}
+              onChange={(e) => setRange({ ...range, until: e.target.value })}
+              className="mt-0.5 block h-9 rounded-lg border border-ink-200 bg-white px-2.5 text-sm text-ink-800"
+            />
+          </label>
+          <button
+            onClick={applyCustom}
+            disabled={loading}
+            className="h-9 rounded-lg bg-brand-500 px-3 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-60"
+          >
+            {loading ? "Buscando…" : "Aplicar"}
+          </button>
+          <p className="text-xs text-ink-400">
+            Datas personalizadas são buscadas direto nas plataformas (pode levar
+            alguns segundos).
+          </p>
+          {customError && <p className="w-full text-sm text-danger">{customError}</p>}
+        </div>
+      )}
 
       {block.error && audience === "interno" && (
         <div className="rounded-lg bg-warning-bg px-3 py-2 text-sm text-warning">

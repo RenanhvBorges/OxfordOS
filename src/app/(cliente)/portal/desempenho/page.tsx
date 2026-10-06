@@ -8,6 +8,7 @@ import { resolveDashboardConfig } from "@/lib/ads/kpis";
 import { redactForClient } from "@/lib/ads/combine";
 import { Card } from "@/components/ui";
 import { PerformanceDashboard } from "@/components/performance-dashboard";
+import { loadCustomPerformanceAction } from "../actions";
 
 /**
  * Dashboard do cliente: ESPELHO do dashboard que o PM monta (mesmos KPIs,
@@ -54,6 +55,7 @@ export default async function PortalDesempenhoPage() {
           audience="cliente"
           kpis={cfg.customKpis ? cfg.kpis : undefined}
           charts={cfg.charts}
+          loadCustom={loadCustomPerformanceAction}
         />
       )}
     </div>

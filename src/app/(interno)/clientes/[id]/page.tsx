@@ -10,6 +10,7 @@ import { getClientIntegrations, buildPerformanceBlocks } from "@/lib/metrics-ser
 import { PortalContacts } from "./portal-contacts";
 import { IntegrationsPanel } from "./integrations-panel";
 import { TeamPanel } from "./team-panel";
+import { loadCustomPerformanceAction } from "./performance-actions";
 import { PerformanceDashboard } from "@/components/performance-dashboard";
 import { DashboardSettings } from "./dashboard-settings";
 import { resolveDashboardConfig } from "@/lib/ads/kpis";
@@ -171,6 +172,7 @@ export default async function ClientProjectPage({
             blocks={perfBlocks}
             kpis={dashCfg.customKpis ? dashCfg.kpis : undefined}
             charts={dashCfg.charts}
+            loadCustom={loadCustomPerformanceAction.bind(null, client.id)}
           />
         </section>
       )}

@@ -6,7 +6,7 @@ import {
   type ChartScope,
   type DonutDimension,
 } from "./kpis";
-import { fillDailyGaps, type DailyPoint, type MetricTotals, type Period } from "./types";
+import { fillDailyGaps, type DailyPoint, type MetricTotals, type PeriodKey } from "./types";
 
 /**
  * Dados dos gráficos (lógica pura, sem React): séries diárias por visão
@@ -83,7 +83,7 @@ const NO_DATA = "Sem dados coletados para esta visão e período. Use “Sincron
 
 export function buildTimeSeries(
   blocks: BlockLike[],
-  period: Period,
+  period: PeriodKey,
   scope: ChartScope,
   kpi: string,
 ): TimeSeriesResult {
@@ -149,7 +149,7 @@ function asTotals(c: {
 
 export function buildDonut(
   blocks: BlockLike[],
-  period: Period,
+  period: PeriodKey,
   scope: ChartScope,
   by: DonutDimension,
   kpi: string,

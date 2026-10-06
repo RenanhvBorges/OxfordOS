@@ -7,7 +7,7 @@ import { KpiDonut } from "@/components/kpi-donut";
 import { KPI_LIST, KPI_BY_KEY, CHART_TYPES, CHART_TYPE_LABEL, type ChartSpec, type ChartType, type ChartScope, type DonutDimension, type KpiDef } from "@/lib/ads/kpis";
 import { buildTimeSeries, buildDonut, scopeOptions, type FailKind, type Series } from "@/lib/ads/chart-data";
 import type { BlockLike } from "@/lib/ads/combine";
-import type { Period } from "@/lib/ads/types";
+import type { PeriodKey } from "@/lib/ads/types";
 import { fmtCurrency, fmtNumber, fmtPercent, fmtDecimal, fmtCompact } from "@/lib/format";
 
 /**
@@ -452,7 +452,7 @@ export function KpiChartCard({
   audience = "interno",
 }: {
   blocks: BlockLike[];
-  period: Period;
+  period: PeriodKey;
   initial: ChartSpec;
   audience?: "interno" | "cliente";
 }) {
