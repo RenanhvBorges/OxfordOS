@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/session";
 import { areaOpenCounts } from "@/lib/task-service";
-import { visibleAreasFor } from "@/lib/scope";
+import { visibleAreasFor, taskScopeCondition } from "@/lib/scope";
 import { Card } from "@/components/ui";
 import { AREA_META } from "@/lib/tasks";
 import { TASK_AREA, type TaskArea } from "@/db/schema";
@@ -15,7 +15,7 @@ export default async function FilasPage() {
   const visible = visibleAreasFor(user);
   const areas: readonly TaskArea[] =
     visible === "all" ? TASK_AREA : visible;
-  const counts = await areaOpenCounts();
+  const counts = await areaOpenCounts(await taskScopeCondition(user));
 
   return (
     <div className="space-y-6">
@@ -30,9 +30,10 @@ export default async function FilasPage() {
       {areas.length === 0 ? (
         <Card className="p-10 text-center">
           <p className="text-sm text-ink-500">
-            Você não tem filas de área atribuídas. Suas tarefas ficam em{" "}
+            Você não tem filas de área atribuídas. Suas tarefas e as dos seus
+            clientes ficam em{" "}
             <Link href="/" className="text-brand-600 hover:underline">
-              Minhas Tarefas
+              Tarefas
             </Link>
             .
           </p>

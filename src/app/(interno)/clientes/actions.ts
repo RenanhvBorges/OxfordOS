@@ -2,8 +2,9 @@
 
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
-import { clients, clientUsers } from "@/db/schema";
+import { clients, clientUsers, clientMembers } from "@/db/schema";
 import { requirePermission } from "@/lib/session";
+import { canAccessClient } from "@/lib/scope";
 import { generateClientMagicLink } from "@/lib/client-auth";
 import { eq, and } from "drizzle-orm";
 
@@ -25,6 +26,15 @@ function parseClientForm(formData: FormData) {
   };
 }
 
+/** Permissão + escopo: PM/Gestor de Tráfego só mexem nos clientes elencados. */
+async function requireClientAccess(clientId: string, permission: string) {
+  const user = await requirePermission(permission);
+  if (!(await canAccessClient(user, clientId))) {
+    throw new Error("Você não tem acesso a este cliente.");
+  }
+  return user;
+}
+
 export async function createClientAction(
   formData: FormData,
 ): Promise<ClientActionResult> {
@@ -43,7 +53,7 @@ export async function updateClientAction(
   clientId: string,
   formData: FormData,
 ): Promise<ClientActionResult> {
-  await requirePermission("clientes.editar");
+  await requireClientAccess(clientId, "clientes.editar");
   const data = parseClientForm(formData);
   if (!data.name) {
     return { ok: false, error: "O nome do cliente é obrigatório." };
@@ -61,7 +71,7 @@ export async function setClientActiveAction(
   clientId: string,
   isActive: boolean,
 ): Promise<ClientActionResult> {
-  await requirePermission("clientes.editar");
+  await requireClientAccess(clientId, "clientes.editar");
   await db
     .update(clients)
     .set({ isActive, updatedAt: new Date() })
@@ -76,7 +86,7 @@ export async function addClientContactAction(
   clientId: string,
   formData: FormData,
 ): Promise<ClientActionResult> {
-  await requirePermission("clientes.editar");
+  await requireClientAccess(clientId, "clientes.editar");
   const name = String(formData.get("name") ?? "").trim();
   const email = String(formData.get("email") ?? "").trim().toLowerCase();
   if (!name || !email) {
@@ -105,7 +115,13 @@ export async function generatePortalAccessLinkAction(
   clientUserId: string,
   clientId: string,
 ): Promise<ClientActionResult> {
-  await requirePermission("clientes.editar");
+  await requireClientAccess(clientId, "clientes.editar");
+  const [contact] = await db
+    .select({ id: clientUsers.id })
+    .from(clientUsers)
+    .where(and(eq(clientUsers.id, clientUserId), eq(clientUsers.clientId, clientId)))
+    .limit(1);
+  if (!contact) return { ok: false, error: "Contato não encontrado neste cliente." };
   const res = await generateClientMagicLink(clientUserId);
   if (!res.ok) return { ok: false, error: res.error };
   revalidatePath(`/clientes/${clientId}`);
@@ -114,4 +130,26 @@ export async function generatePortalAccessLinkAction(
     url: res.url,
     message: `Link gerado (válido por ${res.expiresInMin} min). Copiado — compartilhe com o contato.`,
   };
+}
+
+// --- Equipe de tráfego do cliente ---
+
+/** Define os Gestores de Tráfego elencados no cliente (substitui a lista). */
+export async function setClientTeamAction(
+  clientId: string,
+  userIds: string[],
+): Promise<ClientActionResult> {
+  const user = await requireClientAccess(clientId, "clientes.editar");
+  const unique = [...new Set(userIds)];
+  await db.transaction(async (tx) => {
+    await tx.delete(clientMembers).where(eq(clientMembers.clientId, clientId));
+    if (unique.length > 0) {
+      await tx
+        .insert(clientMembers)
+        .values(unique.map((userId) => ({ clientId, userId, addedBy: user.id })));
+    }
+  });
+  revalidatePath(`/clientes/${clientId}`);
+  revalidatePath("/");
+  return { ok: true, message: "Equipe do cliente atualizada." };
 }

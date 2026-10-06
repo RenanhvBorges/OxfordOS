@@ -194,9 +194,11 @@ export const ROLES: RoleDef[] = [
     key: "gestor_trafego",
     name: "Gestor de Tráfego",
     sector: "operacoes",
-    description: "Executa e gerencia campanhas dos próprios clientes.",
+    description:
+      "Executa e gerencia campanhas. Só enxerga os clientes em que está elencado (equipe do cliente).",
     permissions: [
       "tarefas.ver_area",
+      "clientes.ver",
       "entregaveis.criar",
       "performance.ver_cliente",
     ],

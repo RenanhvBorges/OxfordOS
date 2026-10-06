@@ -24,9 +24,8 @@ export default async function InternoLayout({
   after(materializeRecurrencesIfDue);
 
   const items: NavItem[] = [
-    { href: "/", label: "Minhas Tarefas" },
+    { href: "/", label: "Tarefas" },
     { href: "/filas", label: "Filas por área" },
-    { href: "/cronograma", label: "Cronograma" },
   ];
   if (
     user.isAdmin ||

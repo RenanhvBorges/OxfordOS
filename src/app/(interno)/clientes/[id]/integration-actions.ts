@@ -5,6 +5,7 @@ import { db } from "@/db";
 import { clientIntegrations, AD_PLATFORM, type AdPlatform } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 import { getCurrentUser, can } from "@/lib/session";
+import { canAccessClient } from "@/lib/scope";
 import { encrypt } from "@/lib/crypto";
 import { syncIntegration, clearSnapshots } from "@/lib/metrics-service";
 import { resolveOxfordCredential } from "@/lib/ads/credentials";
@@ -23,6 +24,9 @@ export async function saveIntegrationAction(
   if (!user) return { ok: false, error: "Não autenticado." };
   if (!(can(user, "clientes.gerenciar_integracoes") || user.isAdmin)) {
     return { ok: false, error: "Sem permissão para gerenciar integrações." };
+  }
+  if (!(await canAccessClient(user, clientId))) {
+    return { ok: false, error: "Você não tem acesso a este cliente." };
   }
 
   const platform = String(formData.get("platform") ?? "") as AdPlatform;
@@ -102,6 +106,9 @@ export async function syncIntegrationAction(
   if (!(can(user, "clientes.gerenciar_integracoes") || user.isAdmin)) {
     return { ok: false, error: "Sem permissão." };
   }
+  if (!(await canAccessClient(user, clientId))) {
+    return { ok: false, error: "Você não tem acesso a este cliente." };
+  }
   const res = await syncIntegration(integrationId);
   revalidatePath(`/clientes/${clientId}`);
   if (!res.ok) return { ok: false, error: res.error ?? "Sync sem dados." };
@@ -117,7 +124,12 @@ export async function removeIntegrationAction(
   if (!(can(user, "clientes.gerenciar_integracoes") || user.isAdmin)) {
     return { ok: false, error: "Sem permissão." };
   }
-  await db.delete(clientIntegrations).where(eq(clientIntegrations.id, integrationId));
+  if (!(await canAccessClient(user, clientId))) {
+    return { ok: false, error: "Você não tem acesso a este cliente." };
+  }
+  await db
+    .delete(clientIntegrations)
+    .where(and(eq(clientIntegrations.id, integrationId), eq(clientIntegrations.clientId, clientId)));
   revalidatePath(`/clientes/${clientId}`);
   return { ok: true, message: "Integração removida." };
 }

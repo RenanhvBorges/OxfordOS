@@ -64,6 +64,13 @@
       "when": 1790973069781,
       "tag": "0008_recurrence_unique",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1791252273344,
+      "tag": "0009_client_members",
+      "breakpoints": true
     }
   ]
 }

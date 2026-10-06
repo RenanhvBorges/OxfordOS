@@ -9,7 +9,7 @@ import { tasks, users } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { getCurrentUser, can } from "@/lib/session";
 import { parseLocalInput } from "@/lib/dates";
-import { canMutateTask, canReassignTask, canDeleteTask } from "@/lib/scope";
+import { canMutateTask, canReassignTask, canDeleteTask, canAccessClient } from "@/lib/scope";
 import {
   createTask,
   updateTask,
@@ -92,6 +92,10 @@ export async function createTaskAction(
     if (!formData.get("area")) input.area = parent.area;
   }
 
+  if (input.clientId && !(await canAccessClient(user, input.clientId))) {
+    return { ok: false, error: "Você não tem acesso a este cliente." };
+  }
+
   // Atribuir a outro exige permissão específica (a menos que seja para si).
   const assignee = input.assigneeId ?? user.id;
   if (assignee !== user.id && !user.isAdmin && !can(user, "tarefas.criar_para_outros")) {
@@ -124,6 +128,14 @@ export async function updateTaskAction(
   if (!input.title) return { ok: false, error: "O título (What) é obrigatório." };
   if (input.startDate && input.dueDate && input.startDate > input.dueDate) {
     return { ok: false, error: "O início não pode ser depois do prazo." };
+  }
+
+  if (
+    input.clientId &&
+    input.clientId !== task.clientId &&
+    !(await canAccessClient(user, input.clientId))
+  ) {
+    return { ok: false, error: "Você não tem acesso a este cliente." };
   }
 
   // Responsável: campo ausente (sem permissão de reatribuir) = mantém.

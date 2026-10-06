@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { getCurrentUser, can } from "@/lib/session";
-import { listClients, listActiveUsers } from "@/lib/queries";
+import { listActiveUsers } from "@/lib/queries";
+import { listVisibleClients } from "@/lib/scope";
 import { TaskForm } from "@/components/task-form";
 
 export default async function NovaTarefaPage({
@@ -14,7 +15,7 @@ export default async function NovaTarefaPage({
 
   const { clientId, area } = await searchParams;
   const [clients, users] = await Promise.all([
-    listClients(),
+    listVisibleClients(user),
     listActiveUsers(),
   ]);
 
