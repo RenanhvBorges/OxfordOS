@@ -80,8 +80,9 @@ export function PortalContacts({
         )}
       </div>
       <p className="mb-3 text-xs text-ink-400">
-        Quem acessa o portal para aprovar entregas. Login sem senha: gere o
-        link e compartilhe manualmente (WhatsApp etc.) — o app não envia nada.
+        Quem acessa o portal. Login sem senha: o link de acesso é permanente
+        (não expira) — copie e compartilhe manualmente (WhatsApp etc.); o app
+        não envia nada. Se o link vazar, use Revogar acesso e gere outro.
       </p>
 
       {contacts.length > 0 && (
@@ -105,7 +106,7 @@ export function PortalContacts({
                       variant="ghost"
                       onClick={() => copyAccessLink(c.id)}
                       disabled={pending}
-                      title="Gera um novo link e copia para a área de transferência"
+                      title="Copia o link de acesso permanente do contato"
                     >
                       Copiar link de acesso
                     </Button>
@@ -115,7 +116,7 @@ export function PortalContacts({
                     variant="ghost"
                     onClick={() => run(() => revokeClientContactAccessAction(c.id, clientId))}
                     disabled={pending}
-                    title="Apaga os links não usados e encerra as sessões abertas"
+                    title="Invalida o link atual e encerra as sessões abertas"
                   >
                     Revogar acesso
                   </Button>

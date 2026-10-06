@@ -6,6 +6,9 @@ import { getCurrentUser } from "@/lib/session";
 import { isHead } from "@/lib/org";
 import { SideNav, type NavItem } from "@/components/nav";
 import { LogoutButton } from "@/components/logout-button";
+import { NotificationPoller } from "@/components/notification-poller";
+import { unreadCount } from "@/lib/notification-service";
+import { openTicketCountForUser, processSlaRemindersIfDue } from "@/lib/ticket-service";
 import { Badge } from "@/components/ui";
 
 export default async function InternoLayout({
@@ -22,11 +25,24 @@ export default async function InternoLayout({
   // Tarefas recorrentes: gera as ocorrências pendentes em segundo plano,
   // depois de responder (no máximo a cada 30 min).
   after(materializeRecurrencesIfDue);
+  // Avisos de prazo dos chamados (no máx. 1x por minuto).
+  after(processSlaRemindersIfDue);
+
+  const canSeeTickets =
+    user.isAdmin || user.permissions.has("clientes.ver") || isHead(user.roleKeys);
+  const [unread, openTickets] = await Promise.all([
+    unreadCount(user.id),
+    canSeeTickets ? openTicketCountForUser(user) : Promise.resolve(0),
+  ]);
 
   const items: NavItem[] = [
     { href: "/", label: "Tarefas" },
     { href: "/filas", label: "Filas por área" },
   ];
+  if (canSeeTickets) {
+    items.push({ href: "/chamados", label: "Chamados", badge: openTickets });
+  }
+  items.push({ href: "/notificacoes", label: "Notificações", badge: unread });
   if (
     user.isAdmin ||
     user.permissions.has("gestao.ver_empresa") ||
@@ -92,6 +108,7 @@ export default async function InternoLayout({
       <main className="flex-1 overflow-auto bg-paper">
         <div className="mx-auto max-w-5xl p-8 md:p-10">{children}</div>
       </main>
+      <NotificationPoller initialUnread={unread} />
     </div>
   );
 }

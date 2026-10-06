@@ -18,7 +18,7 @@ import {
   type ClientDeletionSummary,
 } from "@/lib/client-service";
 import { sanitizeKpiKeys, sanitizeCharts, MAX_KPIS, MAX_CHARTS } from "@/lib/ads/kpis";
-import { generateClientMagicLink } from "@/lib/client-auth";
+import { generateClientAccessLink } from "@/lib/client-auth";
 import { eq, and, isNull, count } from "drizzle-orm";
 
 export type ClientActionResult = {
@@ -135,13 +135,14 @@ export async function generatePortalAccessLinkAction(
     .where(and(eq(clientUsers.id, clientUserId), eq(clientUsers.clientId, clientId)))
     .limit(1);
   if (!contact) return { ok: false, error: "Contato não encontrado neste cliente." };
-  const res = await generateClientMagicLink(clientUserId);
+  const res = await generateClientAccessLink(clientUserId);
   if (!res.ok) return { ok: false, error: res.error };
   revalidatePath(`/clientes/${clientId}`);
   return {
     ok: true,
     url: res.url,
-    message: `Link gerado (válido por ${res.expiresInMin} min). Copiado — compartilhe com o contato.`,
+    message:
+      "Link de acesso permanente copiado (não expira). Compartilhe só com o contato — para invalidar, use Revogar acesso.",
   };
 }
 
@@ -156,8 +157,9 @@ async function getOwnContact(contactId: string, clientId: string) {
 }
 
 /**
- * Revoga o acesso ao portal: apaga os links ainda não usados (inclusive os
- * copiados e não enviados) e encerra as sessões abertas do contato.
+ * Revoga o acesso ao portal: invalida o link permanente (o próximo link
+ * gerado será outro), apaga links temporários antigos e encerra as sessões
+ * abertas do contato.
  */
 export async function revokeClientContactAccessAction(
   contactId: string,
@@ -170,9 +172,16 @@ export async function revokeClientContactAccessAction(
   await db
     .delete(clientMagicLinks)
     .where(and(eq(clientMagicLinks.clientUserId, contactId), isNull(clientMagicLinks.usedAt)));
+  await db
+    .update(clientUsers)
+    .set({ accessTokenHash: null, accessTokenCipher: null })
+    .where(eq(clientUsers.id, contactId));
   await db.delete(clientSessions).where(eq(clientSessions.clientUserId, contactId));
   revalidatePath(`/clientes/${clientId}`);
-  return { ok: true, message: "Acesso revogado: links e sessões do contato foram encerrados." };
+  return {
+    ok: true,
+    message: "Acesso revogado: o link anterior parou de funcionar e as sessões foram encerradas. Gere um novo link quando quiser.",
+  };
 }
 
 export async function setClientContactActiveAction(

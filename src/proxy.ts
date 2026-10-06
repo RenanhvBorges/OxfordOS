@@ -11,7 +11,8 @@ import { CLIENT_COOKIE } from "@/lib/client-cookie";
  * Components/actions. Aqui só redirecionamos visitantes não autenticados,
  * mantendo os dois mundos estritamente separados.
  */
-const INTERNAL_PUBLIC = ["/login", "/convite"];
+// /api/cron valida o próprio segredo (Bearer CRON_SECRET), sem cookie de sessão.
+const INTERNAL_PUBLIC = ["/login", "/convite", "/api/cron"];
 const PORTAL_PUBLIC = ["/portal/login", "/portal/entrar"];
 
 export function proxy(request: NextRequest) {

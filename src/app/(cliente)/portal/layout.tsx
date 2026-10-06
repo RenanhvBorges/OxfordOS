@@ -39,6 +39,7 @@ export default async function PortalLayout({
           <nav className="mx-auto flex max-w-4xl gap-1 px-6">
             <PortalTab href="/portal" label="Aprovações" />
             <PortalTab href="/portal/desempenho" label="Desempenho" />
+            <PortalTab href="/portal/chamados" label="Chamados" />
             <PortalTab href="/portal/historico" label="Histórico" />
           </nav>
         )}
