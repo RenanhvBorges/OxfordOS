@@ -157,6 +157,33 @@ Acesse http://localhost:3000 e entre com o admin criado no passo 4.
 | `npm run db:demo` | Semeia dados de demonstração (usuários, cliente, tarefas) |
 | `npm run ads:sync` | Coleta métricas de todas as integrações (equivale ao botão "Sincronizar todos") |
 
+## Chamados do portal e avisos
+
+O cliente abre **chamados** em `/portal/chamados` (assunto, tipo e descrição) e
+acompanha a conversa. Cada chamado cai para o **PM do cliente** (sem PM, para os
+administradores) em `/chamados`, com **prazo de 24 horas úteis** para responder.
+
+- **Horas úteis:** segunda a sexta, 9h–18h (Brasília); fora disso o relógio
+  para. Feriados não são considerados (ajuste em `src/lib/business-hours.ts`).
+- **Avisos ao PM** (sino em *Notificações*, contador no menu e aviso na tela):
+  chamado novo, nova mensagem do cliente e prazo — faltando **12h**, **3h** e
+  **15min** úteis e quando o **prazo encerra**.
+- Se o cliente responde depois de uma resposta, o chamado reabre com novo prazo
+  de 24h úteis. Só o PM do cliente (ou administrador/COO) responde e encerra.
+- **Quando os avisos saem:** a cada minuto enquanto alguém estiver com o
+  OxfordOS aberto. Para sair também com o sistema fechado, configure na Vercel
+  `CRON_SECRET` (um texto aleatório longo) e, no GitHub (*Settings → Secrets*),
+  `APP_URL` e `CRON_SECRET` — o workflow `avisos-chamados.yml` chama
+  `/api/cron/sla` a cada 5 minutos (o GitHub pode atrasar alguns minutos).
+
+## Link de acesso ao portal (permanente)
+
+O link de acesso de cada contato (*Cliente → Contatos do portal → Copiar link de
+acesso*) **não expira** e pode ser aberto quantas vezes for preciso. Quem tem o
+link entra no portal daquele cliente: compartilhe só com o contato. Se vazar, use
+**Revogar acesso** — o link antigo para de funcionar e o próximo gerado é outro.
+Desativar ou excluir o contato também bloqueia o link.
+
 ## Acesso por cliente
 
 - **PM** e **Gestor de Tráfego** só enxergam os clientes em que estão
