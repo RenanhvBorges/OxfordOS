@@ -11,7 +11,7 @@ import {
 } from "@/db/schema";
 import { eq, and, gt, isNull } from "drizzle-orm";
 import { CLIENT_COOKIE } from "./client-cookie";
-import { getAppUrl } from "./app-url";
+import { getRequestOrigin } from "./request-origin";
 
 /**
  * Autenticação do Modo Cliente — isolada da autenticação de colaboradores
@@ -57,7 +57,8 @@ export async function generateClientMagicLink(clientUserId: string) {
     expiresAt: new Date(Date.now() + MAGIC_TTL_MIN * 60 * 1000),
   });
 
-  const url = `${getAppUrl()}/portal/entrar/${token}`;
+  // Domínio que o colaborador está usando agora (não uma URL fixa que envelhece).
+  const url = `${await getRequestOrigin()}/portal/entrar/${token}`;
   return { ok: true as const, url, expiresInMin: MAGIC_TTL_MIN };
 }
 
