@@ -113,6 +113,11 @@ function listTasks(base: SQL, filters?: TaskFilters) {
     .orderBy(sql`${tasks.dueDate} asc nulls last`, desc(tasks.createdAt));
 }
 
+/** Tarefas dentro do escopo de visibilidade do usuário (`undefined` = tudo). */
+export async function listScopedTasks(scope: SQL | undefined, filters?: TaskFilters) {
+  return listTasks(scope ?? sql`true`, filters);
+}
+
 /** Tarefas do usuário (dashboard universal). Só tarefas de topo (sem subtarefas). */
 export async function listMyTasks(userId: string, filters?: TaskFilters) {
   return listTasks(eq(tasks.assigneeId, userId), filters);
@@ -124,8 +129,12 @@ export async function listTasksByClient(clientId: string, filters?: TaskFilters)
 }
 
 /** Fila de uma área (visão do operador/Head). */
-export async function listTasksByArea(area: string, filters?: TaskFilters) {
-  return listTasks(eq(tasks.area, area), filters);
+export async function listTasksByArea(
+  area: string,
+  filters?: TaskFilters,
+  scope?: SQL,
+) {
+  return listTasks(and(eq(tasks.area, area), scope)!, filters);
 }
 
 /**
@@ -165,11 +174,11 @@ export async function listTasksForGantt(
 }
 
 /** Contagem de tarefas abertas por área, para o índice de filas. */
-export async function areaOpenCounts() {
+export async function areaOpenCounts(scope?: SQL) {
   const rows = await db
     .select({ area: tasks.area, count: sql<number>`count(*)::int` })
     .from(tasks)
-    .where(and(isNull(tasks.parentTaskId), inArray(tasks.status, [
+    .where(and(scope, isNull(tasks.parentTaskId), inArray(tasks.status, [
       "a_fazer",
       "em_execucao",
       "em_aprovacao_cliente",

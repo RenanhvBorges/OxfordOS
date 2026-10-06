@@ -7,13 +7,14 @@ import {
   canMutateTask,
   canReassignTask,
   canDeleteTask,
+  visibleClientIdsFor,
 } from "@/lib/scope";
 import { listSosForTask } from "@/lib/head-service";
 import { listDeliverablesForTask } from "@/lib/deliverable-service";
 import { db } from "@/db";
 import { deliverableLinks } from "@/db/schema";
 import { inArray } from "drizzle-orm";
-import { listClients, listActiveUsers } from "@/lib/queries";
+import { listActiveUsers, listClients } from "@/lib/queries";
 import { Badge } from "@/components/ui";
 import { toLocalInput, TZ } from "@/lib/dates";
 import { STATUS_META, AREA_META, RECURRENCE_META, isOverdue } from "@/lib/tasks";
@@ -47,12 +48,18 @@ export default async function TaskPage({
     canDeleteTask(user, full),
   ]);
 
-  const [clients, users, sos, deliverables] = await Promise.all([
+  const [allClients, visibleIds, users, sos, deliverables] = await Promise.all([
     listClients(),
+    visibleClientIdsFor(user),
     listActiveUsers(),
     listSosForTask(id),
     listDeliverablesForTask(id),
   ]);
+
+  // Seletor de cliente: só os visíveis (+ o cliente atual da tarefa).
+  const clients = allClients.filter(
+    (c) => visibleIds === "all" || visibleIds.includes(c.id) || c.id === full.clientId,
+  );
 
   // Links dos entregáveis (para exibir na tarefa).
   const delivIds = deliverables.map((d) => d.id);
@@ -139,7 +146,7 @@ export default async function TaskPage({
     <div className="space-y-6">
       <div>
         <Link href="/" className="text-sm text-brand-600 hover:underline">
-          ← Minhas Tarefas
+          ← Tarefas
         </Link>
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <h1 className="font-display text-3xl text-ink-950">{full.title}</h1>

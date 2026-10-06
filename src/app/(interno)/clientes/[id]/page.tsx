@@ -9,13 +9,14 @@ import { listTasksByClient } from "@/lib/task-service";
 import { getClientIntegrations, buildPerformanceBlocks } from "@/lib/metrics-service";
 import { PortalContacts } from "./portal-contacts";
 import { IntegrationsPanel } from "./integrations-panel";
+import { TeamPanel } from "./team-panel";
 import { PerformanceDashboard } from "@/components/performance-dashboard";
 import { DashboardSettings } from "./dashboard-settings";
 import { resolveDashboardConfig } from "@/lib/ads/kpis";
 import { TaskCard, type TaskCardData } from "@/components/task-card";
 import { Button, Card, Badge } from "@/components/ui";
 import { AREA_META } from "@/lib/tasks";
-import { listActiveUsers } from "@/lib/queries";
+import { listActiveUsers, listClientMembers, listTrafficManagers } from "@/lib/queries";
 import { parseTaskFilters, hasActiveFilters } from "@/lib/task-filters";
 import { TaskFilterBar } from "@/components/task-filter-bar";
 import type { TaskArea } from "@/db/schema";
@@ -50,9 +51,12 @@ export default async function ClientProjectPage({
   if (!client) notFound();
 
   const filters = parseTaskFilters(await searchParams);
-  const [taskRows, activeUsers] = await Promise.all([
+  const canEditClient = can(user, "clientes.editar");
+  const [taskRows, activeUsers, members, trafficManagers] = await Promise.all([
     listTasksByClient(id, filters),
     listActiveUsers(),
+    listClientMembers(id),
+    canEditClient ? listTrafficManagers() : Promise.resolve([]),
   ]);
   const tasks = taskRows as unknown as TaskCardData[];
 
@@ -186,6 +190,14 @@ export default async function ClientProjectPage({
           canManage={canManageIntegrations}
         />
       )}
+
+      <TeamPanel
+        clientId={client.id}
+        pmName={client.pmName}
+        members={members}
+        candidates={trafficManagers}
+        canManage={canEditClient}
+      />
 
       <PortalContacts
         clientId={client.id}

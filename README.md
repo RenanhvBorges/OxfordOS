@@ -111,8 +111,10 @@ rode `npm run db:seed`. CEO e COO seguem ativos (são os administradores).
 
 ## Ambientes
 
-- **Modo Interno** (`/`, `/tarefas`, `/clientes`, `/filas`, `/cronograma`,
-  `/head`, `/gestao`, `/admin`): colaboradores, login por e-mail/senha.
+- **Modo Interno** (`/`, `/tarefas`, `/clientes`, `/filas`, `/head`,
+  `/gestao`, `/admin`): colaboradores, login por e-mail/senha. A tela
+  **Tarefas** (`/`) reúne a lista e o cronograma (Gantt) como duas visões do
+  mesmo conjunto (`/cronograma` redireciona para `/?visao=cronograma`).
 - **Modo Cliente** (`/portal`): clientes, login por magic link. Isolado do
   Modo Interno (sessão e proxy próprios).
 
@@ -154,6 +156,15 @@ Acesse http://localhost:3000 e entre com o admin criado no passo 4.
 | `npm run tasks:recurrence` | Gera ocorrências de tarefas recorrentes (o app já faz isso sozinho) |
 | `npm run db:demo` | Semeia dados de demonstração (usuários, cliente, tarefas) |
 | `npm run ads:sync` | Coleta métricas de todas as integrações (equivale ao botão "Sincronizar todos") |
+
+## Acesso por cliente
+
+- **PM** e **Gestor de Tráfego** só enxergam os clientes em que estão
+  elencados: o PM responsável do cliente, ou os Gestores listados em
+  *Clientes → cliente → Equipe do cliente* (tabela `client_members`). Isso vale
+  para tarefas, cronograma, filas, performance e integrações.
+- **Head**, **CEO** e **COO** (e Admin) veem todos os clientes.
+- Os demais cargos mantêm o escopo anterior (fila da área / tarefas próprias).
 
 ## Convites e acesso — sem e-mail
 
