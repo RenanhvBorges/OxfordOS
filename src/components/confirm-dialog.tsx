@@ -14,7 +14,9 @@ export function ConfirmDialog({
   confirmLabel,
   confirmVariant = "primary",
   pending = false,
+  pendingLabel = "Registrando…",
   confirmDisabled = false,
+  hideConfirm = false,
   onConfirm,
   onCancel,
 }: {
@@ -24,8 +26,11 @@ export function ConfirmDialog({
   confirmLabel: string;
   confirmVariant?: "primary" | "danger" | "accent";
   pending?: boolean;
+  pendingLabel?: string;
   /** Ex: motivo obrigatório ainda não preenchido. */
   confirmDisabled?: boolean;
+  /** Ação indisponível: mostra só "Voltar". */
+  hideConfirm?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -58,13 +63,15 @@ export function ConfirmDialog({
           <Button variant="ghost" onClick={onCancel} disabled={pending}>
             Voltar
           </Button>
-          <Button
-            variant={confirmVariant}
-            onClick={onConfirm}
-            disabled={pending || confirmDisabled}
-          >
-            {pending ? "Registrando…" : confirmLabel}
-          </Button>
+          {!hideConfirm && (
+            <Button
+              variant={confirmVariant}
+              onClick={onConfirm}
+              disabled={pending || confirmDisabled}
+            >
+              {pending ? pendingLabel : confirmLabel}
+            </Button>
+          )}
         </div>
       </div>
     </dialog>

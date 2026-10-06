@@ -1,5 +1,12 @@
-import type { AdsProvider, FetchParams, CampaignMetrics, AdAccount, Period } from "./types";
-import { sumCampaigns, AdsApiError } from "./types";
+import type {
+  AdsProvider,
+  FetchParams,
+  CampaignMetrics,
+  AdAccount,
+  Period,
+  DailyPoint,
+} from "./types";
+import { sumCampaigns, fillDailyGaps, AdsApiError } from "./types";
 
 /**
  * Google Ads API — métricas por campanha via GAQL (searchStream), leitura.
@@ -88,6 +95,16 @@ const DURING: Record<Period, string> = {
   last_month: "LAST_MONTH",
 };
 
+/** Cláusula de data do GAQL: período pré-definido ou intervalo personalizado. */
+function dateClause(period: FetchParams["period"]): string {
+  if (typeof period === "string") return `segments.date DURING ${DURING[period]}`;
+  // Datas entram direto no GAQL: só aceita o formato exato yyyy-MM-dd.
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(period.since) || !/^\d{4}-\d{2}-\d{2}$/.test(period.until)) {
+    throw new AdsApiError("Intervalo de datas inválido.");
+  }
+  return `segments.date BETWEEN '${period.since}' AND '${period.until}'`;
+}
+
 interface GoogleErrorDetail {
   errors?: { errorCode?: Record<string, string>; message?: string }[];
 }
@@ -125,6 +142,7 @@ interface GoogleRow {
     manager?: boolean;
   };
   campaign?: { id?: string; name?: string };
+  segments?: { date?: string };
   metrics?: {
     costMicros?: string;
     impressions?: string;
@@ -182,7 +200,7 @@ export const googleAdsProvider: AdsProvider = {
               metrics.cost_micros, metrics.impressions, metrics.clicks,
               metrics.conversions, metrics.conversions_value
        FROM campaign
-       WHERE segments.date DURING ${DURING[period]}`,
+       WHERE ${dateClause(period)}`,
       accessToken,
       cred.loginCustomerId,
     );
@@ -211,7 +229,38 @@ export const googleAdsProvider: AdsProvider = {
       // Campanhas sem nenhuma entrega no período só poluem a tabela.
       .filter((c) => c.spend > 0 || c.impressions > 0 || c.conversions > 0);
 
-    return { ...sumCampaigns(campaigns, currency), source: "live" };
+    // Série diária do mesmo período (base dos gráficos). Falha aqui não
+    // derruba a coleta: os totais e as campanhas continuam valendo.
+    let daily: DailyPoint[] | undefined;
+    let dailyError: string | undefined;
+    try {
+      const dayRows = await search(
+        customerId,
+        `SELECT segments.date, metrics.cost_micros, metrics.impressions,
+                metrics.clicks, metrics.conversions, metrics.conversions_value
+         FROM customer
+         WHERE ${dateClause(period)}
+         ORDER BY segments.date`,
+        accessToken,
+        cred.loginCustomerId,
+      );
+      daily = fillDailyGaps(
+        dayRows
+          .filter((r) => r.segments?.date)
+          .map((r) => ({
+            date: r.segments!.date!,
+            spend: Number(r.metrics?.costMicros || 0) / 1_000_000,
+            impressions: Number(r.metrics?.impressions || 0),
+            clicks: Number(r.metrics?.clicks || 0),
+            conversions: Number(r.metrics?.conversions || 0),
+            revenue: Number(r.metrics?.conversionsValue || 0),
+          })),
+      );
+    } catch (err) {
+      dailyError = err instanceof Error ? err.message : String(err);
+    }
+
+    return { ...sumCampaigns(campaigns, currency), daily, dailyError, source: "live" };
   },
 };
 

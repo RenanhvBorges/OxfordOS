@@ -136,6 +136,9 @@ export const roles = pgTable("roles", {
   sector: text("sector").notNull(),
   // Cargos de sistema não podem ser removidos pelo Admin (só ter permissões ajustadas).
   isSystem: boolean("is_system").notNull().default(true),
+  // Cargo desativado não concede acesso e some das telas de Admin (foco em
+  // Operações: cargos de outros setores ficam desativados por enquanto).
+  isActive: boolean("is_active").notNull().default(true),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -184,6 +187,13 @@ export const rolePermissions = pgTable(
 // Clientes (1 cliente = 1 projeto — decisão D6/D7)
 // ---------------------------------------------------------------------------
 
+/** Personalização do dashboard interno do cliente (chaves de lib/ads/kpis). */
+export interface DashboardConfig {
+  kpis?: string[];
+  // Cada gráfico: { kpi, type, scope, by } (formato antigo: só a chave do KPI).
+  charts?: unknown[];
+}
+
 export const clients = pgTable(
   "clients",
   {
@@ -197,6 +207,9 @@ export const clients = pgTable(
     // PM responsável pela conta.
     pmId: uuid("pm_id").references(() => users.id, { onDelete: "set null" }),
     isActive: boolean("is_active").notNull().default(true),
+    // KPIs e gráficos do dashboard INTERNO (definidos pelo PM). Nulo = padrão.
+    // O portal do cliente nunca usa isto: PM e cliente veem os mesmos números.
+    dashboardConfig: jsonb("dashboard_config").$type<DashboardConfig | null>(),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
@@ -584,7 +597,12 @@ export const clientIntegrations = pgTable(
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
   (t) => [
-    uniqueIndex("client_integration_uniq").on(t.clientId, t.platform),
+    // Um cliente pode ter várias contas da mesma plataforma (uma por ID).
+    uniqueIndex("client_integration_uniq").on(
+      t.clientId,
+      t.platform,
+      t.externalAccountId,
+    ),
     index("client_integrations_client_idx").on(t.clientId),
   ],
 );
@@ -620,6 +638,11 @@ export const metricSnapshots = pgTable(
       .notNull()
       .references(() => clients.id, { onDelete: "cascade" }),
     platform: text("platform").notNull(),
+    // Conta de anúncios de origem (null = snapshots antigos, anteriores às
+    // múltiplas contas por plataforma).
+    integrationId: uuid("integration_id").references(() => clientIntegrations.id, {
+      onDelete: "cascade",
+    }),
     // Período coberto (ex: "last_30d", "last_7d").
     period: text("period").notNull(),
     payload: jsonb("payload").notNull(),
@@ -627,6 +650,7 @@ export const metricSnapshots = pgTable(
   },
   (t) => [
     index("metric_snapshots_lookup_idx").on(t.clientId, t.platform, t.period),
+    index("metric_snapshots_integration_idx").on(t.integrationId, t.period),
     index("metric_snapshots_collected_idx").on(t.collectedAt),
   ],
 );

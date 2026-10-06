@@ -1,13 +1,26 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState, useTransition, type ReactNode } from "react";
 import { Card } from "@/components/ui";
+import { PlatformLogo } from "@/components/platform-logo";
+import { KpiChartCard } from "@/components/kpi-chart";
+import {
+  DEFAULT_KPIS,
+  KPI_BY_KEY,
+  kpiValue,
+  type ChartSpec,
+  type KpiDef,
+  type KpiKey,
+} from "@/lib/ads/kpis";
+import { combineBlocks, type BlockLike } from "@/lib/ads/combine";
 import {
   computeKpis,
   PERIODS,
   PERIOD_LABEL,
+  validateRange,
+  type DateRange,
   type MetricsPayload,
-  type Period,
+  type PeriodKey,
 } from "@/lib/ads/types";
 import {
   fmtCurrency,
@@ -17,29 +30,82 @@ import {
   fmtRelative,
 } from "@/lib/format";
 
-export interface PlatformBlock {
-  platform: "meta_ads" | "google_ads";
-  label: string;
-  collectedAt: string | null;
-  error: string | null;
-  periods: Partial<Record<Period, MetricsPayload>>;
-}
+export type PlatformBlock = BlockLike;
 
-const PERIOD_TABS: { key: Period; label: string }[] = PERIODS.map((key) => ({
+const PERIOD_TABS: { key: PeriodKey; label: string }[] = PERIODS.map((key) => ({
   key,
   label: PERIOD_LABEL[key],
 }));
 
+export type CustomRangeLoader = (
+  range: DateRange,
+) => Promise<{ ok: boolean; error?: string; blocks?: PlatformBlock[] }>;
+
+const fmtDayBR = (d: string) => d.split("-").reverse().join("/");
+
+/** Hoje no fuso de Brasília (yyyy-MM-dd), para limitar o seletor de datas. */
+function todayBR(): string {
+  return new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
+}
+
 export function PerformanceDashboard({
   blocks,
   audience = "interno",
+  kpis,
+  charts,
+  loadCustom,
 }: {
   blocks: PlatformBlock[];
   /** No portal o cliente não vê o detalhe técnico de falhas de coleta. */
   audience?: "interno" | "cliente";
+  /** KPIs definidos pelo PM. Ausente = conjunto padrão. */
+  kpis?: KpiKey[];
+  /** Gráficos configurados (só no painel interno). Ausente = sem gráficos. */
+  charts?: ChartSpec[];
+  /** Busca um intervalo de datas personalizado. Ausente = só períodos padrão. */
+  loadCustom?: CustomRangeLoader;
 }) {
-  const [platformIdx, setPlatformIdx] = useState(0);
-  const [period, setPeriod] = useState<Period>("last_30d");
+  const [tabKey, setTabKey] = useState<string | null>(null);
+  const [period, setPeriod] = useState<PeriodKey>("last_30d");
+
+  // Intervalo personalizado: buscado direto nas APIs ao aplicar.
+  const [range, setRange] = useState<DateRange>(() => {
+    const until = todayBR();
+    return { since: new Date(Date.parse(`${until}T12:00:00Z`) - 29 * 86_400_000).toISOString().slice(0, 10), until };
+  });
+  const [customBlocks, setCustomBlocks] = useState<PlatformBlock[] | null>(null);
+  const [appliedRange, setAppliedRange] = useState<DateRange | null>(null);
+  const [customError, setCustomError] = useState<string | null>(null);
+  const [loading, startLoading] = useTransition();
+
+  function applyCustom() {
+    if (!loadCustom) return;
+    const invalid = validateRange(range, todayBR());
+    if (invalid) {
+      setCustomError(invalid);
+      return;
+    }
+    setCustomError(null);
+    startLoading(async () => {
+      const res = await loadCustom(range);
+      if (!res.ok || !res.blocks) {
+        setCustomError(res.error ?? "Não foi possível carregar o período.");
+        return;
+      }
+      setCustomBlocks(res.blocks);
+      setAppliedRange(range);
+      setPeriod("custom");
+    });
+  }
+
+  // Blocos da visão ativa: os coletados, ou os do intervalo personalizado.
+  const activeBlocks = useMemo(
+    () => (period === "custom" ? (customBlocks ?? []) : blocks),
+    [period, customBlocks, blocks],
+  );
+  // Aba "Geral" (todas as plataformas somadas), igual para PM e cliente.
+  const combined = useMemo(() => combineBlocks(activeBlocks), [activeBlocks]);
+  const tabs = combined ? [combined, ...activeBlocks] : activeBlocks;
 
   if (blocks.length === 0) {
     return (
@@ -51,25 +117,57 @@ export function PerformanceDashboard({
     );
   }
 
-  const block = blocks[Math.min(platformIdx, blocks.length - 1)];
+  const block = tabs.find((t) => t.platform === tabKey) ?? tabs[0];
   const payload = block.periods[period];
+
+  const chartsNode =
+    charts && charts.length > 0 ? (
+      <section className="space-y-2">
+        <p className="text-xs text-ink-500">
+          Cada gráfico tem a sua visão (geral, plataforma ou comparação) e o seu
+          KPI — dá para trocar na hora. O período segue o filtro acima.
+        </p>
+        <div className="grid gap-3 lg:grid-cols-2">
+          {charts.map((spec, i) => (
+            <KpiChartCard
+              key={`${i}-${JSON.stringify(spec)}`}
+              blocks={activeBlocks}
+              period={period}
+              initial={spec}
+              audience={audience}
+            />
+          ))}
+        </div>
+      </section>
+    ) : null;
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         {/* Plataformas */}
-        <div className="flex gap-1">
-          {blocks.map((b, i) => (
+        <div className="flex flex-wrap gap-1">
+          {tabs.map((b) => (
             <button
               key={b.platform}
-              onClick={() => setPlatformIdx(i)}
+              onClick={() => setTabKey(b.platform)}
               className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
-                i === platformIdx
+                b.platform === block.platform
                   ? "bg-brand-50 text-brand-700"
                   : "text-ink-500 hover:bg-ink-100"
               }`}
             >
-              {b.label}
+              <span className="flex items-center gap-2">
+                {b.platform === "geral" ? (
+                  <span className="flex items-center gap-1">
+                    {activeBlocks.map((x) => (
+                      <PlatformLogo key={x.platform} platform={x.platform} size={14} />
+                    ))}
+                  </span>
+                ) : (
+                  <PlatformLogo platform={b.platform} size={16} />
+                )}
+                {b.label}
+              </span>
             </button>
           ))}
         </div>
@@ -88,8 +186,62 @@ export function PerformanceDashboard({
               {p.label}
             </button>
           ))}
+          {loadCustom && (
+            <button
+              onClick={() => (customBlocks ? setPeriod("custom") : undefined)}
+              disabled={!customBlocks}
+              className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
+                period === "custom"
+                  ? "bg-brand-500 text-white"
+                  : "text-ink-500 hover:bg-ink-100 disabled:opacity-60 disabled:hover:bg-transparent"
+              }`}
+              title="Escolha as datas abaixo e clique em Aplicar"
+            >
+              {appliedRange
+                ? `${fmtDayBR(appliedRange.since)} – ${fmtDayBR(appliedRange.until)}`
+                : "Personalizado"}
+            </button>
+          )}
         </div>
       </div>
+
+      {loadCustom && (
+        <div className="flex flex-wrap items-end gap-2 rounded-lg border border-ink-100 bg-white p-3">
+          <label className="text-xs text-ink-500">
+            De
+            <input
+              type="date"
+              value={range.since}
+              max={range.until}
+              onChange={(e) => setRange({ ...range, since: e.target.value })}
+              className="mt-0.5 block h-9 rounded-lg border border-ink-200 bg-white px-2.5 text-sm text-ink-800"
+            />
+          </label>
+          <label className="text-xs text-ink-500">
+            Até
+            <input
+              type="date"
+              value={range.until}
+              min={range.since}
+              max={todayBR()}
+              onChange={(e) => setRange({ ...range, until: e.target.value })}
+              className="mt-0.5 block h-9 rounded-lg border border-ink-200 bg-white px-2.5 text-sm text-ink-800"
+            />
+          </label>
+          <button
+            onClick={applyCustom}
+            disabled={loading}
+            className="h-9 rounded-lg bg-brand-500 px-3 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-60"
+          >
+            {loading ? "Buscando…" : "Aplicar"}
+          </button>
+          <p className="text-xs text-ink-400">
+            Datas personalizadas são buscadas direto nas plataformas (pode levar
+            alguns segundos).
+          </p>
+          {customError && <p className="w-full text-sm text-danger">{customError}</p>}
+        </div>
+      )}
 
       {block.error && audience === "interno" && (
         <div className="rounded-lg bg-warning-bg px-3 py-2 text-sm text-warning">
@@ -99,51 +251,81 @@ export function PerformanceDashboard({
       )}
 
       {!payload ? (
-        <Card className="p-10 text-center">
-          <p className="text-sm text-ink-500">
-            {audience === "interno"
-              ? "Sem dados coletados ainda para este período. Use “Sincronizar” nas integrações do cliente."
-              : "Os dados deste período ainda estão sendo coletados. Volte em alguns minutos."}
-          </p>
-        </Card>
+        <>
+          <Card className="p-10 text-center">
+            <p className="text-sm text-ink-500">
+              {audience === "interno"
+                ? "Sem dados coletados ainda para este período. Use “Sincronizar” nas integrações do cliente."
+                : "Os dados deste período ainda estão sendo coletados. Volte em alguns minutos."}
+            </p>
+          </Card>
+          {chartsNode}
+        </>
       ) : (
         <PayloadView
           payload={payload}
           collectedAt={block.collectedAt}
+          platform={block.platform}
+          platformLabel={block.label}
+          kpis={kpis}
+          chartsSlot={chartsNode}
         />
       )}
     </div>
   );
 }
 
+function formatKpi(def: KpiDef, v: number | null, cur: string): string {
+  if (v === null) return "—";
+  switch (def.format) {
+    case "currency":
+      return fmtCurrency(v, cur);
+    case "percent":
+      return fmtPercent(v);
+    case "ratio":
+      return `${fmtDecimal(v, 2)}x`;
+    default:
+      return fmtNumber(v);
+  }
+}
+
+const ACCENT_KPIS = new Set<string>(["spend", "roas"]);
+
 function PayloadView({
   payload,
   collectedAt,
+  platform,
+  platformLabel,
+  kpis,
+  chartsSlot,
 }: {
   payload: MetricsPayload;
   collectedAt: string | null;
+  platform: string;
+  platformLabel: string;
+  kpis?: KpiKey[];
+  chartsSlot?: ReactNode;
 }) {
   const k = computeKpis(payload.totals);
   const cur = payload.currency;
 
   const t = payload.totals;
-  const tiles = [
-    { label: "Investimento", value: fmtCurrency(k.spend, cur), accent: true },
-    { label: "Resultados", value: fmtNumber(k.conversions) },
-    { label: "Custo por resultado", value: fmtCurrency(k.cpa, cur) },
-    { label: "ROAS", value: `${fmtDecimal(k.roas, 2)}x`, accent: true },
-    { label: "Impressões", value: fmtNumber(k.impressions) },
-    { label: "Cliques", value: fmtNumber(k.clicks) },
-    { label: "CTR", value: fmtPercent(k.ctr) },
-    { label: "CPC", value: fmtCurrency(k.cpc, cur) },
-  ];
+  const tiles = (kpis ?? DEFAULT_KPIS)
+    .map((key) => KPI_BY_KEY[key])
+    .filter(Boolean)
+    .map((def) => ({
+      label: def.label,
+      value: formatKpi(def, kpiValue(def.key, t, platform), cur),
+      accent: ACCENT_KPIS.has(def.key),
+    }));
   // Detalhe do resultado (Meta): cada tipo com o seu custo unitário.
   const breakdown = [
     { label: "Leads", count: t.leads ?? 0, costLabel: "CPL" },
     { label: "Compras", count: t.purchases ?? 0, costLabel: "CPA" },
     { label: "Conversas iniciadas", count: t.messages ?? 0, costLabel: "Custo/conversa" },
   ].filter((b) => b.count > 0);
-  const showBreakdown = breakdown.length > 0;
+  // Com KPIs personalizados pelo PM o detalhe vira KPI do catálogo (sem duplicar).
+  const showBreakdown = !kpis && breakdown.length > 0;
 
   return (
     <div className="space-y-4">
@@ -182,9 +364,21 @@ function PayloadView({
         </div>
       )}
 
+      {chartsSlot}
+
       <Card className="overflow-hidden p-0">
         <div className="flex items-center justify-between border-b border-ink-100 px-5 py-3">
-          <h3 className="text-sm font-semibold text-ink-700">Por campanha</h3>
+          <h3 className="flex items-center gap-2 text-sm font-semibold text-ink-700">
+            {platform === "geral" ? (
+              <span className="flex items-center gap-1">
+                <PlatformLogo platform="meta_ads" size={14} />
+                <PlatformLogo platform="google_ads" size={14} />
+              </span>
+            ) : (
+              <PlatformLogo platform={platform} size={16} />
+            )}
+            Campanhas · {platform === "geral" ? "todas as plataformas" : platformLabel}
+          </h3>
           {collectedAt && (
             <span className="text-xs text-ink-400">
               Atualizado {fmtRelative(collectedAt)}
@@ -219,11 +413,14 @@ function PayloadView({
                   });
                   return (
                     <tr
-                      key={c.campaignId}
+                      key={`${c.platform ?? platform}-${c.campaignId || c.campaignName}`}
                       className="border-b border-ink-50 last:border-0"
                     >
                       <td className="px-5 py-2.5 font-medium text-ink-800">
-                        {c.campaignName}
+                        <span className="flex items-center gap-2">
+                          <PlatformLogo platform={c.platform ?? platform} size={14} className="shrink-0" />
+                          <span className="truncate">{c.campaignName}</span>
+                        </span>
                       </td>
                       <td className="px-3 py-2.5 text-right tabular-nums">
                         {fmtCurrency(c.spend, cur)}

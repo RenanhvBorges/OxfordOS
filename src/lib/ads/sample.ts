@@ -1,5 +1,6 @@
 import type { AdsProvider, FetchParams, CampaignMetrics } from "./types";
 import { sumCampaigns } from "./types";
+import { rangeDays, type DailyPoint, type DateRange, type Period } from "./types";
 import type { AdPlatform } from "@/db/schema";
 
 /**
@@ -31,18 +32,57 @@ const CAMPAIGN_NAMES: Record<AdPlatform, string[]> = {
   ],
 };
 
+const DAYS_BY_PERIOD: Record<Period, number> = {
+  today: 1,
+  last_7d: 7,
+  last_30d: 30,
+  this_month: 15,
+  last_month: 30,
+};
+
+/** Divide os totais em dias, com variação determinística (dados de exemplo). */
+function sampleDaily(
+  totals: { spend: number; impressions: number; clicks: number; conversions: number; revenue: number },
+  period: Period | DateRange,
+  rnd: () => number,
+): DailyPoint[] {
+  const n = typeof period === "string" ? DAYS_BY_PERIOD[period] : rangeDays(period);
+  const weights = Array.from({ length: n }, () => 0.5 + rnd());
+  const sum = weights.reduce((a, b) => a + b, 0);
+  const end = typeof period === "string" ? Date.now() : Date.parse(`${period.until}T12:00:00Z`);
+  return weights.map((w, i) => {
+    const share = w / sum;
+    const date = new Date(end - (n - 1 - i) * 86400000).toISOString().slice(0, 10);
+    return {
+      date,
+      spend: Math.round(totals.spend * share * 100) / 100,
+      impressions: Math.round(totals.impressions * share),
+      clicks: Math.round(totals.clicks * share),
+      conversions: Math.round(totals.conversions * share),
+      revenue: Math.round(totals.revenue * share * 100) / 100,
+      leads: 0,
+      purchases: 0,
+      messages: 0,
+    };
+  });
+}
+
 export function makeSampleProvider(platform: AdPlatform): AdsProvider {
   return {
     platform,
     async fetchMetrics({ externalAccountId, period }: FetchParams) {
-      const factor = {
-        today: 0.15,
-        last_7d: 1,
-        last_30d: 4.3,
-        this_month: 2,
-        last_month: 4.3,
-      }[period];
-      const rnd = seededRandom(hash(externalAccountId + platform + period));
+      const factor =
+        typeof period === "string"
+          ? {
+              today: 0.15,
+              last_7d: 1,
+              last_30d: 4.3,
+              this_month: 2,
+              last_month: 4.3,
+            }[period]
+          : rangeDays(period) / 7;
+      const periodKey = typeof period === "string" ? period : `${period.since}_${period.until}`;
+      const rnd = seededRandom(hash(externalAccountId + platform + periodKey));
       const names = CAMPAIGN_NAMES[platform];
 
       const campaigns: CampaignMetrics[] = names.map((name, i) => {
@@ -66,7 +106,12 @@ export function makeSampleProvider(platform: AdPlatform): AdsProvider {
         };
       });
 
-      return { ...sumCampaigns(campaigns, "BRL"), source: "sample" as const };
+      const result = sumCampaigns(campaigns, "BRL");
+      return {
+        ...result,
+        daily: sampleDaily(result.totals, period, rnd),
+        source: "sample" as const,
+      };
     },
   };
 }

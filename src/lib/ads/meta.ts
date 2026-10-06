@@ -1,6 +1,12 @@
 import { createHmac } from "crypto";
-import type { AdsProvider, FetchParams, CampaignMetrics, AdAccount } from "./types";
-import { sumCampaigns, AdsApiError } from "./types";
+import type {
+  AdsProvider,
+  FetchParams,
+  CampaignMetrics,
+  AdAccount,
+  DailyPoint,
+} from "./types";
+import { sumCampaigns, fillDailyGaps, AdsApiError } from "./types";
 
 /**
  * Meta Marketing API (Graph API) — insights por campanha, somente leitura.
@@ -24,6 +30,7 @@ interface MetaAction {
   value: string;
 }
 interface MetaInsightRow {
+  date_start?: string;
   campaign_id?: string;
   campaign_name?: string;
   spend?: string;
@@ -70,6 +77,23 @@ function pickAction(actions: MetaAction[] | undefined, types: string[]): number 
     if (hit) return Number(hit.value || 0);
   }
   return 0;
+}
+
+/** Métricas de uma linha de insights (campanha ou dia). */
+function rowMetrics(r: MetaInsightRow) {
+  const leads = pickAction(r.actions, LEAD_TYPES);
+  const purchases = pickAction(r.actions, PURCHASE_TYPES);
+  const messages = pickAction(r.actions, MESSAGE_TYPES);
+  return {
+    spend: Number(r.spend || 0),
+    impressions: Number(r.impressions || 0),
+    clicks: Number(r.clicks || 0),
+    conversions: leads + purchases + messages,
+    revenue: pickAction(r.action_values, PURCHASE_TYPES),
+    leads,
+    purchases,
+    messages,
+  };
 }
 
 function authParams(token: string): Record<string, string> {
@@ -128,6 +152,13 @@ export function normalizeMetaAccountId(id: string): string {
   return `act_${digits}`;
 }
 
+/** Preset da Meta ou intervalo personalizado (time_range). */
+function dateParams(period: FetchParams["period"]): Record<string, string> {
+  return typeof period === "string"
+    ? { date_preset: period }
+    : { time_range: JSON.stringify({ since: period.since, until: period.until }) };
+}
+
 export const metaAdsProvider: AdsProvider = {
   platform: "meta_ads",
   async fetchMetrics({ externalAccountId, credential, period }: FetchParams) {
@@ -142,7 +173,7 @@ export const metaAdsProvider: AdsProvider = {
       level: "campaign",
       fields:
         "campaign_id,campaign_name,spend,impressions,clicks,actions,action_values,account_currency",
-      date_preset: period,
+      ...dateParams(period),
       // Mesma janela de atribuição configurada na conta (bate com o
       // Gerenciador de Anúncios).
       use_account_attribution_setting: "true",
@@ -165,25 +196,39 @@ export const metaAdsProvider: AdsProvider = {
       currency = info.currency || "BRL";
     }
 
-    const campaigns: CampaignMetrics[] = rows.map((r) => {
-      const leads = pickAction(r.actions, LEAD_TYPES);
-      const purchases = pickAction(r.actions, PURCHASE_TYPES);
-      const messages = pickAction(r.actions, MESSAGE_TYPES);
-      return {
-        campaignId: r.campaign_id || "",
-        campaignName: r.campaign_name || "(sem nome)",
-        spend: Number(r.spend || 0),
-        impressions: Number(r.impressions || 0),
-        clicks: Number(r.clicks || 0),
-        conversions: leads + purchases + messages,
-        revenue: pickAction(r.action_values, PURCHASE_TYPES),
-        leads,
-        purchases,
-        messages,
-      };
-    });
+    const campaigns: CampaignMetrics[] = rows.map((r) => ({
+      campaignId: r.campaign_id || "",
+      campaignName: r.campaign_name || "(sem nome)",
+      ...rowMetrics(r),
+    }));
 
-    return { ...sumCampaigns(campaigns, currency), source: "live" };
+    // Série diária do mesmo período (base dos gráficos). Falha aqui não
+    // derruba a coleta: os totais e as campanhas continuam valendo.
+    let daily: DailyPoint[] | undefined;
+    let dailyError: string | undefined;
+    try {
+      const dailyParams = new URLSearchParams({
+        level: "account",
+        time_increment: "1",
+        fields: "spend,impressions,clicks,actions,action_values",
+        ...dateParams(period),
+        use_account_attribution_setting: "true",
+        limit: "100",
+        ...authParams(credential),
+      });
+      const dayRows = await graphGetAll<MetaInsightRow>(
+        `${GRAPH}/${account}/insights?${dailyParams}`,
+      );
+      daily = fillDailyGaps(
+        dayRows
+          .filter((r) => r.date_start)
+          .map((r) => ({ date: r.date_start!, ...rowMetrics(r) })),
+      );
+    } catch (err) {
+      dailyError = err instanceof Error ? err.message : String(err);
+    }
+
+    return { ...sumCampaigns(campaigns, currency), daily, dailyError, source: "live" };
   },
 };
 

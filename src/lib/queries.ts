@@ -10,7 +10,7 @@ import {
   clients,
   clientMembers,
 } from "@/db/schema";
-import { eq, desc, isNull, asc, and } from "drizzle-orm";
+import { and, eq, desc, isNull, asc, inArray } from "drizzle-orm";
 
 // Consultas compartilhadas do Modo Interno (server-side).
 
@@ -28,7 +28,8 @@ export async function listCollaborators() {
       roleName: roles.name,
     })
     .from(userRoles)
-    .innerJoin(roles, eq(userRoles.roleId, roles.id));
+    .innerJoin(roles, eq(userRoles.roleId, roles.id))
+    .where(eq(roles.isActive, true));
 
   const rolesByUser = new Map<string, { key: string; name: string }[]>();
   for (const r of allUserRoles) {
@@ -51,8 +52,23 @@ export async function listPendingInvitations() {
     .orderBy(desc(invitations.createdAt));
 }
 
+/** Cargos habilitados (os de outros setores ficam fora das telas de Admin). */
 export async function listRoles() {
-  return db.select().from(roles).orderBy(asc(roles.name));
+  return db
+    .select()
+    .from(roles)
+    .where(eq(roles.isActive, true))
+    .orderBy(asc(roles.name));
+}
+
+/** Descarta ids de cargos desativados/inexistentes (entrada vinda do cliente). */
+export async function onlyActiveRoleIds(roleIds: string[]): Promise<string[]> {
+  if (roleIds.length === 0) return [];
+  const rows = await db
+    .select({ id: roles.id })
+    .from(roles)
+    .where(and(inArray(roles.id, roleIds), eq(roles.isActive, true)));
+  return rows.map((r) => r.id);
 }
 
 export async function listPermissions() {

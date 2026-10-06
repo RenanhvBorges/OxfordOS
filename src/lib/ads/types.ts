@@ -13,6 +13,41 @@ export const PERIODS = [
 ] as const;
 export type Period = (typeof PERIODS)[number];
 
+/** Intervalo de datas personalizado (yyyy-MM-dd, inclusivo, fuso da conta). */
+export interface DateRange {
+  since: string;
+  until: string;
+}
+
+/** Chave de período do dashboard: os coletados + o intervalo personalizado. */
+export type PeriodKey = Period | "custom";
+export const PERIOD_KEYS: readonly PeriodKey[] = [...PERIODS, "custom"];
+
+/** Máximo de dias de um intervalo personalizado. */
+export const MAX_CUSTOM_RANGE_DAYS = 366;
+
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Nº de dias do intervalo (inclusivo). */
+export function rangeDays(r: DateRange): number {
+  const ms = Date.parse(`${r.until}T00:00:00Z`) - Date.parse(`${r.since}T00:00:00Z`);
+  return Math.round(ms / 86_400_000) + 1;
+}
+
+/** Valida um intervalo vindo do navegador. Retorna mensagem de erro ou null. */
+export function validateRange(r: DateRange, today: string): string | null {
+  if (!DAY_RE.test(r.since) || !DAY_RE.test(r.until)) return "Datas inválidas.";
+  if (Number.isNaN(Date.parse(`${r.since}T00:00:00Z`)) || Number.isNaN(Date.parse(`${r.until}T00:00:00Z`))) {
+    return "Datas inválidas.";
+  }
+  if (r.since > r.until) return "A data inicial não pode ser depois da final.";
+  if (r.until > today) return "A data final não pode estar no futuro.";
+  if (rangeDays(r) > MAX_CUSTOM_RANGE_DAYS) {
+    return `O intervalo pode ter no máximo ${MAX_CUSTOM_RANGE_DAYS} dias.`;
+  }
+  return null;
+}
+
 export const PERIOD_LABEL: Record<Period, string> = {
   today: "Hoje",
   last_7d: "Últimos 7 dias",
@@ -33,6 +68,8 @@ export interface CampaignMetrics {
   leads?: number;
   purchases?: number;
   messages?: number; // conversas iniciadas (WhatsApp/Direct/Messenger)
+  // Plataforma de origem (preenchido ao combinar plataformas na visão "Geral").
+  platform?: string;
 }
 
 export interface MetricTotals {
@@ -46,10 +83,19 @@ export interface MetricTotals {
   messages?: number;
 }
 
+/** Um dia da série diária (data no fuso da conta de anúncios, yyyy-MM-dd). */
+export interface DailyPoint extends MetricTotals {
+  date: string;
+}
+
 export interface MetricsPayload {
   currency: string;
   totals: MetricTotals;
   campaigns: CampaignMetrics[];
+  // Série diária do período (base dos gráficos). Ausente em snapshots antigos
+  // ou quando a coleta diária falhou (ver dailyError).
+  daily?: DailyPoint[];
+  dailyError?: string;
   // "live" = API oficial; "sample" = dados de exemplo. Snapshots antigos
   // (sem o campo) eram de exemplo.
   source?: "live" | "sample";
@@ -58,7 +104,8 @@ export interface MetricsPayload {
 export interface FetchParams {
   externalAccountId: string;
   credential: string | null; // token decifrado (ou null em modo sample)
-  period: Period;
+  /** Período coletado (preset) ou intervalo de datas personalizado. */
+  period: Period | DateRange;
 }
 
 /** Conta de anúncios acessível pela credencial (para escolher na UI). */
@@ -134,4 +181,28 @@ export function sumCampaigns(
   // Maiores investimentos primeiro.
   const sorted = [...campaigns].sort((a, b) => b.spend - a.spend);
   return { currency, totals, campaigns: sorted };
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function zeroDay(date: string): DailyPoint {
+  return { date, spend: 0, impressions: 0, clicks: 0, conversions: 0, revenue: 0, leads: 0, purchases: 0, messages: 0 };
+}
+
+/**
+ * Ordena a série e preenche com zeros os dias sem entrega ENTRE o primeiro e o
+ * último dia retornado (as APIs omitem dias sem métricas; sem isso o gráfico
+ * ligaria dois dias distantes como se fossem vizinhos).
+ */
+export function fillDailyGaps(points: DailyPoint[]): DailyPoint[] {
+  if (points.length === 0) return [];
+  const byDate = new Map(points.map((p) => [p.date, p]));
+  const dates = [...byDate.keys()].sort();
+  const out: DailyPoint[] = [];
+  const end = Date.parse(`${dates[dates.length - 1]}T00:00:00Z`);
+  for (let t = Date.parse(`${dates[0]}T00:00:00Z`); t <= end; t += DAY_MS) {
+    const date = new Date(t).toISOString().slice(0, 10);
+    out.push(byDate.get(date) ?? zeroDay(date));
+  }
+  return out;
 }

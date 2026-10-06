@@ -39,3 +39,11 @@ export function fmtRelative(date: Date | string): string {
   const days = Math.round(h / 24);
   return `há ${days}d`;
 }
+
+/** Número compacto para eixos de gráfico (1,2 mil · 3,4 mi). */
+export function fmtCompact(value: number): string {
+  return new Intl.NumberFormat("pt-BR", {
+    notation: "compact",
+    maximumFractionDigits: 1,
+  }).format(value);
+}
