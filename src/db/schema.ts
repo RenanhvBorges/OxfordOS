@@ -8,6 +8,9 @@ import {
   uniqueIndex,
   index,
   jsonb,
+  date,
+  numeric,
+  integer,
 } from "drizzle-orm/pg-core";
 import { relations, sql } from "drizzle-orm";
 
@@ -629,6 +632,46 @@ export const metricSnapshots = pgTable(
     index("metric_snapshots_lookup_idx").on(t.clientId, t.platform, t.period),
     index("metric_snapshots_collected_idx").on(t.collectedAt),
   ],
+);
+
+/**
+ * Resultados lançados à mão (clientes sem acesso às APIs de anúncios — ex:
+ * contas compartilhadas com outra pessoa da equipe). Um registro por mês.
+ * Visível só para o admin do sistema.
+ */
+export const clientResultsBaseline = pgTable("client_results_baseline", {
+  clientId: uuid("client_id")
+    .primaryKey()
+    .references(() => clients.id, { onDelete: "cascade" }),
+  // Início do contrato com a Oxford (marco do "antes x depois").
+  contractStartDate: date("contract_start_date", { mode: "string" }),
+  // Médias diárias ANTES da Oxford.
+  dailySpend: numeric("daily_spend", { precision: 14, scale: 2, mode: "number" }),
+  dailyOrders: numeric("daily_orders", { precision: 10, scale: 2, mode: "number" }),
+  avgTicket: numeric("avg_ticket", { precision: 14, scale: 2, mode: "number" }),
+  notes: text("notes"),
+  updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+export const clientMonthlyResults = pgTable(
+  "client_monthly_results",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    // Primeiro dia do mês (YYYY-MM-01).
+    month: date("month", { mode: "string" }).notNull(),
+    adSpend: numeric("ad_spend", { precision: 14, scale: 2, mode: "number" }).notNull(),
+    orders: integer("orders").notNull(),
+    revenue: numeric("revenue", { precision: 14, scale: 2, mode: "number" }).notNull(),
+    notes: text("notes"),
+    updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("client_monthly_results_uniq").on(t.clientId, t.month)],
 );
 
 // ---------------------------------------------------------------------------

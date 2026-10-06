@@ -1,8 +1,14 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { db } from "@/db";
-import { clients, users, clientUsers } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import {
+  clients,
+  users,
+  clientUsers,
+  clientResultsBaseline,
+  clientMonthlyResults,
+} from "@/db/schema";
+import { asc, eq } from "drizzle-orm";
 import { getCurrentUser, can } from "@/lib/session";
 import { canAccessClient } from "@/lib/scope";
 import { listTasksByClient } from "@/lib/task-service";
@@ -10,6 +16,8 @@ import { getClientIntegrations, buildPerformanceBlocks } from "@/lib/metrics-ser
 import { PortalContacts } from "./portal-contacts";
 import { IntegrationsPanel } from "./integrations-panel";
 import { TeamPanel } from "./team-panel";
+import { ManualResultsPanel } from "./manual-results-panel";
+import { todayISO } from "@/lib/manual-results";
 import { PerformanceDashboard } from "@/components/performance-dashboard";
 import { TaskCard, type TaskCardData } from "@/components/task-card";
 import { Button, Card, Badge } from "@/components/ui";
@@ -76,6 +84,22 @@ export default async function ClientProjectPage({
     canManageIntegrations ? getClientIntegrations(id) : Promise.resolve([]),
     showPerformance ? buildPerformanceBlocks(id) : Promise.resolve([]),
   ]);
+
+  // Resultados lançados à mão (clientes sem API): só o admin do sistema vê.
+  const [manualBaseline, manualMonths] = user.isAdmin
+    ? await Promise.all([
+        db
+          .select()
+          .from(clientResultsBaseline)
+          .where(eq(clientResultsBaseline.clientId, id))
+          .limit(1),
+        db
+          .select()
+          .from(clientMonthlyResults)
+          .where(eq(clientMonthlyResults.clientId, id))
+          .orderBy(asc(clientMonthlyResults.month)),
+      ])
+    : [[], []];
 
   // Agrupa por área (o projeto do cliente cruza áreas — D7).
   const byArea = new Map<string, TaskCardData[]>();
@@ -152,6 +176,32 @@ export default async function ClientProjectPage({
           </h2>
           <PerformanceDashboard blocks={perfBlocks} />
         </section>
+      )}
+
+      {user.isAdmin && (
+        <ManualResultsPanel
+          clientId={client.id}
+          today={todayISO()}
+          baseline={
+            manualBaseline[0]
+              ? {
+                  contractStartDate: manualBaseline[0].contractStartDate,
+                  dailySpend: manualBaseline[0].dailySpend,
+                  dailyOrders: manualBaseline[0].dailyOrders,
+                  avgTicket: manualBaseline[0].avgTicket,
+                  notes: manualBaseline[0].notes,
+                }
+              : null
+          }
+          months={manualMonths.map((m) => ({
+            id: m.id,
+            month: m.month,
+            adSpend: m.adSpend,
+            orders: m.orders,
+            revenue: m.revenue,
+            notes: m.notes,
+          }))}
+        />
       )}
 
       {canManageIntegrations && (
