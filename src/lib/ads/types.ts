@@ -13,6 +13,41 @@ export const PERIODS = [
 ] as const;
 export type Period = (typeof PERIODS)[number];
 
+/** Intervalo de datas personalizado (yyyy-MM-dd, inclusivo, fuso da conta). */
+export interface DateRange {
+  since: string;
+  until: string;
+}
+
+/** Chave de período do dashboard: os coletados + o intervalo personalizado. */
+export type PeriodKey = Period | "custom";
+export const PERIOD_KEYS: readonly PeriodKey[] = [...PERIODS, "custom"];
+
+/** Máximo de dias de um intervalo personalizado. */
+export const MAX_CUSTOM_RANGE_DAYS = 366;
+
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Nº de dias do intervalo (inclusivo). */
+export function rangeDays(r: DateRange): number {
+  const ms = Date.parse(`${r.until}T00:00:00Z`) - Date.parse(`${r.since}T00:00:00Z`);
+  return Math.round(ms / 86_400_000) + 1;
+}
+
+/** Valida um intervalo vindo do navegador. Retorna mensagem de erro ou null. */
+export function validateRange(r: DateRange, today: string): string | null {
+  if (!DAY_RE.test(r.since) || !DAY_RE.test(r.until)) return "Datas inválidas.";
+  if (Number.isNaN(Date.parse(`${r.since}T00:00:00Z`)) || Number.isNaN(Date.parse(`${r.until}T00:00:00Z`))) {
+    return "Datas inválidas.";
+  }
+  if (r.since > r.until) return "A data inicial não pode ser depois da final.";
+  if (r.until > today) return "A data final não pode estar no futuro.";
+  if (rangeDays(r) > MAX_CUSTOM_RANGE_DAYS) {
+    return `O intervalo pode ter no máximo ${MAX_CUSTOM_RANGE_DAYS} dias.`;
+  }
+  return null;
+}
+
 export const PERIOD_LABEL: Record<Period, string> = {
   today: "Hoje",
   last_7d: "Últimos 7 dias",
@@ -69,7 +104,8 @@ export interface MetricsPayload {
 export interface FetchParams {
   externalAccountId: string;
   credential: string | null; // token decifrado (ou null em modo sample)
-  period: Period;
+  /** Período coletado (preset) ou intervalo de datas personalizado. */
+  period: Period | DateRange;
 }
 
 /** Conta de anúncios acessível pela credencial (para escolher na UI). */

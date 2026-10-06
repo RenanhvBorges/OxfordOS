@@ -1,11 +1,11 @@
 import {
-  PERIODS,
+  PERIOD_KEYS,
   fillDailyGaps,
   type CampaignMetrics,
   type DailyPoint,
   type MetricTotals,
   type MetricsPayload,
-  type Period,
+  type PeriodKey,
 } from "./types";
 
 /** Bloco de uma plataforma (o que o dashboard recebe do servidor). */
@@ -14,7 +14,7 @@ export interface BlockLike {
   label: string;
   collectedAt: string | null;
   error: string | null;
-  periods: Partial<Record<Period, MetricsPayload>>;
+  periods: Partial<Record<PeriodKey, MetricsPayload>>;
 }
 
 const FIELDS = [
@@ -84,7 +84,7 @@ export function combinePayloads(
 export function sameCurrency(blocks: BlockLike[]): boolean {
   const currencies = new Set<string>();
   for (const b of blocks) {
-    for (const period of PERIODS) {
+    for (const period of PERIOD_KEYS) {
       const cur = b.periods[period]?.currency;
       if (cur) currencies.add(cur);
     }
@@ -101,7 +101,7 @@ export function combineBlocks(blocks: BlockLike[]): BlockLike | null {
   if (blocks.length < 2 || !sameCurrency(blocks)) return null;
 
   const periods: BlockLike["periods"] = {};
-  for (const period of PERIODS) {
+  for (const period of PERIOD_KEYS) {
     const parts = blocks.map((b) => ({ platform: b.platform, payload: b.periods[period] }));
     if (parts.every((p) => p.payload)) {
       periods[period] = combinePayloads(

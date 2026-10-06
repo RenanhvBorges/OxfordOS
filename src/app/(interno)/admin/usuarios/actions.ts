@@ -2,11 +2,11 @@
 
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
-import { users, userRoles } from "@/db/schema";
+import { users, userRoles, invitations } from "@/db/schema";
 import { requireAdmin } from "@/lib/session";
 import { createInvitation, syncAdminFlag } from "@/lib/invitations";
 import { onlyActiveRoleIds } from "@/lib/queries";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull, ne } from "drizzle-orm";
 
 export type ActionResult = { ok: boolean; error?: string; message?: string };
 
@@ -82,4 +82,52 @@ export async function updateUserRolesAction(
 
   revalidatePath("/admin/usuarios");
   return { ok: true, message: "Cargos atualizados." };
+}
+
+/** Cancela um convite pendente (o link deixa de funcionar). */
+export async function deleteInvitationAction(
+  invitationId: string,
+): Promise<ActionResult> {
+  await requireAdmin();
+  // Só convites ainda não aceitos; os cargos do convite caem em cascata.
+  await db
+    .delete(invitations)
+    .where(and(eq(invitations.id, invitationId), isNull(invitations.acceptedAt)));
+  revalidatePath("/admin/usuarios");
+  return { ok: true, message: "Convite excluído." };
+}
+
+/**
+ * Exclui o colaborador definitivamente (conta, sessões e cargos). O histórico
+ * fica: tarefas dele ficam sem responsável e o autor nas atividades some.
+ */
+export async function deleteUserAction(userId: string): Promise<ActionResult> {
+  const admin = await requireAdmin();
+  if (userId === admin.id) {
+    return { ok: false, error: "Você não pode excluir a si mesmo." };
+  }
+  const [target] = await db
+    .select({ id: users.id, name: users.name, isAdmin: users.isAdmin })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  if (!target) return { ok: false, error: "Colaborador não encontrado." };
+
+  // Nunca deixar o sistema sem nenhum administrador ativo.
+  if (target.isAdmin) {
+    const others = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.isAdmin, true), eq(users.isActive, true), ne(users.id, userId)))
+      .limit(1);
+    if (others.length === 0) {
+      return { ok: false, error: "Este é o único administrador ativo; não pode ser excluído." };
+    }
+  }
+
+  // Tarefas dele ficam sem responsável (FK set null); a UI avisa antes.
+  await db.delete(users).where(eq(users.id, userId));
+  revalidatePath("/admin/usuarios");
+  revalidatePath("/");
+  return { ok: true, message: `Colaborador "${target.name}" excluído.` };
 }

@@ -2,10 +2,13 @@
 
 import { useState, useTransition } from "react";
 import { Button, Input, Label, Card, Badge } from "@/components/ui";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import {
   inviteCollaboratorAction,
   setUserActiveAction,
   updateUserRolesAction,
+  deleteInvitationAction,
+  deleteUserAction,
 } from "./actions";
 
 interface RoleOpt {
@@ -20,6 +23,8 @@ interface Collaborator {
   isAdmin: boolean;
   isActive: boolean;
   roleKeys: string[];
+  /** Tarefas em aberto atribuídas a ele (ficam sem responsável ao excluir). */
+  openTasks: number;
 }
 interface PendingInvite {
   id: string;
@@ -140,6 +145,18 @@ function InviteForm({ roles }: { roles: RoleOpt[] }) {
 
 function PendingInvites({ invites }: { invites: PendingInvite[] }) {
   const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const [pending, startTransition] = useTransition();
+  const [toDelete, setToDelete] = useState<PendingInvite | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  function confirmDelete() {
+    if (!toDelete) return;
+    startTransition(async () => {
+      const res = await deleteInvitationAction(toDelete.id);
+      setMsg({ ok: res.ok, text: res.error ?? res.message ?? "" });
+      setToDelete(null);
+    });
+  }
   return (
     <Card className="p-6">
       <h2 className="mb-4 text-base font-semibold">
@@ -152,18 +169,46 @@ function PendingInvites({ invites }: { invites: PendingInvite[] }) {
               <p className="truncate text-sm font-medium">{inv.name}</p>
               <p className="truncate text-xs text-ink-500">{inv.email}</p>
             </div>
-            <button
-              onClick={() =>
-                navigator.clipboard.writeText(`${origin}/convite/${inv.token}`)
-              }
-              className="shrink-0 rounded-md px-2 py-1 text-xs text-brand-600 hover:bg-brand-50"
-              title="Copiar link do convite"
-            >
-              Copiar link
-            </button>
+            <div className="flex shrink-0 gap-1">
+              <button
+                onClick={() =>
+                  navigator.clipboard.writeText(`${origin}/convite/${inv.token}`)
+                }
+                className="rounded-md px-2 py-1 text-xs text-brand-600 hover:bg-brand-50"
+                title="Copiar link do convite"
+              >
+                Copiar link
+              </button>
+              <button
+                onClick={() => setToDelete(inv)}
+                disabled={pending}
+                className="rounded-md px-2 py-1 text-xs text-danger hover:bg-red-50"
+                title="Cancelar este convite"
+              >
+                Excluir
+              </button>
+            </div>
           </li>
         ))}
       </ul>
+      <div className="mt-2">
+        <Feedback msg={msg} />
+      </div>
+      <ConfirmDialog
+        open={toDelete !== null}
+        title="Excluir convite?"
+        confirmLabel="Excluir convite"
+        confirmVariant="danger"
+        pending={pending}
+        pendingLabel="Excluindo…"
+        onConfirm={confirmDelete}
+        onCancel={() => setToDelete(null)}
+      >
+        <p>
+          O link enviado para <strong>{toDelete?.email}</strong> deixa de
+          funcionar. Você pode convidar a pessoa de novo depois.
+        </p>
+      </ConfirmDialog>
     </Card>
   );
 }
@@ -228,6 +273,16 @@ function CollaboratorRow({
     });
   }
 
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  function doDelete() {
+    startTransition(async () => {
+      const res = await deleteUserAction(collaborator.id);
+      setMsg({ ok: res.ok, text: res.error ?? res.message ?? "" });
+      setConfirmDelete(false);
+    });
+  }
+
   function toggleActive() {
     startTransition(async () => {
       const res = await setUserActiveAction(
@@ -276,8 +331,40 @@ function CollaboratorRow({
           >
             {collaborator.isActive ? "Desativar" : "Reativar"}
           </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setConfirmDelete(true)}
+            disabled={pending}
+          >
+            Excluir
+          </Button>
         </div>
       </div>
+      {!editing && msg && !msg.ok && <Feedback msg={msg} />}
+
+      <ConfirmDialog
+        open={confirmDelete}
+        title={`Excluir ${collaborator.name}?`}
+        confirmLabel="Excluir colaborador"
+        confirmVariant="danger"
+        pending={pending}
+        pendingLabel="Excluindo…"
+        onConfirm={doDelete}
+        onCancel={() => setConfirmDelete(false)}
+      >
+        <p>
+          A conta, o acesso e os cargos são apagados de forma definitiva. Para
+          só bloquear o acesso mantendo o histórico, use{" "}
+          <strong>Desativar</strong>.
+        </p>
+        {collaborator.openTasks > 0 && (
+          <p className="font-medium text-danger">
+            {collaborator.openTasks} tarefa(s) em aberto ficarão sem
+            responsável.
+          </p>
+        )}
+      </ConfirmDialog>
 
       {editing && (
         <div className="mt-3 rounded-lg border border-ink-200 p-3">

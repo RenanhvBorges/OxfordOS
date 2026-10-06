@@ -2,9 +2,13 @@
 
 import { useState, useTransition } from "react";
 import { Button, Input, Card } from "@/components/ui";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import {
   addClientContactAction,
   generatePortalAccessLinkAction,
+  revokeClientContactAccessAction,
+  setClientContactActiveAction,
+  deleteClientContactAction,
 } from "../actions";
 
 interface Contact {
@@ -26,6 +30,16 @@ export function PortalContacts({
   const [pending, startTransition] = useTransition();
   const [open, setOpen] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [toDelete, setToDelete] = useState<Contact | null>(null);
+
+  function run(fn: () => Promise<{ ok: boolean; error?: string; message?: string }>) {
+    setMsg(null);
+    startTransition(async () => {
+      const res = await fn();
+      setMsg({ ok: res.ok, text: res.error ?? res.message ?? "" });
+      setToDelete(null);
+    });
+  }
 
   function add(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -77,19 +91,53 @@ export function PortalContacts({
               <div className="min-w-0">
                 <p className="truncate text-sm font-medium text-ink-800">
                   {c.name}
+                  {!c.isActive && (
+                    <span className="ml-2 text-xs font-normal text-danger">inativo</span>
+                  )}
                 </p>
                 <p className="truncate text-xs text-ink-500">{c.email}</p>
               </div>
               {canManage && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => copyAccessLink(c.id)}
-                  disabled={pending}
-                  title="Gera um novo link e copia para a área de transferência"
-                >
-                  Copiar link de acesso
-                </Button>
+                <div className="flex shrink-0 flex-wrap justify-end gap-1">
+                  {c.isActive && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => copyAccessLink(c.id)}
+                      disabled={pending}
+                      title="Gera um novo link e copia para a área de transferência"
+                    >
+                      Copiar link de acesso
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => run(() => revokeClientContactAccessAction(c.id, clientId))}
+                    disabled={pending}
+                    title="Apaga os links não usados e encerra as sessões abertas"
+                  >
+                    Revogar acesso
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() =>
+                      run(() => setClientContactActiveAction(c.id, clientId, !c.isActive))
+                    }
+                    disabled={pending}
+                  >
+                    {c.isActive ? "Desativar" : "Reativar"}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setToDelete(c)}
+                    disabled={pending}
+                  >
+                    Excluir
+                  </Button>
+                </div>
               )}
             </li>
           ))}
@@ -124,6 +172,23 @@ export function PortalContacts({
           {msg.text}
         </p>
       )}
+
+      <ConfirmDialog
+        open={toDelete !== null}
+        title={`Excluir ${toDelete?.name ?? "contato"}?`}
+        confirmLabel="Excluir contato"
+        confirmVariant="danger"
+        pending={pending}
+        pendingLabel="Excluindo…"
+        onConfirm={() => toDelete && run(() => deleteClientContactAction(toDelete.id, clientId))}
+        onCancel={() => setToDelete(null)}
+      >
+        <p>
+          O contato e os links de acesso dele ao portal são apagados. Se ele já
+          aprovou ou reprovou entregas, o histórico é imutável e a exclusão é
+          recusada — nesse caso, use <strong>Desativar</strong>.
+        </p>
+      </ConfirmDialog>
     </Card>
   );
 }

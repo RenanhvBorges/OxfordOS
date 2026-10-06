@@ -95,6 +95,16 @@ const DURING: Record<Period, string> = {
   last_month: "LAST_MONTH",
 };
 
+/** Cláusula de data do GAQL: período pré-definido ou intervalo personalizado. */
+function dateClause(period: FetchParams["period"]): string {
+  if (typeof period === "string") return `segments.date DURING ${DURING[period]}`;
+  // Datas entram direto no GAQL: só aceita o formato exato yyyy-MM-dd.
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(period.since) || !/^\d{4}-\d{2}-\d{2}$/.test(period.until)) {
+    throw new AdsApiError("Intervalo de datas inválido.");
+  }
+  return `segments.date BETWEEN '${period.since}' AND '${period.until}'`;
+}
+
 interface GoogleErrorDetail {
   errors?: { errorCode?: Record<string, string>; message?: string }[];
 }
@@ -190,7 +200,7 @@ export const googleAdsProvider: AdsProvider = {
               metrics.cost_micros, metrics.impressions, metrics.clicks,
               metrics.conversions, metrics.conversions_value
        FROM campaign
-       WHERE segments.date DURING ${DURING[period]}`,
+       WHERE ${dateClause(period)}`,
       accessToken,
       cred.loginCustomerId,
     );
@@ -229,7 +239,7 @@ export const googleAdsProvider: AdsProvider = {
         `SELECT segments.date, metrics.cost_micros, metrics.impressions,
                 metrics.clicks, metrics.conversions, metrics.conversions_value
          FROM customer
-         WHERE segments.date DURING ${DURING[period]}
+         WHERE ${dateClause(period)}
          ORDER BY segments.date`,
         accessToken,
         cred.loginCustomerId,

@@ -152,6 +152,13 @@ export function normalizeMetaAccountId(id: string): string {
   return `act_${digits}`;
 }
 
+/** Preset da Meta ou intervalo personalizado (time_range). */
+function dateParams(period: FetchParams["period"]): Record<string, string> {
+  return typeof period === "string"
+    ? { date_preset: period }
+    : { time_range: JSON.stringify({ since: period.since, until: period.until }) };
+}
+
 export const metaAdsProvider: AdsProvider = {
   platform: "meta_ads",
   async fetchMetrics({ externalAccountId, credential, period }: FetchParams) {
@@ -166,7 +173,7 @@ export const metaAdsProvider: AdsProvider = {
       level: "campaign",
       fields:
         "campaign_id,campaign_name,spend,impressions,clicks,actions,action_values,account_currency",
-      date_preset: period,
+      ...dateParams(period),
       // Mesma janela de atribuição configurada na conta (bate com o
       // Gerenciador de Anúncios).
       use_account_attribution_setting: "true",
@@ -204,7 +211,7 @@ export const metaAdsProvider: AdsProvider = {
         level: "account",
         time_increment: "1",
         fields: "spend,impressions,clicks,actions,action_values",
-        date_preset: period,
+        ...dateParams(period),
         use_account_attribution_setting: "true",
         limit: "100",
         ...authParams(credential),
