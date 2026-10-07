@@ -702,6 +702,23 @@ export const chatReads = pgTable(
 );
 
 // ---------------------------------------------------------------------------
+// Métricas personalizadas do dashboard (fórmulas sobre KPIs e eventos).
+// Valem para todos os clientes; cada cliente escolhe quais exibir.
+// ---------------------------------------------------------------------------
+
+export const customMetrics = pgTable("custom_metrics", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  /** Ex: "{ev:std.landing_page_view} / {clicks}" — ver lib/ads/formula.ts. */
+  formula: text("formula").notNull(),
+  /** number | percent | currency | ratio */
+  format: text("format").notNull().default("number"),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+// ---------------------------------------------------------------------------
 // Onboarding de clientes: modelo de etapas (editável pelo admin) que vira
 // tarefas reais quando o onboarding de um cliente é iniciado.
 // ---------------------------------------------------------------------------

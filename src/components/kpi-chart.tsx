@@ -4,7 +4,21 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Card } from "@/components/ui";
 import { PlatformLogo } from "@/components/platform-logo";
 import { KpiDonut } from "@/components/kpi-donut";
-import { KPI_LIST, KPI_BY_KEY, CHART_TYPES, CHART_TYPE_LABEL, type ChartSpec, type ChartType, type ChartScope, type DonutDimension, type KpiDef } from "@/lib/ads/kpis";
+import {
+  BASE_CATALOG,
+  KPI_LIST,
+  CHART_TYPES,
+  CHART_TYPE_LABEL,
+  isAdditiveKpi,
+  kpiOptionGroups,
+  type ChartSpec,
+  type ChartType,
+  type ChartScope,
+  type DonutDimension,
+  type KpiCatalog,
+  type KpiDef,
+} from "@/lib/ads/kpis";
+import type { EventOption } from "@/lib/ads/events";
 import { buildTimeSeries, buildDonut, scopeOptions, type FailKind, type Series } from "@/lib/ads/chart-data";
 import type { BlockLike } from "@/lib/ads/combine";
 import type { PeriodKey } from "@/lib/ads/types";
@@ -450,11 +464,17 @@ export function KpiChartCard({
   period,
   initial,
   audience = "interno",
+  catalog = BASE_CATALOG,
+  events = [],
 }: {
   blocks: BlockLike[];
   period: PeriodKey;
   initial: ChartSpec;
   audience?: "interno" | "cliente";
+  /** Catálogo com eventos e métricas personalizadas. */
+  catalog?: KpiCatalog;
+  /** Eventos oferecidos no seletor (os que têm dados). */
+  events?: EventOption[];
 }) {
   const [spec, setSpec] = useState<ChartSpec>(initial);
   const [asTable, setAsTable] = useState(false);
@@ -465,23 +485,24 @@ export function KpiChartCard({
   const scope: ChartScope = scopes.some((s) => s.value === spec.scope)
     ? spec.scope
     : (scopes[0]?.value ?? "comparar");
-  const hasMeta = blocks.some((b) => b.platform === "meta_ads");
-  const def = KPI_BY_KEY[spec.kpi] ?? KPI_LIST[0];
+  const def = catalog.get(spec.kpi) ?? KPI_LIST[0];
   const donut = spec.type === "donut";
-  const kpiOptions = KPI_LIST.filter(
-    (k) => (!("breakdown" in k && k.breakdown) || hasMeta) && (!donut || ("additive" in k && k.additive)),
-  );
+  // Seletor: o KPI atual sempre aparece, mesmo que o evento não tenha dados agora.
+  const optionEvents = events.some((e) => spec.kpi.endsWith(`:${e.key}`))
+    ? events
+    : [...events, ...(spec.kpi.includes(":") && !spec.kpi.startsWith("cm:") ? [{ key: spec.kpi.split(":")[1] }] : [])];
+  const kpiGroups = kpiOptionGroups(catalog, optionEvents, { additiveOnly: donut });
   const canSplitByPlatform = blocks.length >= 2;
   const by: DonutDimension = spec.by === "platform" && !canSplitByPlatform ? "campaign" : spec.by;
 
-  const series = donut ? null : buildTimeSeries(blocks, period, scope, def.key);
-  const slices = donut ? buildDonut(blocks, period, scope, by, def.key) : null;
+  const series = donut ? null : buildTimeSeries(blocks, period, scope, def.key, catalog);
+  const slices = donut ? buildDonut(blocks, period, scope, by, def.key, catalog) : null;
 
   function setType(type: ChartType) {
     setSpec((s) => ({
       ...s,
       type,
-      kpi: type === "donut" && !KPI_BY_KEY[s.kpi]?.additive ? "spend" : s.kpi,
+      kpi: type === "donut" && !isAdditiveKpi(s.kpi) ? "spend" : s.kpi,
     }));
     setAsTable(false);
   }
@@ -523,10 +544,14 @@ export function KpiChartCard({
           onChange={(e) => setSpec((s) => ({ ...s, kpi: e.target.value as ChartSpec["kpi"] }))}
           className={selectCls}
         >
-          {kpiOptions.map((k) => (
-            <option key={k.key} value={k.key}>
-              {k.label}
-            </option>
+          {kpiGroups.map((g) => (
+            <optgroup key={g.label} label={g.label}>
+              {g.options.map((k) => (
+                <option key={k.key} value={k.key}>
+                  {k.label}
+                </option>
+              ))}
+            </optgroup>
           ))}
         </select>
         {donut && canSplitByPlatform && (

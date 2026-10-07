@@ -7,6 +7,7 @@ import type {
   DailyPoint,
 } from "./types";
 import { sumCampaigns, fillDailyGaps, AdsApiError } from "./types";
+import { metaEventLabel, metaEvents } from "./events";
 
 /**
  * Meta Marketing API (Graph API) — insights por campanha, somente leitura.
@@ -52,48 +53,35 @@ interface MetaErrorBody {
   error_user_msg?: string;
 }
 
-/**
- * Tipos de ação por resultado, em ordem de preferência. A Meta reporta o
- * mesmo evento sob vários action_types (ex: "lead" já inclui o lead do pixel
- * e o do formulário) — somá-los contaria o mesmo lead 2 ou 3 vezes. Por isso
- * usamos só o primeiro tipo presente de cada grupo.
- */
-const LEAD_TYPES = [
-  "lead",
-  "onsite_conversion.lead_grouped",
-  "offsite_conversion.fb_pixel_lead",
-];
-const PURCHASE_TYPES = [
-  "omni_purchase",
-  "purchase",
-  "offsite_conversion.fb_pixel_purchase",
-];
-const MESSAGE_TYPES = ["onsite_conversion.messaging_conversation_started_7d"];
-
-function pickAction(actions: MetaAction[] | undefined, types: string[]): number {
-  if (!actions) return 0;
-  for (const type of types) {
-    const hit = actions.find((a) => a.action_type === type);
-    if (hit) return Number(hit.value || 0);
-  }
-  return 0;
-}
-
 /** Métricas de uma linha de insights (campanha ou dia). */
 function rowMetrics(r: MetaInsightRow) {
-  const leads = pickAction(r.actions, LEAD_TYPES);
-  const purchases = pickAction(r.actions, PURCHASE_TYPES);
-  const messages = pickAction(r.actions, MESSAGE_TYPES);
+  const { events, eventValues } = metaEvents(r.actions, r.action_values);
+  const leads = events["std.lead"] ?? 0;
+  const purchases = events["std.purchase"] ?? 0;
+  const messages = events["std.message"] ?? 0;
   return {
     spend: Number(r.spend || 0),
     impressions: Number(r.impressions || 0),
     clicks: Number(r.clicks || 0),
     conversions: leads + purchases + messages,
-    revenue: pickAction(r.action_values, PURCHASE_TYPES),
+    revenue: eventValues["std.purchase"] ?? 0,
     leads,
     purchases,
     messages,
+    events,
+    eventValues,
   };
+}
+
+/** Nomes legíveis dos eventos brutos presentes nas linhas. */
+function labelsFor(rows: MetaInsightRow[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const r of rows) {
+    for (const a of [...(r.actions ?? []), ...(r.action_values ?? [])]) {
+      out[`meta.${a.action_type}`] = metaEventLabel(a.action_type);
+    }
+  }
+  return out;
 }
 
 function authParams(token: string): Record<string, string> {
@@ -228,7 +216,13 @@ export const metaAdsProvider: AdsProvider = {
       dailyError = err instanceof Error ? err.message : String(err);
     }
 
-    return { ...sumCampaigns(campaigns, currency), daily, dailyError, source: "live" };
+    return {
+      ...sumCampaigns(campaigns, currency),
+      daily,
+      dailyError,
+      eventLabels: labelsFor(rows),
+      source: "live",
+    };
   },
 };
 

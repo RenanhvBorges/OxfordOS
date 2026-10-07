@@ -1,5 +1,6 @@
 import {
   PERIOD_KEYS,
+  addMaps,
   fillDailyGaps,
   type CampaignMetrics,
   type DailyPoint,
@@ -28,14 +29,24 @@ const FIELDS = [
   "messages",
 ] as const;
 
-export function zeroTotals(): Required<MetricTotals> {
+type NumericTotals = Required<Omit<MetricTotals, "events" | "eventValues">>;
+
+export function zeroTotals(): NumericTotals {
   return { spend: 0, impressions: 0, clicks: 0, conversions: 0, revenue: 0, leads: 0, purchases: 0, messages: 0 };
 }
 
-/** Soma totais campo a campo (campos opcionais ausentes valem 0). */
-export function sumTotals(items: MetricTotals[]): Required<MetricTotals> {
-  const out = zeroTotals();
-  for (const t of items) for (const f of FIELDS) out[f] += t[f] ?? 0;
+/**
+ * Soma totais campo a campo (campos opcionais ausentes valem 0). Os eventos
+ * são somados chave a chave: os padronizados ("std.*") somam entre
+ * plataformas; os brutos já têm a plataforma na chave.
+ */
+export function sumTotals(items: MetricTotals[]): MetricTotals {
+  const out: MetricTotals = zeroTotals();
+  for (const t of items) {
+    for (const f of FIELDS) out[f] = (out[f] ?? 0) + (t[f] ?? 0);
+    out.events = addMaps(out.events, t.events);
+    out.eventValues = addMaps(out.eventValues, t.eventValues);
+  }
   return out;
 }
 
@@ -76,6 +87,8 @@ export function combinePayloads(
     campaigns,
     daily,
     dailyError,
+    eventLabels: Object.assign({}, ...parts.map((p) => p.payload.eventLabels ?? {})),
+    eventsError: parts.find((p) => p.payload.eventsError)?.payload.eventsError,
     source: parts.every((p) => p.payload.source === "live") ? "live" : "sample",
   };
 }
@@ -134,7 +147,7 @@ export function redactForClient(blocks: BlockLike[]): BlockLike[] {
     periods: Object.fromEntries(
       Object.entries(b.periods).map(([period, payload]) => [
         period,
-        payload ? { ...payload, dailyError: undefined } : payload,
+        payload ? { ...payload, dailyError: undefined, eventsError: undefined } : payload,
       ]),
     ) as BlockLike["periods"],
   }));

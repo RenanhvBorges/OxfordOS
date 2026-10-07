@@ -68,6 +68,8 @@ export interface CampaignMetrics {
   leads?: number;
   purchases?: number;
   messages?: number; // conversas iniciadas (WhatsApp/Direct/Messenger)
+  events?: Record<string, number>;
+  eventValues?: Record<string, number>;
   // Plataforma de origem (preenchido ao combinar plataformas na visão "Geral").
   platform?: string;
 }
@@ -81,6 +83,13 @@ export interface MetricTotals {
   leads?: number;
   purchases?: number;
   messages?: number;
+  /**
+   * Eventos de conversão (quantidade e valor) por chave — ver ads/events.ts:
+   * "std.*" (padronizados entre plataformas), "meta.*" e "gads.*" (brutos).
+   * Ausentes em snapshots antigos.
+   */
+  events?: Record<string, number>;
+  eventValues?: Record<string, number>;
 }
 
 /** Um dia da série diária (data no fuso da conta de anúncios, yyyy-MM-dd). */
@@ -96,6 +105,10 @@ export interface MetricsPayload {
   // ou quando a coleta diária falhou (ver dailyError).
   daily?: DailyPoint[];
   dailyError?: string;
+  /** Nome legível dos eventos brutos (ex: nome da ação de conversão do Google). */
+  eventLabels?: Record<string, string>;
+  /** Falha ao coletar os eventos de conversão (o resto da coleta vale). */
+  eventsError?: string;
   // "live" = API oficial; "sample" = dados de exemplo. Snapshots antigos
   // (sem o campo) eram de exemplo.
   source?: "live" | "sample";
@@ -175,6 +188,8 @@ export function sumCampaigns(
       leads: (acc.leads ?? 0) + (c.leads ?? 0),
       purchases: (acc.purchases ?? 0) + (c.purchases ?? 0),
       messages: (acc.messages ?? 0) + (c.messages ?? 0),
+      events: addMaps(acc.events, c.events),
+      eventValues: addMaps(acc.eventValues, c.eventValues),
     }),
     { spend: 0, impressions: 0, clicks: 0, conversions: 0, revenue: 0 },
   );
@@ -183,10 +198,21 @@ export function sumCampaigns(
   return { currency, totals, campaigns: sorted };
 }
 
+/** Soma dois mapas de eventos (ausente + ausente = ausente). */
+export function addMaps(
+  a: Record<string, number> | undefined,
+  b: Record<string, number> | undefined,
+): Record<string, number> | undefined {
+  if (!a && !b) return undefined;
+  const out: Record<string, number> = { ...(a ?? {}) };
+  for (const [k, v] of Object.entries(b ?? {})) out[k] = (out[k] ?? 0) + v;
+  return out;
+}
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function zeroDay(date: string): DailyPoint {
-  return { date, spend: 0, impressions: 0, clicks: 0, conversions: 0, revenue: 0, leads: 0, purchases: 0, messages: 0 };
+  return { date, spend: 0, impressions: 0, clicks: 0, conversions: 0, revenue: 0, leads: 0, purchases: 0, messages: 0, events: {}, eventValues: {} };
 }
 
 /**

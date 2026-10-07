@@ -176,6 +176,25 @@ administradores) em `/chamados`, com **prazo de 24 horas úteis** para responder
   `APP_URL` e `CRON_SECRET` — o workflow `avisos-chamados.yml` chama
   `/api/cron/sla` a cada 5 minutos (o GitHub pode atrasar alguns minutos).
 
+## Eventos de conversão e métricas personalizadas
+
+- **Todos os eventos:** a coleta guarda cada evento de conversão com quantidade
+  e valor. Na Meta, todos os `action_type` (cliques no link, visitas à página de
+  destino, carrinho, checkout, compra…). No Google, cada ação de conversão da
+  conta (primárias e secundárias, via `all_conversions`).
+- **Eventos padronizados** (`std.*`: compras, carrinho, checkout, visitas à página
+  de destino, leads…) somam Meta + Google na aba Geral. No Google, se a
+  categoria tem ação primária, contam só as primárias (evita somar a mesma
+  compra da tag do Google e do GA4); sem primária, contam todas.
+- **Escolher no dashboard:** "Personalizar KPIs e gráficos" → aba "Eventos de
+  conversão" → quantidade, valor ou custo por evento. O portal espelha.
+- **Métricas personalizadas:** fórmulas com `+ - * /`, números e variáveis entre
+  chaves — ex: Connect Rate = `{ev:std.landing_page_view} / {clicks}` (vem
+  pronta). Criadas por quem define KPIs (ou admin) e valem para todos os
+  clientes; cada cliente escolhe se exibe.
+- Snapshots antigos não têm eventos (aparecem como "—") até a próxima
+  sincronização.
+
 ## Onboarding de clientes
 
 - **Modelo (Administração → Onboarding):** o admin mantém a lista de etapas —
