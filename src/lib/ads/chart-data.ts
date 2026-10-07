@@ -1,12 +1,13 @@
 import { sameCurrency, type BlockLike } from "./combine";
 import {
-  KPI_BY_KEY,
+  BASE_CATALOG,
   kpiValue,
   isAdditiveKpi,
   type ChartScope,
   type DonutDimension,
+  type KpiCatalog,
 } from "./kpis";
-import { fillDailyGaps, type DailyPoint, type MetricTotals, type PeriodKey } from "./types";
+import { fillDailyGaps, type DailyPoint, type PeriodKey } from "./types";
 
 /**
  * Dados dos gráficos (lógica pura, sem React): séries diárias por visão
@@ -86,8 +87,9 @@ export function buildTimeSeries(
   period: PeriodKey,
   scope: ChartScope,
   kpi: string,
+  catalog: KpiCatalog = BASE_CATALOG,
 ): TimeSeriesResult {
-  if (!KPI_BY_KEY[kpi]) return { ok: false, note: "KPI desconhecido.", kind: "invalid" };
+  if (!catalog.get(kpi)) return { ok: false, note: "KPI desconhecido.", kind: "invalid" };
   const targets = targetBlocks(blocks, scope);
   if (!targets) {
     return { ok: false, note: "Visão indisponível (plataformas em moedas diferentes ou sem dados).", kind: "invalid" };
@@ -125,7 +127,7 @@ export function buildTimeSeries(
       color: PLATFORM_COLOR[p.b.platform] ?? PLATFORM_COLOR.geral,
       values: dates.map((date) => {
         const point = byDate.get(date);
-        return point ? kpiValue(kpi, point, p.b.platform) : null;
+        return point ? kpiValue(kpi, point, p.b.platform, catalog) : null;
       }),
     };
   });
@@ -140,19 +142,13 @@ export function buildTimeSeries(
   };
 }
 
-function asTotals(c: {
-  spend: number; impressions: number; clicks: number; conversions: number; revenue: number;
-  leads?: number; purchases?: number; messages?: number;
-}): MetricTotals {
-  return c;
-}
-
 export function buildDonut(
   blocks: BlockLike[],
   period: PeriodKey,
   scope: ChartScope,
   by: DonutDimension,
   kpi: string,
+  catalog: KpiCatalog = BASE_CATALOG,
 ): DonutResult {
   if (!isAdditiveKpi(kpi)) {
     return { ok: false, note: "Rosca só funciona com valores que se somam (investimento, resultados, cliques…).", kind: "invalid" };
@@ -174,7 +170,7 @@ export function buildDonut(
         label: b.label,
         platform: b.platform,
         color: PLATFORM_COLOR[b.platform] ?? OTHERS_COLOR,
-        value: kpiValue(kpi, b.periods[period]!.totals, b.platform) ?? 0,
+        value: kpiValue(kpi, b.periods[period]!.totals, b.platform, catalog) ?? 0,
       }))
       .filter((s) => s.value > 0)
       .sort((a, b) => b.value - a.value);
@@ -190,7 +186,7 @@ export function buildDonut(
           key: `${b.platform}:${c.campaignId || c.campaignName}`,
           label: c.campaignName,
           platform: b.platform,
-          value: kpiValue(kpi, asTotals(c), b.platform) ?? 0,
+          value: kpiValue(kpi, c, b.platform, catalog) ?? 0,
         })),
       )
       .filter((x) => x.value > 0)

@@ -14,6 +14,8 @@ import { loadCustomPerformanceAction } from "./performance-actions";
 import { PerformanceDashboard } from "@/components/performance-dashboard";
 import { DashboardSettings } from "./dashboard-settings";
 import { resolveDashboardConfig } from "@/lib/ads/kpis";
+import { collectEventLabels, eventOptions } from "@/lib/ads/events";
+import { listCustomMetrics } from "@/lib/custom-metrics";
 import { TaskCard, type TaskCardData } from "@/components/task-card";
 import { Button, Card, Badge } from "@/components/ui";
 import { AREA_META } from "@/lib/tasks";
@@ -79,10 +81,12 @@ export default async function ClientProjectPage({
     can(user, "performance.ver_cliente") || can(user, "performance.ver_carteira");
   const canManageIntegrations =
     can(user, "clientes.gerenciar_integracoes") || user.isAdmin;
-  const [integrations, perfBlocks] = await Promise.all([
+  const [integrations, perfBlocks, customMetrics] = await Promise.all([
     canManageIntegrations ? getClientIntegrations(id) : Promise.resolve([]),
     showPerformance ? buildPerformanceBlocks(id) : Promise.resolve([]),
+    showPerformance ? listCustomMetrics() : Promise.resolve([]),
   ]);
+  const perfPayloads = perfBlocks.flatMap((b) => Object.values(b.periods));
 
   // KPIs/gráficos do dashboard interno (definidos pelo PM; nulo = padrão).
   const dashCfg = resolveDashboardConfig(client.dashboardConfig);
@@ -182,6 +186,9 @@ export default async function ClientProjectPage({
                 initialKpis={dashCfg.kpis}
                 initialCharts={dashCfg.charts}
                 isCustom={dashCfg.customKpis || client.dashboardConfig !== null}
+                events={eventOptions(perfPayloads)}
+                eventLabels={collectEventLabels(perfPayloads)}
+                customMetrics={customMetrics}
               />
             </div>
           )}
@@ -190,6 +197,7 @@ export default async function ClientProjectPage({
             kpis={dashCfg.customKpis ? dashCfg.kpis : undefined}
             charts={dashCfg.charts}
             loadCustom={loadCustomPerformanceAction.bind(null, client.id)}
+            customMetrics={customMetrics}
           />
         </section>
       )}

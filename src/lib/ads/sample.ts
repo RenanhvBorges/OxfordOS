@@ -40,8 +40,36 @@ const DAYS_BY_PERIOD: Record<Period, number> = {
   last_month: 30,
 };
 
+/** Eventos de conversão de exemplo, coerentes com cliques e conversões. */
+function sampleEvents(platform: AdPlatform, clicks: number, conversions: number, revenue: number) {
+  const events: Record<string, number> = {
+    "std.landing_page_view": Math.round(clicks * 0.72),
+    "std.view_content": Math.round(clicks * 0.45),
+    "std.add_to_cart": conversions * 3,
+    "std.initiate_checkout": conversions * 2,
+    "std.purchase": conversions,
+  };
+  const eventValues: Record<string, number> = { "std.purchase": revenue };
+  if (platform === "meta_ads") {
+    events["meta.link_click"] = clicks;
+    events["meta.omni_purchase"] = conversions;
+    eventValues["meta.omni_purchase"] = revenue;
+  } else {
+    events["gads.1001"] = conversions;
+    eventValues["gads.1001"] = revenue;
+    events["gads.1002"] = conversions * 3;
+  }
+  return { events, eventValues, purchases: conversions };
+}
+
+const SAMPLE_LABELS: Record<string, string> = {
+  "gads.1001": "Compra (tag do Google)",
+  "gads.1002": "Adicionar ao carrinho (GA4)",
+};
+
 /** Divide os totais em dias, com variação determinística (dados de exemplo). */
 function sampleDaily(
+  platform: AdPlatform,
   totals: { spend: number; impressions: number; clicks: number; conversions: number; revenue: number },
   period: Period | DateRange,
   rnd: () => number,
@@ -53,16 +81,19 @@ function sampleDaily(
   return weights.map((w, i) => {
     const share = w / sum;
     const date = new Date(end - (n - 1 - i) * 86400000).toISOString().slice(0, 10);
+    const clicks = Math.round(totals.clicks * share);
+    const conversions = Math.round(totals.conversions * share);
+    const revenue = Math.round(totals.revenue * share * 100) / 100;
     return {
       date,
       spend: Math.round(totals.spend * share * 100) / 100,
       impressions: Math.round(totals.impressions * share),
-      clicks: Math.round(totals.clicks * share),
-      conversions: Math.round(totals.conversions * share),
-      revenue: Math.round(totals.revenue * share * 100) / 100,
+      clicks,
+      conversions,
+      revenue,
       leads: 0,
-      purchases: 0,
       messages: 0,
+      ...sampleEvents(platform, clicks, conversions, revenue),
     };
   });
 }
@@ -103,13 +134,15 @@ export function makeSampleProvider(platform: AdPlatform): AdsProvider {
           clicks,
           conversions,
           revenue,
+          ...sampleEvents(platform, clicks, conversions, revenue),
         };
       });
 
       const result = sumCampaigns(campaigns, "BRL");
       return {
         ...result,
-        daily: sampleDaily(result.totals, period, rnd),
+        daily: sampleDaily(platform, result.totals, period, rnd),
+        eventLabels: platform === "google_ads" ? SAMPLE_LABELS : undefined,
         source: "sample" as const,
       };
     },

@@ -5,6 +5,7 @@ import { clients } from "@/db/schema";
 import { getCurrentClient } from "@/lib/client-auth";
 import { buildPerformanceBlocks } from "@/lib/metrics-service";
 import { resolveDashboardConfig } from "@/lib/ads/kpis";
+import { listCustomMetrics } from "@/lib/custom-metrics";
 import { redactForClient } from "@/lib/ads/combine";
 import { Card } from "@/components/ui";
 import { PerformanceDashboard } from "@/components/performance-dashboard";
@@ -20,15 +21,19 @@ export default async function PortalDesempenhoPage() {
   const client = await getCurrentClient();
   if (!client) redirect("/portal/login");
 
-  const [blocks, [row]] = await Promise.all([
+  const [blocks, [row], allMetrics] = await Promise.all([
     buildPerformanceBlocks(client.clientId),
     db
       .select({ dashboardConfig: clients.dashboardConfig })
       .from(clients)
       .where(eq(clients.id, client.clientId))
       .limit(1),
+    listCustomMetrics(),
   ]);
   const cfg = resolveDashboardConfig(row?.dashboardConfig);
+  // Só as fórmulas que este dashboard usa vão para o navegador do cliente.
+  const used = new Set([...cfg.kpis, ...cfg.charts.map((c) => c.kpi)]);
+  const customMetrics = allMetrics.filter((m) => used.has(`cm:${m.id}`));
 
   return (
     <div className="space-y-6">
@@ -56,6 +61,7 @@ export default async function PortalDesempenhoPage() {
           kpis={cfg.customKpis ? cfg.kpis : undefined}
           charts={cfg.charts}
           loadCustom={loadCustomPerformanceAction}
+          customMetrics={customMetrics}
         />
       )}
     </div>

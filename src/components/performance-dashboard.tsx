@@ -6,12 +6,15 @@ import { PlatformLogo } from "@/components/platform-logo";
 import { KpiChartCard } from "@/components/kpi-chart";
 import {
   DEFAULT_KPIS,
-  KPI_BY_KEY,
+  buildKpiCatalog,
   kpiValue,
   type ChartSpec,
+  type CustomMetricDef,
+  type KpiCatalog,
   type KpiDef,
   type KpiKey,
 } from "@/lib/ads/kpis";
+import { collectEventLabels, eventsWithData } from "@/lib/ads/events";
 import { combineBlocks, type BlockLike } from "@/lib/ads/combine";
 import {
   computeKpis,
@@ -54,6 +57,7 @@ export function PerformanceDashboard({
   kpis,
   charts,
   loadCustom,
+  customMetrics,
 }: {
   blocks: PlatformBlock[];
   /** No portal o cliente não vê o detalhe técnico de falhas de coleta. */
@@ -64,6 +68,8 @@ export function PerformanceDashboard({
   charts?: ChartSpec[];
   /** Busca um intervalo de datas personalizado. Ausente = só períodos padrão. */
   loadCustom?: CustomRangeLoader;
+  /** Métricas personalizadas (fórmulas) disponíveis. */
+  customMetrics?: CustomMetricDef[];
 }) {
   const [tabKey, setTabKey] = useState<string | null>(null);
   const [period, setPeriod] = useState<PeriodKey>("last_30d");
@@ -107,6 +113,17 @@ export function PerformanceDashboard({
   const combined = useMemo(() => combineBlocks(activeBlocks), [activeBlocks]);
   const tabs = combined ? [combined, ...activeBlocks] : activeBlocks;
 
+  // Catálogo de KPIs: nomes dos eventos vêm dos próprios dados.
+  const payloads = useMemo(
+    () => activeBlocks.flatMap((b) => Object.values(b.periods)),
+    [activeBlocks],
+  );
+  const catalog = useMemo(
+    () => buildKpiCatalog({ custom: customMetrics, eventLabels: collectEventLabels(payloads) }),
+    [customMetrics, payloads],
+  );
+  const chartEvents = useMemo(() => eventsWithData(payloads), [payloads]);
+
   if (blocks.length === 0) {
     return (
       <Card className="p-10 text-center">
@@ -135,6 +152,8 @@ export function PerformanceDashboard({
               period={period}
               initial={spec}
               audience={audience}
+              catalog={catalog}
+              events={chartEvents}
             />
           ))}
         </div>
@@ -250,6 +269,12 @@ export function PerformanceDashboard({
         </div>
       )}
 
+      {payload?.eventsError && audience === "interno" && (
+        <div className="rounded-lg bg-warning-bg px-3 py-2 text-sm text-warning">
+          Eventos de conversão não coletados nesta atualização: {payload.eventsError}
+        </div>
+      )}
+
       {!payload ? (
         <>
           <Card className="p-10 text-center">
@@ -268,6 +293,7 @@ export function PerformanceDashboard({
           platform={block.platform}
           platformLabel={block.label}
           kpis={kpis}
+          catalog={catalog}
           chartsSlot={chartsNode}
         />
       )}
@@ -297,6 +323,7 @@ function PayloadView({
   platform,
   platformLabel,
   kpis,
+  catalog,
   chartsSlot,
 }: {
   payload: MetricsPayload;
@@ -304,6 +331,7 @@ function PayloadView({
   platform: string;
   platformLabel: string;
   kpis?: KpiKey[];
+  catalog: KpiCatalog;
   chartsSlot?: ReactNode;
 }) {
   const k = computeKpis(payload.totals);
@@ -311,11 +339,11 @@ function PayloadView({
 
   const t = payload.totals;
   const tiles = (kpis ?? DEFAULT_KPIS)
-    .map((key) => KPI_BY_KEY[key])
-    .filter(Boolean)
+    .map((key) => catalog.get(key))
+    .filter((def): def is KpiDef => Boolean(def))
     .map((def) => ({
       label: def.label,
-      value: formatKpi(def, kpiValue(def.key, t, platform), cur),
+      value: formatKpi(def, kpiValue(def.key, t, platform, catalog), cur),
       accent: ACCENT_KPIS.has(def.key),
     }));
   // Detalhe do resultado (Meta): cada tipo com o seu custo unitário.
