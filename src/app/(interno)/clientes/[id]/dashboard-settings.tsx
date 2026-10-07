@@ -203,7 +203,7 @@ const SCOPE_LABEL: Record<ChartScope, string> = {
 const iconBtn =
   "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-500 hover:bg-ink-100 hover:text-ink-900 disabled:opacity-30 disabled:hover:bg-transparent";
 const selCls =
-  "h-8 min-w-0 rounded-lg border border-ink-200 bg-white px-2 text-xs text-ink-800 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/25";
+  "h-8 min-w-0 max-w-full truncate rounded-lg border border-ink-200 bg-white px-2 text-xs text-ink-800 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/25";
 
 /** Lista de gráficos: cada um com KPI, tipo e visão (até MAX_CHARTS). */
 function ChartEditor({

@@ -445,8 +445,10 @@ function SeriesChart({
 // Cartão
 // ---------------------------------------------------------------------------
 
+// max-w-full: o <select> mede o maior nome da lista (eventos têm nomes longos)
+// e, sem limite, passaria da borda do card.
 const selectCls =
-  "h-8 rounded-lg border border-ink-200 bg-white px-2 text-xs text-ink-800 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/25";
+  "h-8 min-w-0 max-w-full truncate rounded-lg border border-ink-200 bg-white px-2 text-xs text-ink-800 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/25";
 
 /** Mensagem de falha: o cliente não vê instruções internas ("Sincronizar…"). */
 function failNote(
