@@ -120,22 +120,42 @@ export async function getRoleWithPermissions(roleId: string) {
 }
 
 /** Equipe de tráfego elencada em um cliente. */
+/** Cargos que entram na Equipe do cliente (além do PM). */
+export const TEAM_ROLE_KEYS = ["gestor_trafego", "cs"] as const;
+
+/** Equipe do cliente (além do PM), com os cargos de equipe de cada um. */
 export async function listClientMembers(clientId: string) {
-  return db
-    .select({ id: users.id, name: users.name })
+  const rows = await db
+    .select({ id: users.id, name: users.name, roleKey: roles.key })
     .from(clientMembers)
     .innerJoin(users, eq(clientMembers.userId, users.id))
+    .leftJoin(userRoles, eq(userRoles.userId, users.id))
+    .leftJoin(roles, eq(userRoles.roleId, roles.id))
     .where(eq(clientMembers.clientId, clientId))
     .orderBy(asc(users.name));
+  return groupRoles(rows);
 }
 
-/** Gestores de Tráfego ativos (candidatos à equipe de um cliente). */
-export async function listTrafficManagers() {
-  return db
-    .selectDistinct({ id: users.id, name: users.name })
+/** Gestores de Tráfego e CS ativos (candidatos à equipe de um cliente). */
+export async function listTeamCandidates() {
+  const rows = await db
+    .select({ id: users.id, name: users.name, roleKey: roles.key })
     .from(users)
     .innerJoin(userRoles, eq(userRoles.userId, users.id))
     .innerJoin(roles, eq(userRoles.roleId, roles.id))
-    .where(and(eq(users.isActive, true), eq(roles.key, "gestor_trafego")))
+    .where(and(eq(users.isActive, true), inArray(roles.key, [...TEAM_ROLE_KEYS])))
     .orderBy(asc(users.name));
+  return groupRoles(rows);
+}
+
+function groupRoles(rows: { id: string; name: string; roleKey: string | null }[]) {
+  const byId = new Map<string, { id: string; name: string; roleKeys: string[] }>();
+  for (const r of rows) {
+    const cur = byId.get(r.id) ?? { id: r.id, name: r.name, roleKeys: [] };
+    if (r.roleKey && (TEAM_ROLE_KEYS as readonly string[]).includes(r.roleKey)) {
+      cur.roleKeys.push(r.roleKey);
+    }
+    byId.set(r.id, cur);
+  }
+  return [...byId.values()];
 }

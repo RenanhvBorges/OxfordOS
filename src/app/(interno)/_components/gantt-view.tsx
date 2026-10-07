@@ -50,6 +50,8 @@ function barClass(status: TaskStatus, overdue: boolean): string {
     case "reprovada":
     case "bloqueada":
       return "bg-white text-danger ring-2 ring-inset ring-danger";
+    case "aguardando_cliente":
+      return "bg-accent-100 text-accent-700 ring-2 ring-inset ring-accent-500";
     default:
       return "bg-ink-300 text-ink-900";
   }
@@ -309,6 +311,7 @@ export async function GanttView({
           ["bg-brand-500", "Em execução"],
           ["bg-warning", "Em aprovação / aprovada"],
           ["bg-white ring-2 ring-inset ring-danger", "Reprovada / bloqueada"],
+          ["bg-accent-100 ring-2 ring-inset ring-accent-500", "Aguardando cliente"],
           ["bg-danger", "Atrasada"],
           ["bg-success/80", "Concluída"],
         ].map(([cls, label]) => (

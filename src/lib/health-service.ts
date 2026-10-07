@@ -107,7 +107,8 @@ export async function portfolioHealth(
         if (ageDays > APPROVAL_STALL_DAYS) stalledApproval++;
       }
 
-      if (isOpen && t.dueDate && t.dueDate.getTime() < now) {
+      // Aguardando o cliente não conta como atraso da Oxford.
+      if (isOpen && t.status !== "aguardando_cliente" && t.dueDate && t.dueDate.getTime() < now) {
         overdueCount++;
         const daysLate = Math.floor((now - t.dueDate.getTime()) / DAY);
         if (daysLate > worstOverdueDays) worstOverdueDays = daysLate;

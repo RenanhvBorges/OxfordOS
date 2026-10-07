@@ -10,6 +10,8 @@ import {
   visibleClientIdsFor,
 } from "@/lib/scope";
 import { listSosForTask } from "@/lib/head-service";
+import { getStepForTask } from "@/lib/onboarding-service";
+import { phaseLabel } from "@/lib/onboarding-meta";
 import { listDeliverablesForTask } from "@/lib/deliverable-service";
 import { db } from "@/db";
 import { deliverableLinks } from "@/db/schema";
@@ -48,12 +50,13 @@ export default async function TaskPage({
     canDeleteTask(user, full),
   ]);
 
-  const [allClients, visibleIds, users, sos, deliverables] = await Promise.all([
+  const [allClients, visibleIds, users, sos, deliverables, onboardingStep] = await Promise.all([
     listClients(),
     visibleClientIdsFor(user),
     listActiveUsers(),
     listSosForTask(id),
     listDeliverablesForTask(id),
+    getStepForTask(id),
   ]);
 
   // Seletor de cliente: só os visíveis (+ o cliente atual da tarefa).
@@ -159,6 +162,39 @@ export default async function TaskPage({
           )}
         </div>
       </div>
+
+      {onboardingStep && (
+        <div className="rounded-xl border border-brand-100 bg-brand-50 p-4 text-sm text-brand-800">
+          <p>
+            Etapa do{" "}
+            <Link
+              href={`/clientes/${onboardingStep.onboarding.clientId}/onboarding`}
+              className="font-medium underline"
+            >
+              onboarding de {task.clientName ?? "cliente"}
+            </Link>{" "}
+            · fase {phaseLabel(onboardingStep.step.phase)}
+            {onboardingStep.step.requiresClientAction && " · depende de uma ação do cliente"}
+          </p>
+          {onboardingStep.step.blockedBy.length > 0 && status !== "concluida" && (
+            <p className="mt-1">
+              Só começa depois de: <strong>{onboardingStep.step.blockedBy.join("; ")}</strong>.
+            </p>
+          )}
+          {status === "aguardando_cliente" && (
+            <p className="mt-1">
+              Aguardando o cliente: o prazo fica parado e anda o mesmo tanto quando a tarefa
+              voltar para execução.
+            </p>
+          )}
+        </div>
+      )}
+      {!onboardingStep && status === "aguardando_cliente" && (
+        <div className="rounded-xl border border-brand-100 bg-brand-50 p-4 text-sm text-brand-800">
+          Aguardando o cliente: o prazo fica parado e anda o mesmo tanto quando a tarefa voltar
+          para execução.
+        </div>
+      )}
 
       <TaskDetailClient
         taskId={id}

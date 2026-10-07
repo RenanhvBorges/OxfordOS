@@ -7,11 +7,18 @@ import { setClientTeamAction } from "../actions";
 interface Person {
   id: string;
   name: string;
+  roleKeys: string[];
 }
 
+const GROUPS = [
+  { key: "gestor_trafego", label: "Gestores de Tráfego" },
+  { key: "cs", label: "CS" },
+] as const;
+
 /**
- * Equipe do cliente: PM + Gestores de Tráfego elencados. Quem não é Head/
- * CEO/COO só enxerga os clientes em que está nesta lista.
+ * Equipe do cliente: PM + Gestores de Tráfego e CS elencados. PM e Gestor de
+ * Tráfego só enxergam os clientes em que estão nesta lista; Head, CEO e COO
+ * veem todos. A equipe também define os responsáveis do onboarding.
  */
 export function TeamPanel({
   clientId,
@@ -63,7 +70,7 @@ export function TeamPanel({
       </div>
       <p className="mt-1 text-xs text-ink-500">
         PM e Gestores de Tráfego só enxergam os clientes em que estão elencados.
-        Head, CEO e COO veem todos.
+        Head, CEO e COO veem todos. A equipe define os responsáveis do onboarding.
       </p>
 
       <p className="mt-3 text-sm text-ink-700">
@@ -71,27 +78,40 @@ export function TeamPanel({
       </p>
 
       {!editing ? (
-        <p className="mt-1 text-sm text-ink-700">
-          <span className="text-ink-400">Gestores de Tráfego:</span>{" "}
-          {members.length > 0 ? members.map((m) => m.name).join(", ") : "— nenhum —"}
-        </p>
-      ) : (
-        <div className="mt-3 space-y-2">
-          {candidates.length === 0 && (
-            <p className="text-sm text-ink-500">
-              Nenhum usuário com o cargo Gestor de Tráfego.
+        GROUPS.map((g) => {
+          const people = members.filter((m) => m.roleKeys.includes(g.key));
+          return (
+            <p key={g.key} className="mt-1 text-sm text-ink-700">
+              <span className="text-ink-400">{g.label}:</span>{" "}
+              {people.length > 0 ? people.map((m) => m.name).join(", ") : "— nenhum —"}
             </p>
-          )}
-          {candidates.map((p) => (
-            <label key={p.id} className="flex items-center gap-2 text-sm text-ink-800">
-              <input
-                type="checkbox"
-                checked={selected.has(p.id)}
-                onChange={() => toggle(p.id)}
-              />
-              {p.name}
-            </label>
-          ))}
+          );
+        })
+      ) : (
+        <div className="mt-3 space-y-4">
+          {GROUPS.map((g) => {
+            const people = candidates.filter((p) => p.roleKeys.includes(g.key));
+            return (
+              <div key={g.key} className="space-y-2">
+                <p className="text-xs font-semibold uppercase tracking-wide text-ink-400">
+                  {g.label}
+                </p>
+                {people.length === 0 && (
+                  <p className="text-sm text-ink-500">Nenhum usuário com este cargo.</p>
+                )}
+                {people.map((p) => (
+                  <label key={p.id} className="flex items-center gap-2 text-sm text-ink-800">
+                    <input
+                      type="checkbox"
+                      checked={selected.has(p.id)}
+                      onChange={() => toggle(p.id)}
+                    />
+                    {p.name}
+                  </label>
+                ))}
+              </div>
+            );
+          })}
           <Button size="sm" onClick={save} disabled={pending}>
             {pending ? "Salvando…" : "Salvar equipe"}
           </Button>

@@ -106,6 +106,13 @@
       "when": 1791292824611,
       "tag": "0014_chat_interno",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1791374623483,
+      "tag": "0015_onboarding",
+      "breakpoints": true
     }
   ]
 }

@@ -279,6 +279,9 @@ export const TASK_STATUS = [
   "reprovada",
   "concluida",
   "bloqueada",
+  // Parada por pendência do cliente (acesso, material, aprovação de fora do
+  // sistema). O tempo nesse status não conta como atraso da Oxford.
+  "aguardando_cliente",
 ] as const;
 export type TaskStatus = (typeof TASK_STATUS)[number];
 
@@ -355,6 +358,8 @@ export const tasks = pgTable(
     parentTaskId: uuid("parent_task_id"),
 
     completedAt: timestamp("completed_at"),
+    // Desde quando está "aguardando_cliente": ao sair, o prazo anda o mesmo tanto.
+    waitingSince: timestamp("waiting_since"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
@@ -694,6 +699,96 @@ export const chatReads = pgTable(
     lastReadAt: timestamp("last_read_at").notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.clientId, t.userId] })],
+);
+
+// ---------------------------------------------------------------------------
+// Onboarding de clientes: modelo de etapas (editável pelo admin) que vira
+// tarefas reais quando o onboarding de um cliente é iniciado.
+// ---------------------------------------------------------------------------
+
+export const ONBOARDING_PHASE = [
+  "kickoff",
+  "acessos",
+  "diagnostico",
+  "estrategia",
+  "partida",
+  "encerramento",
+] as const;
+export type OnboardingPhase = (typeof ONBOARDING_PHASE)[number];
+
+/** Cargo responsável pela etapa (resolvido pela Equipe do cliente). */
+export const ONBOARDING_ROLE = ["cs", "pm", "gestor_trafego"] as const;
+export type OnboardingRole = (typeof ONBOARDING_ROLE)[number];
+
+export const onboardingTemplateSteps = pgTable(
+  "onboarding_template_steps",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    title: text("title").notNull(),
+    /** Como fazer (equipe interna). Vira o briefing da tarefa. */
+    instructions: text("instructions"),
+    phase: text("phase").notNull().default("kickoff"),
+    responsibleRole: text("responsible_role").notNull().default("pm"),
+    area: text("area").notNull().default("geral"),
+    /** Prazo: D0 + N dias úteis. */
+    offsetDays: integer("offset_days").notNull().default(0),
+    /** Etapas do modelo que precisam estar concluídas antes desta. */
+    dependsOn: uuid("depends_on").array().notNull().default(sql`'{}'::uuid[]`),
+    /** Aparece no portal do cliente (só acompanhamento). */
+    clientVisible: boolean("client_visible").notNull().default(false),
+    /** Depende de uma ação do cliente ("O que precisamos de você"). */
+    requiresClientAction: boolean("requires_client_action").notNull().default(false),
+    clientInstructions: text("client_instructions"),
+    position: integer("position").notNull().default(0),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [index("onboarding_template_steps_position_idx").on(t.position)],
+);
+
+export const ONBOARDING_STATUS = ["em_andamento", "concluido"] as const;
+export type OnboardingStatus = (typeof ONBOARDING_STATUS)[number];
+
+/** Um onboarding por cliente. As etapas são uma cópia do modelo no início. */
+export const clientOnboardings = pgTable("client_onboardings", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  clientId: uuid("client_id")
+    .notNull()
+    .unique()
+    .references(() => clients.id, { onDelete: "cascade" }),
+  /** D0: início do trabalho da Oxford com o cliente. */
+  startDate: timestamp("start_date").notNull(),
+  status: text("status").notNull().default("em_andamento"),
+  completedAt: timestamp("completed_at"),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const clientOnboardingSteps = pgTable(
+  "client_onboarding_steps",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    onboardingId: uuid("onboarding_id")
+      .notNull()
+      .references(() => clientOnboardings.id, { onDelete: "cascade" }),
+    /** Tarefa gerada. Nula = tarefa excluída (a etapa sai da contagem). */
+    taskId: uuid("task_id").references(() => tasks.id, { onDelete: "set null" }),
+    title: text("title").notNull(),
+    phase: text("phase").notNull(),
+    responsibleRole: text("responsible_role").notNull(),
+    position: integer("position").notNull().default(0),
+    /** Ids de client_onboarding_steps que precisam estar concluídas antes. */
+    dependsOn: uuid("depends_on").array().notNull().default(sql`'{}'::uuid[]`),
+    clientVisible: boolean("client_visible").notNull().default(false),
+    requiresClientAction: boolean("requires_client_action").notNull().default(false),
+    clientInstructions: text("client_instructions"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("client_onboarding_steps_onboarding_idx").on(t.onboardingId),
+    uniqueIndex("client_onboarding_steps_task_idx").on(t.taskId),
+  ],
 );
 
 // ---------------------------------------------------------------------------

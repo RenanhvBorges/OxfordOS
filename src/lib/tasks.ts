@@ -19,6 +19,7 @@ export const STATUS_META: Record<
   reprovada: { label: "Reprovada", color: "red", order: 3 },
   concluida: { label: "Concluída", color: "green", order: 4 },
   bloqueada: { label: "Bloqueada", color: "red", order: 5 },
+  aguardando_cliente: { label: "Aguardando cliente", color: "accent", order: 2 },
 };
 
 export const AREA_META: Record<TaskArea, { label: string }> = {
@@ -49,10 +50,11 @@ export function allowedTransitions(
 ): TaskStatus[] {
   switch (current) {
     case "a_fazer":
-      return ["em_execucao", "bloqueada"];
+      return ["em_execucao", "aguardando_cliente", "bloqueada"];
     case "em_execucao":
       return [
         requiresClientApproval ? "em_aprovacao_cliente" : "concluida",
+        "aguardando_cliente",
         "bloqueada",
         "a_fazer",
       ];
@@ -67,6 +69,8 @@ export function allowedTransitions(
       return ["em_execucao"]; // reabrir
     case "bloqueada":
       return ["em_execucao", "a_fazer"];
+    case "aguardando_cliente":
+      return ["em_execucao", "a_fazer"];
     default:
       return [];
   }
@@ -80,11 +84,13 @@ export const OPEN_STATUSES: TaskStatus[] = [
   "aprovada",
   "reprovada",
   "bloqueada",
+  "aguardando_cliente",
 ];
 
 export function isOverdue(dueDate: Date | null, status: TaskStatus): boolean {
   if (!dueDate) return false;
-  if (status === "concluida") return false;
+  // Aguardando o cliente: o relógio da Oxford está parado.
+  if (status === "concluida" || status === "aguardando_cliente") return false;
   return dueDate.getTime() < Date.now();
 }
 
