@@ -176,6 +176,28 @@ administradores) em `/chamados`, com **prazo de 24 horas úteis** para responder
   `APP_URL` e `CRON_SECRET` — o workflow `avisos-chamados.yml` chama
   `/api/cron/sla` a cada 5 minutos (o GitHub pode atrasar alguns minutos).
 
+## Onboarding de clientes
+
+- **Modelo (Administração → Onboarding):** o admin mantém a lista de etapas —
+  fase, responsável por cargo (CS, PM ou Gestor de Tráfego), área, prazo em
+  D0 + N dias úteis, dependências ("só começa depois de"), visibilidade no
+  portal e instruções para o cliente. Vem com um modelo padrão de 25 etapas.
+- **Iniciar:** na página do cliente → "Onboarding" → escolher o D0. Cada etapa
+  vira uma tarefa (aparece em Tarefas e no Cronograma), com o responsável tirado
+  da Equipe do cliente (PM do cliente, Gestor de Tráfego e CS elencados). O
+  modelo é copiado: mudá-lo depois não altera onboardings em andamento. Podem
+  iniciar: admin, Head/CEO/COO, PM e CS com acesso ao cliente. Só o admin exclui
+  um onboarding (apaga as tarefas geradas).
+- **Dependências:** uma etapa não sai de "A fazer" enquanto as anteriores não
+  forem concluídas (admin pode furar a fila). Ao concluir uma etapa, quem foi
+  liberado é avisado no sino; ao concluir todas, o PM é avisado.
+- **Aguardando cliente:** status novo de tarefa. Não conta como atraso e, ao
+  sair dele, o prazo anda o mesmo tempo que ficou parado.
+- **Painel (menu Onboarding):** % concluído, fase atual, atrasos e etapas
+  travadas no cliente, por cliente.
+- **Portal:** aba "Onboarding" (só leitura) com o progresso, as etapas
+  visíveis e "O que precisamos de você" (pendências do cliente já liberadas).
+
 ## Chat interno
 
 Cada cliente tem um chat em grupo para a equipe (`/chat`, ou o botão *Chat da

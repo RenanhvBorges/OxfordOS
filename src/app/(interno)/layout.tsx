@@ -56,6 +56,7 @@ export default async function InternoLayout({
   }
   if (user.isAdmin || user.permissions.has("clientes.ver")) {
     items.push({ href: "/clientes", label: "Clientes" });
+    items.push({ href: "/onboarding", label: "Onboarding" });
   }
   if (isHead(user.roleKeys) || user.isAdmin) {
     items.push({ href: "/head", label: "Painel do Head" });

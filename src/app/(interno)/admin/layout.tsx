@@ -14,6 +14,7 @@ export default async function AdminLayout({
   const items: NavItem[] = [
     { href: "/admin/usuarios", label: "Colaboradores" },
     { href: "/admin/cargos", label: "Cargos e permissões" },
+    { href: "/admin/onboarding", label: "Onboarding" },
     { href: "/admin/integracoes", label: "Integrações" },
   ];
 

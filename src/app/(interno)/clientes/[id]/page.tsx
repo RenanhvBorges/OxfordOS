@@ -17,7 +17,9 @@ import { resolveDashboardConfig } from "@/lib/ads/kpis";
 import { TaskCard, type TaskCardData } from "@/components/task-card";
 import { Button, Card, Badge } from "@/components/ui";
 import { AREA_META } from "@/lib/tasks";
-import { listActiveUsers, listClientMembers, listTrafficManagers } from "@/lib/queries";
+import { listActiveUsers, listClientMembers, listTeamCandidates } from "@/lib/queries";
+import { getOnboarding } from "@/lib/onboarding-service";
+import { OnboardingProgress } from "@/components/onboarding-progress";
 import { parseTaskFilters, hasActiveFilters } from "@/lib/task-filters";
 import { TaskFilterBar } from "@/components/task-filter-bar";
 import type { TaskArea } from "@/db/schema";
@@ -53,11 +55,12 @@ export default async function ClientProjectPage({
 
   const filters = parseTaskFilters(await searchParams);
   const canEditClient = can(user, "clientes.editar");
-  const [taskRows, activeUsers, members, trafficManagers] = await Promise.all([
+  const [taskRows, activeUsers, members, teamCandidates, onboarding] = await Promise.all([
     listTasksByClient(id, filters),
     listActiveUsers(),
     listClientMembers(id),
-    canEditClient ? listTrafficManagers() : Promise.resolve([]),
+    canEditClient ? listTeamCandidates() : Promise.resolve([]),
+    getOnboarding(id),
   ]);
   const tasks = taskRows as unknown as TaskCardData[];
 
@@ -111,6 +114,9 @@ export default async function ClientProjectPage({
             </p>
           </div>
           <div className="flex gap-2">
+            <Link href={`/clientes/${client.id}/onboarding`}>
+              <Button variant="secondary">Onboarding</Button>
+            </Link>
             <Link href={`/chat/${client.id}`}>
               <Button variant="secondary">Chat da equipe</Button>
             </Link>
@@ -122,6 +128,12 @@ export default async function ClientProjectPage({
           </div>
         </div>
       </div>
+
+      {onboarding && onboarding.status !== "concluido" && (
+        <Link href={`/clientes/${client.id}/onboarding`} className="block">
+          <OnboardingProgress onboarding={onboarding} />
+        </Link>
+      )}
 
       <TaskFilterBar
         users={activeUsers.map((u) => ({ id: u.id, name: u.name }))}
@@ -202,7 +214,7 @@ export default async function ClientProjectPage({
         clientId={client.id}
         pmName={client.pmName}
         members={members}
-        candidates={trafficManagers}
+        candidates={teamCandidates}
         canManage={canEditClient}
       />
 

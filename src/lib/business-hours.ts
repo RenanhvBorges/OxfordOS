@@ -94,3 +94,19 @@ export function formatBusinessMinutes(minutes: number): string {
   if (h === 0) return `${rest}min`;
   return rest === 0 ? `${h}h` : `${h}h ${rest}min`;
 }
+
+/**
+ * D+N em dias úteis: `days` dias úteis depois do dia de `from` (no fuso de
+ * Brasília), às `hour` horas. D+0 é o próprio dia — ou o próximo dia útil,
+ * se `from` cair em fim de semana ou feriado.
+ */
+export function businessDayAt(from: Date, days: number, hour: number): Date {
+  let day = dayStartLocal(toLocal(from));
+  for (let i = 0; !isWorkDay(day) && i < MAX_SCAN_DAYS; i++) day += DAY_MS;
+  let left = Math.max(0, Math.floor(days));
+  for (let i = 0; left > 0 && i < MAX_SCAN_DAYS * 2; i++) {
+    day += DAY_MS;
+    if (isWorkDay(day)) left--;
+  }
+  return fromLocal(day + hour * 60 * MIN);
+}
