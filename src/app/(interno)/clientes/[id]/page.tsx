@@ -12,6 +12,8 @@ import { IntegrationsPanel } from "./integrations-panel";
 import { TeamPanel } from "./team-panel";
 import { loadCustomPerformanceAction } from "./performance-actions";
 import { PerformanceDashboard } from "@/components/performance-dashboard";
+import { SalesDashboard } from "@/components/sales-dashboard";
+import { buildSalesBlock } from "@/lib/sales-service";
 import { DashboardSettings } from "./dashboard-settings";
 import { resolveDashboardConfig } from "@/lib/ads/kpis";
 import { collectEventLabels, eventOptions } from "@/lib/ads/events";
@@ -55,7 +57,9 @@ export default async function ClientProjectPage({
     .limit(1);
   if (!client) notFound();
 
-  const filters = parseTaskFilters(await searchParams);
+  const sp = await searchParams;
+  const filters = parseTaskFilters(sp);
+  const shopifyStatus = typeof sp.shopify === "string" ? sp.shopify : null;
   const canEditClient = can(user, "clientes.editar");
   const [taskRows, activeUsers, members, teamCandidates, onboarding] = await Promise.all([
     listTasksByClient(id, filters),
@@ -86,6 +90,8 @@ export default async function ClientProjectPage({
     showPerformance ? buildPerformanceBlocks(id) : Promise.resolve([]),
     showPerformance ? listCustomMetrics() : Promise.resolve([]),
   ]);
+  // Vendas da Shopify cruzadas com as campanhas (null se não há loja conectada).
+  const salesBlock = showPerformance ? await buildSalesBlock(id, perfBlocks) : null;
   const perfPayloads = perfBlocks.flatMap((b) => Object.values(b.periods));
 
   // KPIs/gráficos do dashboard interno (definidos pelo PM; nulo = padrão).
@@ -202,6 +208,15 @@ export default async function ClientProjectPage({
         </section>
       )}
 
+      {salesBlock && (
+        <section>
+          <h2 className="mb-3 text-sm font-semibold text-ink-700">
+            Vendas × Campanhas (Shopify)
+          </h2>
+          <SalesDashboard block={salesBlock} />
+        </section>
+      )}
+
       {canManageIntegrations && (
         <IntegrationsPanel
           clientId={client.id}
@@ -215,6 +230,7 @@ export default async function ClientProjectPage({
             lastSyncedAt: i.lastSyncedAt ? i.lastSyncedAt.toISOString() : null,
           }))}
           canManage={canManageIntegrations}
+          shopifyStatus={shopifyStatus}
         />
       )}
 

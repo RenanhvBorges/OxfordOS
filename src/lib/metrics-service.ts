@@ -16,6 +16,7 @@ import {
 } from "./ads";
 import { combinePayloads } from "./ads/combine";
 import { resolveIntegrationCredential } from "./ads/credentials";
+import { collectShopifySales } from "./shopify/sync";
 
 /**
  * Coleta e cache de métricas (requisito §9): sempre servimos o último snapshot
@@ -23,6 +24,9 @@ import { resolveIntegrationCredential } from "./ads/credentials";
  * e o dashboard nunca quebra. A coleta é MANUAL (botões "Sincronizar"):
  * decisão da Oxford — sem rotina automática por enquanto.
  */
+
+/** Plataforma de vendas (não é anúncio): fica em client_integrations, mas fora dos blocos de anúncio. */
+export const SHOPIFY_PLATFORM = "shopify";
 
 /** Chamadas simultâneas por sync (evita estourar limite de taxa das APIs). */
 const CONCURRENCY = 4;
@@ -51,6 +55,69 @@ async function mapLimit<T, R>(
   return results;
 }
 
+/**
+ * Grava o snapshot de um período. Só o mais recente de cada conta/período é
+ * servido: descarta os anteriores para a tabela não crescer sem limite.
+ */
+async function saveSnapshot(
+  integration: typeof clientIntegrations.$inferSelect,
+  period: string,
+  payload: unknown,
+) {
+  const [inserted] = await db
+    .insert(metricSnapshots)
+    .values({
+      clientId: integration.clientId,
+      platform: integration.platform,
+      integrationId: integration.id,
+      period,
+      payload,
+    })
+    .returning({ id: metricSnapshots.id });
+  await db
+    .delete(metricSnapshots)
+    .where(
+      and(
+        eq(metricSnapshots.integrationId, integration.id),
+        eq(metricSnapshots.period, period),
+        ne(metricSnapshots.id, inserted.id),
+      ),
+    );
+}
+
+/** Vendas da Shopify: busca os pedidos uma vez e grava um snapshot por período. */
+async function syncShopifyIntegration(
+  integration: typeof clientIntegrations.$inferSelect,
+): Promise<{ ok: boolean; error?: string; periods: number }> {
+  let error: string | null = null;
+  let collected = 0;
+  try {
+    const token = await resolveIntegrationCredential(integration);
+    if (!token) {
+      throw new AdsApiError("Loja desconectada — conecte a Shopify novamente.");
+    }
+    const sales = await collectShopifySales(integration.externalAccountId, token);
+    for (const period of PERIODS) {
+      await saveSnapshot(integration, period, sales[period]);
+      collected++;
+    }
+  } catch (err) {
+    // Mantém o último snapshot válido (cache resiliente).
+    error = errorMessage(err);
+  }
+
+  await db
+    .update(clientIntegrations)
+    .set({
+      status: collected === 0 ? "erro" : "ativa",
+      lastError: error,
+      lastSyncedAt: new Date(),
+      updatedAt: new Date(),
+    })
+    .where(eq(clientIntegrations.id, integration.id));
+  return { ok: collected > 0, error: error ?? undefined, periods: collected };
+}
+
 /** Sincroniza uma integração para todos os períodos. Resiliente a falhas. */
 export async function syncIntegration(integrationId: string): Promise<{
   ok: boolean;
@@ -67,6 +134,10 @@ export async function syncIntegration(integrationId: string): Promise<{
     return { ok: false, error: "Integração pausada.", periods: 0 };
   }
 
+  if (integration.platform === SHOPIFY_PLATFORM) {
+    return syncShopifyIntegration(integration);
+  }
+
   const provider = resolveProvider(integration.platform as AdPlatform);
   const credential = await resolveIntegrationCredential(integration);
 
@@ -77,27 +148,7 @@ export async function syncIntegration(integrationId: string): Promise<{
         credential,
         period,
       });
-      const [inserted] = await db
-        .insert(metricSnapshots)
-        .values({
-          clientId: integration.clientId,
-          platform: integration.platform,
-          integrationId: integration.id,
-          period,
-          payload,
-        })
-        .returning({ id: metricSnapshots.id });
-      // Só o snapshot mais recente de cada conta/período é servido: descarta os
-      // anteriores para a tabela não crescer sem limite.
-      await db
-        .delete(metricSnapshots)
-        .where(
-          and(
-            eq(metricSnapshots.integrationId, integration.id),
-            eq(metricSnapshots.period, period),
-            ne(metricSnapshots.id, inserted.id),
-          ),
-        );
+      await saveSnapshot(integration, period, payload);
       return null;
     } catch (err) {
       // Não grava snapshot: mantém o último válido (cache resiliente).
@@ -199,7 +250,9 @@ export async function buildPerformanceBlocks(
       ),
   ]);
 
-  const active = integrations.filter((i) => i.status !== "pausada");
+  const active = integrations.filter(
+    (i) => i.status !== "pausada" && i.platform !== SHOPIFY_PLATFORM,
+  );
   const platforms = [...new Set(active.map((i) => i.platform as AdPlatform))];
 
   return platforms.map((platform) => {
@@ -266,7 +319,7 @@ export async function fetchCustomRangeBlocks(
   range: DateRange,
 ): Promise<PerformanceBlock[]> {
   const integrations = (await getClientIntegrations(clientId)).filter(
-    (i) => i.status !== "pausada",
+    (i) => i.status !== "pausada" && i.platform !== SHOPIFY_PLATFORM,
   );
   const platforms = [...new Set(integrations.map((i) => i.platform as AdPlatform))];
 

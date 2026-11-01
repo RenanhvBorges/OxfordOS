@@ -12,7 +12,13 @@ import { CLIENT_COOKIE } from "@/lib/client-cookie";
  * mantendo os dois mundos estritamente separados.
  */
 // /api/cron valida o próprio segredo (Bearer CRON_SECRET), sem cookie de sessão.
-const INTERNAL_PUBLIC = ["/login", "/convite", "/api/cron"];
+// Webhooks da Shopify: sem cookie de sessão; autenticados por HMAC na rota.
+const INTERNAL_PUBLIC = [
+  "/login",
+  "/convite",
+  "/api/cron",
+  "/api/integracoes/shopify/webhooks",
+];
 const PORTAL_PUBLIC = ["/portal/login", "/portal/entrar"];
 
 export function proxy(request: NextRequest) {

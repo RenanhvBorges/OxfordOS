@@ -56,6 +56,30 @@ Atualização **manual**: botão "Sincronizar" na página do cliente ou
 `npm run ads:sync`). Os dashboards mostram a última coleta com a hora.
 `ADS_MODE=sample` liga dados de exemplo (só para demonstração).
 
+### Vendas da Shopify × campanhas
+
+Somente leitura (escopo `read_orders`). Configuração:
+
+1. No Partner Dashboard da Shopify, no app do OxfordOS, cadastre a **URL de
+   redirecionamento** `https://<domínio>/api/integracoes/shopify/callback`, o
+   escopo `read_orders` e, nos webhooks de conformidade
+   (`customers/data_request`, `customers/redact`, `shop/redact`), a URL
+   `https://<domínio>/api/integracoes/shopify/webhooks`. A tela
+   *Administração → Integrações → Shopify* mostra esses valores.
+2. Na mesma tela, cole o **Client ID** e o **Client Secret** do app (ficam
+   cifrados no banco; o `ENCRYPTION_KEY` continua obrigatório).
+3. Em *Clientes → cliente → Integrações*, informe o domínio da loja
+   (`loja.myshopify.com`) e autorize o app. A 1ª coleta roda na hora; depois
+   use "Sincronizar" (a coleta da Shopify também entra no "Sincronizar todos").
+
+Para cruzar vendas com campanhas, os anúncios precisam enviar o
+`utm_campaign` com o **ID da campanha** (Meta: `{{campaign.id}}`; Google:
+`{campaignid}`) e, de preferência, `utm_source` (`facebook`/`google`). Também
+casa pelo nome da campanha. Vendas sem UTM entram só nos totais da loja.
+Contam apenas pedidos pagos (sem teste, cancelados, pendentes e reembolsados),
+com valor líquido de reembolsos. Sem `read_all_orders`, a Shopify devolve só
+~60 dias de pedidos. `SHOPIFY_API_VERSION` troca a versão da Admin API.
+
 Tarefas recorrentes são geradas automaticamente em segundo plano quando a
 equipe usa o sistema (no máximo a cada 30 min) — não há agendador externo.
 
