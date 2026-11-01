@@ -213,10 +213,11 @@ export function IntegrationsPanel({
           onSubmit={connectShopify}
           className="mb-3 space-y-2 border-t border-ink-100 pt-3"
         >
-          <p className="text-xs text-ink-500">
-            Loja Shopify (vendas): informe o domínio da loja e autorize o app.
+          <p className="flex items-start gap-2 text-xs text-ink-500">
+            <PlatformLogo platform="shopify" size={16} className="mt-0.5 shrink-0" />
+            <span>Loja Shopify (vendas): informe o domínio da loja e autorize o app.
             Para cruzar vendas com campanhas, os anúncios precisam enviar
-            utm_campaign com o ID da campanha.
+            utm_campaign com o ID da campanha.</span>
           </p>
           <div className="flex gap-2">
             <Input

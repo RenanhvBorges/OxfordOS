@@ -322,6 +322,7 @@ export function IntegracoesClient({
       {/* ---------------- Shopify ---------------- */}
       <Card className="p-6">
         <div className="mb-1 flex items-center gap-2">
+          <PlatformLogo platform="shopify" size={22} />
           <h2 className="text-lg font-semibold text-ink-900">Shopify (vendas)</h2>
           <Badge color={shopify.connected ? "green" : "slate"}>
             {shopify.connected ? "App configurado" : "Não configurado"}
