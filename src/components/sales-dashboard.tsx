@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Card } from "@/components/ui";
+import { PlatformLogo } from "@/components/platform-logo";
 import { PERIODS, PERIOD_LABEL, type Period } from "@/lib/ads/types";
 import { fmtCurrency, fmtNumber, fmtPercent, fmtDecimal, fmtRelative } from "@/lib/format";
 import type { SalesBlock } from "@/lib/sales-service";
@@ -17,7 +18,8 @@ export function SalesDashboard({ block }: { block: SalesBlock }) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-xs text-ink-400">
+        <p className="flex items-center gap-1.5 text-xs text-ink-400">
+          <PlatformLogo platform="shopify" size={14} />
           {block.shopDomain}
           {block.collectedAt ? ` · atualizado ${fmtRelative(block.collectedAt)}` : ""}
         </p>
@@ -133,8 +135,18 @@ function PeriodView({ view }: { view: NonNullable<SalesBlock["periods"][Period]>
                   <th className="px-5 py-2 font-medium">Campanha</th>
                   <th className="px-3 py-2 text-right font-medium">Invest.</th>
                   <th className="px-3 py-2 text-right font-medium">Receita plataforma</th>
-                  <th className="px-3 py-2 text-right font-medium">Pedidos Shopify</th>
-                  <th className="px-3 py-2 text-right font-medium">Receita Shopify</th>
+                  <th className="px-3 py-2 text-right font-medium">
+                    <span className="inline-flex items-center justify-end gap-1">
+                      <PlatformLogo platform="shopify" size={11} />
+                      Pedidos
+                    </span>
+                  </th>
+                  <th className="px-3 py-2 text-right font-medium">
+                    <span className="inline-flex items-center justify-end gap-1">
+                      <PlatformLogo platform="shopify" size={11} />
+                      Receita
+                    </span>
+                  </th>
                   <th className="px-3 py-2 text-right font-medium">ROAS real</th>
                   <th className="px-5 py-2 text-right font-medium">Custo/pedido</th>
                 </tr>
@@ -146,8 +158,10 @@ function PeriodView({ view }: { view: NonNullable<SalesBlock["periods"][Period]>
                     className="border-b border-ink-50 last:border-0"
                   >
                     <td className="px-5 py-2.5">
-                      <span className="font-medium text-ink-800">{c.campaignName}</span>
-                      <span className="ml-2 text-xs text-ink-400">{c.platformLabel}</span>
+                      <span className="inline-flex items-center gap-2">
+                        <PlatformLogo platform={c.platform} size={14} className="shrink-0" />
+                        <span className="font-medium text-ink-800">{c.campaignName}</span>
+                      </span>
                     </td>
                     <td className="px-3 py-2.5 text-right tabular-nums">{fmtCurrency(c.spend, cur)}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-ink-500">

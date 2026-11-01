@@ -13,6 +13,7 @@ import { TeamPanel } from "./team-panel";
 import { loadCustomPerformanceAction } from "./performance-actions";
 import { PerformanceDashboard } from "@/components/performance-dashboard";
 import { SalesDashboard } from "@/components/sales-dashboard";
+import { PlatformLogo } from "@/components/platform-logo";
 import { buildSalesBlock } from "@/lib/sales-service";
 import { DashboardSettings } from "./dashboard-settings";
 import { resolveDashboardConfig } from "@/lib/ads/kpis";
@@ -210,7 +211,8 @@ export default async function ClientProjectPage({
 
       {salesBlock && (
         <section>
-          <h2 className="mb-3 text-sm font-semibold text-ink-700">
+          <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-ink-700">
+            <PlatformLogo platform="shopify" size={16} />
             Vendas × Campanhas (Shopify)
           </h2>
           <SalesDashboard block={salesBlock} />

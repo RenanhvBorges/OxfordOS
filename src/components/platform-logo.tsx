@@ -5,6 +5,7 @@ import Image from "next/image";
 const LOGOS = {
   meta_ads: { src: "/brand/platforms/meta-ads.svg", label: "Meta Ads", ratio: 256 / 171 },
   google_ads: { src: "/brand/platforms/google-ads.svg", label: "Google Ads", ratio: 256 / 230 },
+  shopify: { src: "/brand/platforms/shopify.svg", label: "Shopify", ratio: 256 / 292 },
 } as const;
 
 export function PlatformLogo({
