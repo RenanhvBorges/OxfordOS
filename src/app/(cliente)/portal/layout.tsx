@@ -1,6 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { getCurrentClient } from "@/lib/client-auth";
+import { hasOnboarding } from "@/lib/onboarding-service";
 import { portalLogoutAction } from "./actions";
 
 export default async function PortalLayout({
@@ -9,6 +10,7 @@ export default async function PortalLayout({
   children: React.ReactNode;
 }) {
   const client = await getCurrentClient();
+  const showOnboarding = client ? await hasOnboarding(client.clientId) : false;
 
   return (
     <div className="flex min-h-screen flex-col bg-paper">
@@ -37,8 +39,10 @@ export default async function PortalLayout({
         </div>
         {client && (
           <nav className="mx-auto flex max-w-4xl gap-1 px-6">
+            {showOnboarding && <PortalTab href="/portal/onboarding" label="Onboarding" />}
             <PortalTab href="/portal" label="Aprovações" />
             <PortalTab href="/portal/desempenho" label="Desempenho" />
+            <PortalTab href="/portal/chamados" label="Chamados" />
             <PortalTab href="/portal/historico" label="Histórico" />
           </nav>
         )}

@@ -8,6 +8,7 @@ import {
   uniqueIndex,
   index,
   jsonb,
+  integer,
 } from "drizzle-orm/pg-core";
 import { relations, sql } from "drizzle-orm";
 
@@ -136,6 +137,9 @@ export const roles = pgTable("roles", {
   sector: text("sector").notNull(),
   // Cargos de sistema não podem ser removidos pelo Admin (só ter permissões ajustadas).
   isSystem: boolean("is_system").notNull().default(true),
+  // Cargo desativado não concede acesso e some das telas de Admin (foco em
+  // Operações: cargos de outros setores ficam desativados por enquanto).
+  isActive: boolean("is_active").notNull().default(true),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -184,6 +188,13 @@ export const rolePermissions = pgTable(
 // Clientes (1 cliente = 1 projeto — decisão D6/D7)
 // ---------------------------------------------------------------------------
 
+/** Personalização do dashboard interno do cliente (chaves de lib/ads/kpis). */
+export interface DashboardConfig {
+  kpis?: string[];
+  // Cada gráfico: { kpi, type, scope, by } (formato antigo: só a chave do KPI).
+  charts?: unknown[];
+}
+
 export const clients = pgTable(
   "clients",
   {
@@ -197,6 +208,9 @@ export const clients = pgTable(
     // PM responsável pela conta.
     pmId: uuid("pm_id").references(() => users.id, { onDelete: "set null" }),
     isActive: boolean("is_active").notNull().default(true),
+    // KPIs e gráficos do dashboard INTERNO (definidos pelo PM). Nulo = padrão.
+    // O portal do cliente nunca usa isto: PM e cliente veem os mesmos números.
+    dashboardConfig: jsonb("dashboard_config").$type<DashboardConfig | null>(),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
@@ -234,9 +248,17 @@ export const clientUsers = pgTable(
     name: text("name").notNull(),
     email: text("email").notNull(),
     isActive: boolean("is_active").notNull().default(true),
+    // Link de acesso PERMANENTE ao portal (não expira; só deixa de valer ao ser
+    // revogado ou quando o contato é desativado/excluído). O hash serve para
+    // localizar o contato; a versão cifrada permite copiar o mesmo link depois.
+    accessTokenHash: text("access_token_hash"),
+    accessTokenCipher: text("access_token_cipher"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("client_users_email_idx").on(t.clientId, t.email)],
+  (t) => [
+    uniqueIndex("client_users_email_idx").on(t.clientId, t.email),
+    uniqueIndex("client_users_access_token_idx").on(t.accessTokenHash),
+  ],
 );
 
 // ---------------------------------------------------------------------------
@@ -257,6 +279,9 @@ export const TASK_STATUS = [
   "reprovada",
   "concluida",
   "bloqueada",
+  // Parada por pendência do cliente (acesso, material, aprovação de fora do
+  // sistema). O tempo nesse status não conta como atraso da Oxford.
+  "aguardando_cliente",
 ] as const;
 export type TaskStatus = (typeof TASK_STATUS)[number];
 
@@ -333,6 +358,8 @@ export const tasks = pgTable(
     parentTaskId: uuid("parent_task_id"),
 
     completedAt: timestamp("completed_at"),
+    // Desde quando está "aguardando_cliente": ao sair, o prazo anda o mesmo tanto.
+    waitingSince: timestamp("waiting_since"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
@@ -553,6 +580,235 @@ export const clientSessions = pgTable("client_sessions", {
 });
 
 // ---------------------------------------------------------------------------
+// Chamados do portal do cliente (pedidos à Oxford, respondidos pelo PM)
+// ---------------------------------------------------------------------------
+
+export const TICKET_STATUS = ["aberto", "respondido", "encerrado"] as const;
+export type TicketStatus = (typeof TICKET_STATUS)[number];
+
+export const TICKET_CATEGORY = [
+  "campanhas",
+  "criativos",
+  "relatorios",
+  "acessos",
+  "outro",
+] as const;
+export type TicketCategory = (typeof TICKET_CATEGORY)[number];
+
+// Prazo de resposta: 24 horas úteis (ver lib/business-hours). `slaStage` guarda
+// o último aviso enviado ao PM: 0 nenhum, 1 faltam 12h, 2 faltam 3h,
+// 3 faltam 15min, 4 prazo encerrado.
+export const supportTickets = pgTable(
+  "support_tickets",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    openedByClientUserId: uuid("opened_by_client_user_id").references(
+      () => clientUsers.id,
+      { onDelete: "set null" },
+    ),
+    openedByName: text("opened_by_name").notNull(),
+    subject: text("subject").notNull(),
+    category: text("category").notNull().default("outro"),
+    status: text("status").notNull().default("aberto"),
+    dueAt: timestamp("due_at").notNull(),
+    slaStage: integer("sla_stage").notNull().default(0),
+    firstResponseAt: timestamp("first_response_at"),
+    closedAt: timestamp("closed_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("support_tickets_client_idx").on(t.clientId),
+    index("support_tickets_status_due_idx").on(t.status, t.dueAt),
+  ],
+);
+
+export const ticketMessages = pgTable(
+  "ticket_messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ticketId: uuid("ticket_id")
+      .notNull()
+      .references(() => supportTickets.id, { onDelete: "cascade" }),
+    // "cliente" | "equipe"
+    authorType: text("author_type").notNull(),
+    clientUserId: uuid("client_user_id").references(() => clientUsers.id, {
+      onDelete: "set null",
+    }),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    authorName: text("author_name").notNull(),
+    body: text("body").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("ticket_messages_ticket_idx").on(t.ticketId)],
+);
+
+// Notificações in-app dos colaboradores (a plataforma não envia e-mail — D20).
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    title: text("title").notNull(),
+    body: text("body"),
+    href: text("href"),
+    readAt: timestamp("read_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("notifications_user_idx").on(t.userId, t.readAt)],
+);
+
+// ---------------------------------------------------------------------------
+// Chat interno (um grupo por cliente; participa quem tem acesso ao cliente)
+// ---------------------------------------------------------------------------
+
+export const chatMessages = pgTable(
+  "chat_messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    // Snapshot do nome: a mensagem continua legível se o colaborador for excluído.
+    authorName: text("author_name").notNull(),
+    body: text("body").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    // Apagar é lógico: a conversa mostra "mensagem apagada", sem buraco.
+    deletedAt: timestamp("deleted_at"),
+  },
+  (t) => [index("chat_messages_client_idx").on(t.clientId, t.createdAt)],
+);
+
+// Até onde cada pessoa leu o chat de cada cliente (base das não lidas).
+export const chatReads = pgTable(
+  "chat_reads",
+  {
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    lastReadAt: timestamp("last_read_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.clientId, t.userId] })],
+);
+
+// ---------------------------------------------------------------------------
+// Métricas personalizadas do dashboard (fórmulas sobre KPIs e eventos).
+// Valem para todos os clientes; cada cliente escolhe quais exibir.
+// ---------------------------------------------------------------------------
+
+export const customMetrics = pgTable("custom_metrics", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  /** Ex: "{ev:std.landing_page_view} / {clicks}" — ver lib/ads/formula.ts. */
+  formula: text("formula").notNull(),
+  /** number | percent | currency | ratio */
+  format: text("format").notNull().default("number"),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+// ---------------------------------------------------------------------------
+// Onboarding de clientes: modelo de etapas (editável pelo admin) que vira
+// tarefas reais quando o onboarding de um cliente é iniciado.
+// ---------------------------------------------------------------------------
+
+export const ONBOARDING_PHASE = [
+  "kickoff",
+  "acessos",
+  "diagnostico",
+  "estrategia",
+  "partida",
+  "encerramento",
+] as const;
+export type OnboardingPhase = (typeof ONBOARDING_PHASE)[number];
+
+/** Cargo responsável pela etapa (resolvido pela Equipe do cliente). */
+export const ONBOARDING_ROLE = ["cs", "pm", "gestor_trafego"] as const;
+export type OnboardingRole = (typeof ONBOARDING_ROLE)[number];
+
+export const onboardingTemplateSteps = pgTable(
+  "onboarding_template_steps",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    title: text("title").notNull(),
+    /** Como fazer (equipe interna). Vira o briefing da tarefa. */
+    instructions: text("instructions"),
+    phase: text("phase").notNull().default("kickoff"),
+    responsibleRole: text("responsible_role").notNull().default("pm"),
+    area: text("area").notNull().default("geral"),
+    /** Prazo: D0 + N dias úteis. */
+    offsetDays: integer("offset_days").notNull().default(0),
+    /** Etapas do modelo que precisam estar concluídas antes desta. */
+    dependsOn: uuid("depends_on").array().notNull().default(sql`'{}'::uuid[]`),
+    /** Aparece no portal do cliente (só acompanhamento). */
+    clientVisible: boolean("client_visible").notNull().default(false),
+    /** Depende de uma ação do cliente ("O que precisamos de você"). */
+    requiresClientAction: boolean("requires_client_action").notNull().default(false),
+    clientInstructions: text("client_instructions"),
+    position: integer("position").notNull().default(0),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [index("onboarding_template_steps_position_idx").on(t.position)],
+);
+
+export const ONBOARDING_STATUS = ["em_andamento", "concluido"] as const;
+export type OnboardingStatus = (typeof ONBOARDING_STATUS)[number];
+
+/** Um onboarding por cliente. As etapas são uma cópia do modelo no início. */
+export const clientOnboardings = pgTable("client_onboardings", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  clientId: uuid("client_id")
+    .notNull()
+    .unique()
+    .references(() => clients.id, { onDelete: "cascade" }),
+  /** D0: início do trabalho da Oxford com o cliente. */
+  startDate: timestamp("start_date").notNull(),
+  status: text("status").notNull().default("em_andamento"),
+  completedAt: timestamp("completed_at"),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const clientOnboardingSteps = pgTable(
+  "client_onboarding_steps",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    onboardingId: uuid("onboarding_id")
+      .notNull()
+      .references(() => clientOnboardings.id, { onDelete: "cascade" }),
+    /** Tarefa gerada. Nula = tarefa excluída (a etapa sai da contagem). */
+    taskId: uuid("task_id").references(() => tasks.id, { onDelete: "set null" }),
+    title: text("title").notNull(),
+    phase: text("phase").notNull(),
+    responsibleRole: text("responsible_role").notNull(),
+    position: integer("position").notNull().default(0),
+    /** Ids de client_onboarding_steps que precisam estar concluídas antes. */
+    dependsOn: uuid("depends_on").array().notNull().default(sql`'{}'::uuid[]`),
+    clientVisible: boolean("client_visible").notNull().default(false),
+    requiresClientAction: boolean("requires_client_action").notNull().default(false),
+    clientInstructions: text("client_instructions"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("client_onboarding_steps_onboarding_idx").on(t.onboardingId),
+    uniqueIndex("client_onboarding_steps_task_idx").on(t.taskId),
+  ],
+);
+
+// ---------------------------------------------------------------------------
 // Integrações de performance (Meta/Google Ads — seção 8 do PRD)
 // ---------------------------------------------------------------------------
 
@@ -584,7 +840,12 @@ export const clientIntegrations = pgTable(
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
   (t) => [
-    uniqueIndex("client_integration_uniq").on(t.clientId, t.platform),
+    // Um cliente pode ter várias contas da mesma plataforma (uma por ID).
+    uniqueIndex("client_integration_uniq").on(
+      t.clientId,
+      t.platform,
+      t.externalAccountId,
+    ),
     index("client_integrations_client_idx").on(t.clientId),
   ],
 );
@@ -620,6 +881,11 @@ export const metricSnapshots = pgTable(
       .notNull()
       .references(() => clients.id, { onDelete: "cascade" }),
     platform: text("platform").notNull(),
+    // Conta de anúncios de origem (null = snapshots antigos, anteriores às
+    // múltiplas contas por plataforma).
+    integrationId: uuid("integration_id").references(() => clientIntegrations.id, {
+      onDelete: "cascade",
+    }),
     // Período coberto (ex: "last_30d", "last_7d").
     period: text("period").notNull(),
     payload: jsonb("payload").notNull(),
@@ -627,6 +893,7 @@ export const metricSnapshots = pgTable(
   },
   (t) => [
     index("metric_snapshots_lookup_idx").on(t.clientId, t.platform, t.period),
+    index("metric_snapshots_integration_idx").on(t.integrationId, t.period),
     index("metric_snapshots_collected_idx").on(t.collectedAt),
   ],
 );

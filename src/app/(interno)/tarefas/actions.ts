@@ -192,7 +192,10 @@ export async function changeStatusAction(
     return { ok: false, error: "Informe o motivo da reprovação." };
   }
 
-  const res = await changeTaskStatus(taskId, next, user.id);
+  // Admin pode furar a ordem das etapas de onboarding.
+  const res = await changeTaskStatus(taskId, next, user.id, {
+    skipPrerequisites: user.isAdmin,
+  });
   if (!res.ok) return res;
   if (next === "reprovada") {
     await logTaskActivity(taskId, user.id, "reprovou", `Motivo: ${motivo}`);

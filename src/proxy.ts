@@ -11,10 +11,12 @@ import { CLIENT_COOKIE } from "@/lib/client-cookie";
  * Components/actions. Aqui só redirecionamos visitantes não autenticados,
  * mantendo os dois mundos estritamente separados.
  */
+// /api/cron valida o próprio segredo (Bearer CRON_SECRET), sem cookie de sessão.
+// Webhooks da Shopify: sem cookie de sessão; autenticados por HMAC na rota.
 const INTERNAL_PUBLIC = [
   "/login",
   "/convite",
-  // Webhooks da Shopify: sem cookie de sessão; autenticados por HMAC na rota.
+  "/api/cron",
   "/api/integracoes/shopify/webhooks",
 ];
 const PORTAL_PUBLIC = ["/portal/login", "/portal/entrar"];

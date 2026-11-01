@@ -1,5 +1,5 @@
 {
-  "id": "18cd1e49-6e83-4204-b341-75045889472e",
+  "id": "c4acd4b6-9ba3-4282-86bf-39deb1b052c5",
   "prevId": "bbfd8b3e-4b3d-4627-84a9-206c2b3ab5f5",
   "version": "7",
   "dialect": "postgresql",
@@ -429,108 +429,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.client_members": {
-      "name": "client_members",
-      "schema": "",
-      "columns": {
-        "client_id": {
-          "name": "client_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "added_by": {
-          "name": "added_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "client_members_user_idx": {
-          "name": "client_members_user_idx",
-          "columns": [
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "client_members_client_id_clients_id_fk": {
-          "name": "client_members_client_id_clients_id_fk",
-          "tableFrom": "client_members",
-          "tableTo": "clients",
-          "columnsFrom": [
-            "client_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "client_members_user_id_users_id_fk": {
-          "name": "client_members_user_id_users_id_fk",
-          "tableFrom": "client_members",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "client_members_added_by_users_id_fk": {
-          "name": "client_members_added_by_users_id_fk",
-          "tableFrom": "client_members",
-          "tableTo": "users",
-          "columnsFrom": [
-            "added_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "client_members_client_id_user_id_pk": {
-          "name": "client_members_client_id_user_id_pk",
-          "columns": [
-            "client_id",
-            "user_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.client_sessions": {
       "name": "client_sessions",
       "schema": "",
@@ -739,6 +637,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": true
+        },
+        "dashboard_config": {
+          "name": "dashboard_config",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
         },
         "created_at": {
           "name": "created_at",
@@ -1579,6 +1483,13 @@
         },
         "is_system": {
           "name": "is_system",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "is_active": {
+          "name": "is_active",
           "type": "boolean",
           "primaryKey": false,
           "notNull": true,

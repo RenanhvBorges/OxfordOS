@@ -1,7 +1,8 @@
 import "server-only";
 import { cache } from "react";
 import { cookies } from "next/headers";
-import { randomBytes } from "crypto";
+import { createHash, randomBytes } from "crypto";
+import { decrypt, encrypt } from "./crypto";
 import { db } from "@/db";
 import {
   clientUsers,
@@ -11,7 +12,7 @@ import {
 } from "@/db/schema";
 import { eq, and, gt, isNull } from "drizzle-orm";
 import { CLIENT_COOKIE } from "./client-cookie";
-import { getAppUrl } from "./app-url";
+import { getRequestOrigin } from "./request-origin";
 
 /**
  * Autenticação do Modo Cliente — isolada da autenticação de colaboradores
@@ -19,14 +20,13 @@ import { getAppUrl } from "./app-url";
  * cliente vive num cookie próprio (`oxford_client_session`).
  *
  * Sem envio de e-mail: o link é gerado sob demanda e entregue manualmente
- * pelo time da Oxford (WhatsApp etc.) — ver `generateClientMagicLink`.
+ * pelo time da Oxford (WhatsApp etc.) — ver `generateClientAccessLink`.
  * Por isso não há fluxo de "esqueci meu acesso" self-service: sem um canal
  * verificado para entregar o link, mostrar/enviar por e-mail digitado
  * livremente permitiria que qualquer pessoa que soubesse o endereço de um
  * contato entrasse como ele.
  */
 
-const MAGIC_TTL_MIN = 30;
 const SESSION_TTL_DAYS = 14;
 
 export interface CurrentClient {
@@ -37,12 +37,16 @@ export interface CurrentClient {
   clientName: string;
 }
 
+const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
+
 /**
- * Gera um magic link de acesso ao portal para um contato do cliente. Não
- * envia nada — retorna a URL para o colaborador copiar e compartilhar
- * manualmente (WhatsApp, etc).
+ * Link de acesso ao portal de um contato. É PERMANENTE: não expira e pode ser
+ * aberto quantas vezes for preciso (cada abertura inicia uma sessão). Chamar
+ * de novo devolve o mesmo link. Para invalidá-lo, revogue o acesso do contato
+ * (o próximo link gerado será outro). Não envia nada — o colaborador copia e
+ * compartilha manualmente (WhatsApp etc).
  */
-export async function generateClientMagicLink(clientUserId: string) {
+export async function generateClientAccessLink(clientUserId: string) {
   const [cu] = await db
     .select()
     .from(clientUsers)
@@ -50,41 +54,28 @@ export async function generateClientMagicLink(clientUserId: string) {
     .limit(1);
   if (!cu || !cu.isActive) return { ok: false as const, error: "Contato inválido." };
 
-  const token = randomBytes(32).toString("hex");
-  await db.insert(clientMagicLinks).values({
-    clientUserId,
-    token,
-    expiresAt: new Date(Date.now() + MAGIC_TTL_MIN * 60 * 1000),
-  });
+  let token: string;
+  if (cu.accessTokenCipher) {
+    token = decrypt(cu.accessTokenCipher);
+  } else {
+    token = randomBytes(32).toString("hex");
+    await db
+      .update(clientUsers)
+      .set({ accessTokenHash: hashToken(token), accessTokenCipher: encrypt(token) })
+      .where(eq(clientUsers.id, clientUserId));
+  }
 
-  const url = `${getAppUrl()}/portal/entrar/${token}`;
-  return { ok: true as const, url, expiresInMin: MAGIC_TTL_MIN };
+  // Domínio que o colaborador está usando agora (não uma URL fixa que envelhece).
+  const url = `${await getRequestOrigin()}/portal/entrar/${token}`;
+  return { ok: true as const, url };
 }
 
-/** Valida o magic link e cria a sessão de cliente (cookie). Retorna sucesso. */
-export async function consumeMagicLink(token: string) {
-  const [link] = await db
-    .select()
-    .from(clientMagicLinks)
-    .where(
-      and(
-        eq(clientMagicLinks.token, token),
-        isNull(clientMagicLinks.usedAt),
-        gt(clientMagicLinks.expiresAt, new Date()),
-      ),
-    )
-    .limit(1);
-  if (!link) return { ok: false as const, error: "Link inválido ou expirado." };
-
-  await db
-    .update(clientMagicLinks)
-    .set({ usedAt: new Date() })
-    .where(eq(clientMagicLinks.id, link.id));
-
+/** Cria a sessão do cliente e grava o cookie. */
+async function startClientSession(clientUserId: string) {
   const sessionToken = randomBytes(32).toString("hex");
   const expiresAt = new Date(Date.now() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000);
   await db.insert(clientSessions).values({
-    clientUserId: link.clientUserId,
+    clientUserId,
     token: sessionToken,
     expiresAt,
   });
@@ -97,6 +88,44 @@ export async function consumeMagicLink(token: string) {
     path: "/",
     expires: expiresAt,
   });
+}
+
+/**
+ * Valida o link de acesso e inicia a sessão. Aceita o link permanente e, por
+ * compatibilidade, links temporários antigos (30 min, uso único) ainda não usados.
+ */
+export async function consumeMagicLink(token: string) {
+  // 1) Link permanente.
+  const [permanent] = await db
+    .select({ id: clientUsers.id, isActive: clientUsers.isActive })
+    .from(clientUsers)
+    .where(eq(clientUsers.accessTokenHash, hashToken(token)))
+    .limit(1);
+  if (permanent) {
+    if (!permanent.isActive) return { ok: false as const, error: "Acesso desativado." };
+    await startClientSession(permanent.id);
+    return { ok: true as const };
+  }
+
+  // 2) Link temporário antigo.
+  const [link] = await db
+    .select()
+    .from(clientMagicLinks)
+    .where(
+      and(
+        eq(clientMagicLinks.token, token),
+        isNull(clientMagicLinks.usedAt),
+        gt(clientMagicLinks.expiresAt, new Date()),
+      ),
+    )
+    .limit(1);
+  if (!link) return { ok: false as const, error: "Link inválido." };
+
+  await db
+    .update(clientMagicLinks)
+    .set({ usedAt: new Date() })
+    .where(eq(clientMagicLinks.id, link.id));
+  await startClientSession(link.clientUserId);
   return { ok: true as const };
 }
 

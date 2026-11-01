@@ -1,6 +1,6 @@
 import "server-only";
 import { db } from "@/db";
-import { clientIntegrations, metricSnapshots } from "@/db/schema";
+import { clientIntegrations } from "@/db/schema";
 import { and, eq, ne } from "drizzle-orm";
 import { encrypt } from "@/lib/crypto";
 import { clearSnapshots } from "@/lib/metrics-service";
@@ -49,7 +49,7 @@ export async function saveShopifyStore(params: {
   if (existing) {
     // Trocou de loja: os números antigos são de outra loja, descarta.
     if (existing.externalAccountId !== params.shop) {
-      await clearSnapshots(params.clientId, "shopify");
+      await clearSnapshots(existing.id);
     }
     await db.update(clientIntegrations).set(values).where(eq(clientIntegrations.id, existing.id));
     return existing.id;
@@ -82,7 +82,7 @@ export async function markShopUninstalled(shop: string) {
 /** shop/redact (48h após a desinstalação): apaga tudo o que temos da loja. */
 export async function redactShop(shop: string) {
   const rows = await db
-    .select({ id: clientIntegrations.id, clientId: clientIntegrations.clientId })
+    .select({ id: clientIntegrations.id })
     .from(clientIntegrations)
     .where(
       and(
@@ -91,9 +91,7 @@ export async function redactShop(shop: string) {
       ),
     );
   for (const r of rows) {
-    await db
-      .delete(metricSnapshots)
-      .where(and(eq(metricSnapshots.clientId, r.clientId), eq(metricSnapshots.platform, "shopify")));
+    // Os snapshots saem junto (FK com ON DELETE CASCADE).
     await db.delete(clientIntegrations).where(eq(clientIntegrations.id, r.id));
   }
 }

@@ -66,6 +66,7 @@ async function main() {
           description: roleDef.description,
           sector: roleDef.sector,
           isSystem: true,
+          isActive: roleDef.active !== false,
         })
         .returning();
       roleId = inserted.id;
@@ -80,6 +81,7 @@ async function main() {
           name: roleDef.name,
           description: roleDef.description,
           sector: roleDef.sector,
+          isActive: roleDef.active !== false,
         })
         .where(eq(roles.id, roleId));
     }

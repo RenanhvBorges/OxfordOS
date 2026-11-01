@@ -1,6 +1,13 @@
 import { createHmac } from "crypto";
-import type { AdsProvider, FetchParams, CampaignMetrics, AdAccount } from "./types";
-import { sumCampaigns, AdsApiError } from "./types";
+import type {
+  AdsProvider,
+  FetchParams,
+  CampaignMetrics,
+  AdAccount,
+  DailyPoint,
+} from "./types";
+import { sumCampaigns, fillDailyGaps, AdsApiError } from "./types";
+import { metaEventLabel, metaEvents } from "./events";
 
 /**
  * Meta Marketing API (Graph API) — insights por campanha, somente leitura.
@@ -24,6 +31,7 @@ interface MetaAction {
   value: string;
 }
 interface MetaInsightRow {
+  date_start?: string;
   campaign_id?: string;
   campaign_name?: string;
   spend?: string;
@@ -45,31 +53,35 @@ interface MetaErrorBody {
   error_user_msg?: string;
 }
 
-/**
- * Tipos de ação por resultado, em ordem de preferência. A Meta reporta o
- * mesmo evento sob vários action_types (ex: "lead" já inclui o lead do pixel
- * e o do formulário) — somá-los contaria o mesmo lead 2 ou 3 vezes. Por isso
- * usamos só o primeiro tipo presente de cada grupo.
- */
-const LEAD_TYPES = [
-  "lead",
-  "onsite_conversion.lead_grouped",
-  "offsite_conversion.fb_pixel_lead",
-];
-const PURCHASE_TYPES = [
-  "omni_purchase",
-  "purchase",
-  "offsite_conversion.fb_pixel_purchase",
-];
-const MESSAGE_TYPES = ["onsite_conversion.messaging_conversation_started_7d"];
+/** Métricas de uma linha de insights (campanha ou dia). */
+function rowMetrics(r: MetaInsightRow) {
+  const { events, eventValues } = metaEvents(r.actions, r.action_values);
+  const leads = events["std.lead"] ?? 0;
+  const purchases = events["std.purchase"] ?? 0;
+  const messages = events["std.message"] ?? 0;
+  return {
+    spend: Number(r.spend || 0),
+    impressions: Number(r.impressions || 0),
+    clicks: Number(r.clicks || 0),
+    conversions: leads + purchases + messages,
+    revenue: eventValues["std.purchase"] ?? 0,
+    leads,
+    purchases,
+    messages,
+    events,
+    eventValues,
+  };
+}
 
-function pickAction(actions: MetaAction[] | undefined, types: string[]): number {
-  if (!actions) return 0;
-  for (const type of types) {
-    const hit = actions.find((a) => a.action_type === type);
-    if (hit) return Number(hit.value || 0);
+/** Nomes legíveis dos eventos brutos presentes nas linhas. */
+function labelsFor(rows: MetaInsightRow[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const r of rows) {
+    for (const a of [...(r.actions ?? []), ...(r.action_values ?? [])]) {
+      out[`meta.${a.action_type}`] = metaEventLabel(a.action_type);
+    }
   }
-  return 0;
+  return out;
 }
 
 function authParams(token: string): Record<string, string> {
@@ -128,6 +140,13 @@ export function normalizeMetaAccountId(id: string): string {
   return `act_${digits}`;
 }
 
+/** Preset da Meta ou intervalo personalizado (time_range). */
+function dateParams(period: FetchParams["period"]): Record<string, string> {
+  return typeof period === "string"
+    ? { date_preset: period }
+    : { time_range: JSON.stringify({ since: period.since, until: period.until }) };
+}
+
 export const metaAdsProvider: AdsProvider = {
   platform: "meta_ads",
   async fetchMetrics({ externalAccountId, credential, period }: FetchParams) {
@@ -142,7 +161,7 @@ export const metaAdsProvider: AdsProvider = {
       level: "campaign",
       fields:
         "campaign_id,campaign_name,spend,impressions,clicks,actions,action_values,account_currency",
-      date_preset: period,
+      ...dateParams(period),
       // Mesma janela de atribuição configurada na conta (bate com o
       // Gerenciador de Anúncios).
       use_account_attribution_setting: "true",
@@ -165,25 +184,45 @@ export const metaAdsProvider: AdsProvider = {
       currency = info.currency || "BRL";
     }
 
-    const campaigns: CampaignMetrics[] = rows.map((r) => {
-      const leads = pickAction(r.actions, LEAD_TYPES);
-      const purchases = pickAction(r.actions, PURCHASE_TYPES);
-      const messages = pickAction(r.actions, MESSAGE_TYPES);
-      return {
-        campaignId: r.campaign_id || "",
-        campaignName: r.campaign_name || "(sem nome)",
-        spend: Number(r.spend || 0),
-        impressions: Number(r.impressions || 0),
-        clicks: Number(r.clicks || 0),
-        conversions: leads + purchases + messages,
-        revenue: pickAction(r.action_values, PURCHASE_TYPES),
-        leads,
-        purchases,
-        messages,
-      };
-    });
+    const campaigns: CampaignMetrics[] = rows.map((r) => ({
+      campaignId: r.campaign_id || "",
+      campaignName: r.campaign_name || "(sem nome)",
+      ...rowMetrics(r),
+    }));
 
-    return { ...sumCampaigns(campaigns, currency), source: "live" };
+    // Série diária do mesmo período (base dos gráficos). Falha aqui não
+    // derruba a coleta: os totais e as campanhas continuam valendo.
+    let daily: DailyPoint[] | undefined;
+    let dailyError: string | undefined;
+    try {
+      const dailyParams = new URLSearchParams({
+        level: "account",
+        time_increment: "1",
+        fields: "spend,impressions,clicks,actions,action_values",
+        ...dateParams(period),
+        use_account_attribution_setting: "true",
+        limit: "100",
+        ...authParams(credential),
+      });
+      const dayRows = await graphGetAll<MetaInsightRow>(
+        `${GRAPH}/${account}/insights?${dailyParams}`,
+      );
+      daily = fillDailyGaps(
+        dayRows
+          .filter((r) => r.date_start)
+          .map((r) => ({ date: r.date_start!, ...rowMetrics(r) })),
+      );
+    } catch (err) {
+      dailyError = err instanceof Error ? err.message : String(err);
+    }
+
+    return {
+      ...sumCampaigns(campaigns, currency),
+      daily,
+      dailyError,
+      eventLabels: labelsFor(rows),
+      source: "live",
+    };
   },
 };
 

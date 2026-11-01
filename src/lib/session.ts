@@ -9,7 +9,7 @@ import {
   roles,
   permissions,
 } from "@/db/schema";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 
 export interface CurrentUser {
   id: string;
@@ -45,7 +45,7 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
     .select({ id: roles.id, key: roles.key })
     .from(userRoles)
     .innerJoin(roles, eq(userRoles.roleId, roles.id))
-    .where(eq(userRoles.userId, u.id));
+    .where(and(eq(userRoles.userId, u.id), eq(roles.isActive, true)));
 
   const roleIds = roleRows.map((r) => r.id);
 

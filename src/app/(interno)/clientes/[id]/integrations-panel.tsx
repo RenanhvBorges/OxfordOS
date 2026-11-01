@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { Button, Input, Card, Badge } from "@/components/ui";
 import { fmtRelative } from "@/lib/format";
+import { PlatformLogo } from "@/components/platform-logo";
 import {
   saveIntegrationAction,
   syncIntegrationAction,
@@ -140,13 +141,14 @@ export function IntegrationsPanel({
         </h2>
         {canManage && !open && (
           <Button size="sm" variant="secondary" onClick={openForm}>
-            Conectar plataforma
+            Conectar conta
           </Button>
         )}
       </div>
       <p className="mb-3 text-xs text-ink-400">
         Somente leitura: o app lê as métricas, nunca altera as campanhas. As
-        credenciais ficam cifradas.
+        credenciais ficam cifradas. Um cliente pode ter várias contas da mesma
+        plataforma: os números delas são somados no dashboard.
       </p>
 
       {integrations.length > 0 && (
@@ -161,6 +163,7 @@ export function IntegrationsPanel({
               <li key={i.id} className="flex items-center justify-between gap-3 py-3">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
+                    <PlatformLogo platform={i.platform} size={16} />
                     <span className="text-sm font-medium text-ink-800">
                       {plat?.label ?? i.platform}
                     </span>
@@ -256,7 +259,14 @@ export function IntegrationsPanel({
               className={selectCls}
             >
               <option value="">Escolha a conta de anúncios do cliente…</option>
-              {accounts.map((a) => (
+              {accounts
+                .filter(
+                  (a) =>
+                    !integrations.some(
+                      (i) => i.platform === platform && i.externalAccountId === a.id,
+                    ),
+                )
+                .map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.name} ({a.id}){a.currency ? ` · ${a.currency}` : ""}
                 </option>

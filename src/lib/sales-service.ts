@@ -166,7 +166,7 @@ export async function buildSalesBlock(
     .where(
       and(
         eq(metricSnapshots.clientId, clientId),
-        eq(metricSnapshots.platform, SHOPIFY_PLATFORM),
+        eq(metricSnapshots.integrationId, integration.id),
       ),
     )
     .orderBy(metricSnapshots.period, desc(metricSnapshots.collectedAt));
