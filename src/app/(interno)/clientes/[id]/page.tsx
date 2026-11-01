@@ -11,6 +11,8 @@ import { PortalContacts } from "./portal-contacts";
 import { IntegrationsPanel } from "./integrations-panel";
 import { TeamPanel } from "./team-panel";
 import { PerformanceDashboard } from "@/components/performance-dashboard";
+import { SalesDashboard } from "@/components/sales-dashboard";
+import { buildSalesBlock } from "@/lib/sales-service";
 import { TaskCard, type TaskCardData } from "@/components/task-card";
 import { Button, Card, Badge } from "@/components/ui";
 import { AREA_META } from "@/lib/tasks";
@@ -76,6 +78,9 @@ export default async function ClientProjectPage({
     canManageIntegrations ? getClientIntegrations(id) : Promise.resolve([]),
     showPerformance ? buildPerformanceBlocks(id) : Promise.resolve([]),
   ]);
+  const salesBlock = showPerformance ? await buildSalesBlock(id, perfBlocks) : null;
+  const sp = await searchParams;
+  const shopifyStatus = typeof sp.shopify === "string" ? sp.shopify : null;
 
   // Agrupa por área (o projeto do cliente cruza áreas — D7).
   const byArea = new Map<string, TaskCardData[]>();
@@ -154,6 +159,15 @@ export default async function ClientProjectPage({
         </section>
       )}
 
+      {salesBlock && (
+        <section>
+          <h2 className="mb-3 text-sm font-semibold text-ink-700">
+            Vendas × Campanhas (Shopify)
+          </h2>
+          <SalesDashboard block={salesBlock} />
+        </section>
+      )}
+
       {canManageIntegrations && (
         <IntegrationsPanel
           clientId={client.id}
@@ -167,6 +181,7 @@ export default async function ClientProjectPage({
             lastSyncedAt: i.lastSyncedAt ? i.lastSyncedAt.toISOString() : null,
           }))}
           canManage={canManageIntegrations}
+          shopifyStatus={shopifyStatus}
         />
       )}
 

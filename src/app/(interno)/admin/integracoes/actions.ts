@@ -18,6 +18,10 @@ import {
 import { syncAllIntegrations } from "@/lib/metrics-service";
 import { AdsApiError, type AdAccount } from "@/lib/ads";
 import { AD_PLATFORM, type AdPlatform } from "@/db/schema";
+import {
+  deleteShopifyAppCredentials,
+  saveShopifyAppCredentials,
+} from "@/lib/shopify/app-credentials";
 
 export type AdminIntegrationResult = {
   ok: boolean;
@@ -132,4 +136,28 @@ export async function syncAllAction(): Promise<AdminIntegrationResult> {
         ? undefined
         : `${res.ok}/${res.total} atualizada(s) — veja os erros na página de cada cliente.`,
   };
+}
+
+/** Salva o Client ID e o Client Secret do app da Shopify (Partner Dashboard). */
+export async function saveShopifyAppAction(
+  clientId: string,
+  clientSecret: string,
+): Promise<AdminIntegrationResult> {
+  const admin = await requireAdmin();
+  const id = clientId.trim();
+  const secret = clientSecret.trim();
+  if (!id || !secret) return { ok: false, error: "Informe o Client ID e o Client Secret." };
+  if (/\s/.test(id) || /\s/.test(secret)) {
+    return { ok: false, error: "Os valores não podem ter espaços." };
+  }
+  await saveShopifyAppCredentials({ clientId: id, clientSecret: secret, updatedBy: admin.id });
+  revalidatePath("/admin/integracoes");
+  return { ok: true, message: "Credenciais do app Shopify salvas (cifradas)." };
+}
+
+export async function removeShopifyAppAction(): Promise<AdminIntegrationResult> {
+  await requireAdmin();
+  await deleteShopifyAppCredentials();
+  revalidatePath("/admin/integracoes");
+  return { ok: true, message: "Credenciais do app Shopify removidas." };
 }

@@ -127,9 +127,13 @@ export async function removeIntegrationAction(
   if (!(await canAccessClient(user, clientId))) {
     return { ok: false, error: "Você não tem acesso a este cliente." };
   }
-  await db
+  const [removed] = await db
     .delete(clientIntegrations)
-    .where(and(eq(clientIntegrations.id, integrationId), eq(clientIntegrations.clientId, clientId)));
+    .where(and(eq(clientIntegrations.id, integrationId), eq(clientIntegrations.clientId, clientId)))
+    .returning({ platform: clientIntegrations.platform });
+  // Vendas da Shopify: sem a integração não há o que mostrar (as de anúncios
+  // seguem o comportamento anterior).
+  if (removed?.platform === "shopify") await clearSnapshots(clientId, "shopify");
   revalidatePath(`/clientes/${clientId}`);
   return { ok: true, message: "Integração removida." };
 }

@@ -11,7 +11,12 @@ import { CLIENT_COOKIE } from "@/lib/client-cookie";
  * Components/actions. Aqui só redirecionamos visitantes não autenticados,
  * mantendo os dois mundos estritamente separados.
  */
-const INTERNAL_PUBLIC = ["/login", "/convite"];
+const INTERNAL_PUBLIC = [
+  "/login",
+  "/convite",
+  // Webhooks da Shopify: sem cookie de sessão; autenticados por HMAC na rota.
+  "/api/integracoes/shopify/webhooks",
+];
 const PORTAL_PUBLIC = ["/portal/login", "/portal/entrar"];
 
 export function proxy(request: NextRequest) {

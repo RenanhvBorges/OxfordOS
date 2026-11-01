@@ -2,6 +2,12 @@ import { headers } from "next/headers";
 import { getPlatformCredential } from "@/lib/ads/credentials";
 import { missingGoogleEnv, googleRedirectUri } from "@/lib/ads/google-oauth";
 import { isSampleMode } from "@/lib/ads";
+import { getShopifyAppStatus } from "@/lib/shopify/app-credentials";
+import {
+  SHOPIFY_SCOPES,
+  shopifyRedirectUri,
+  shopifyWebhookUri,
+} from "@/lib/shopify/oauth";
 import { IntegracoesClient } from "./integracoes-client";
 
 // Conexões da Oxford com as plataformas de anúncio (nível empresa).
@@ -14,10 +20,12 @@ export default async function IntegracoesPage({
   const h = await headers();
   const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000";
   const proto = h.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
-  const [meta, googleCred] = await Promise.all([
+  const [meta, googleCred, shopify] = await Promise.all([
     getPlatformCredential("meta_ads"),
     getPlatformCredential("google_ads"),
+    getShopifyAppStatus(),
   ]);
+  const origin = `${proto}://${host}`;
 
   return (
     <IntegracoesClient
@@ -36,7 +44,14 @@ export default async function IntegracoesPage({
         missingEnv: missingGoogleEnv(),
       }}
       googleStatus={google ?? null}
-      googleCallbackUrl={googleRedirectUri(`${proto}://${host}`)}
+      googleCallbackUrl={googleRedirectUri(origin)}
+      shopify={{
+        ...shopify,
+        redirectUrl: shopifyRedirectUri(origin),
+        webhookUrl: shopifyWebhookUri(origin),
+        appUrl: origin,
+        scopes: SHOPIFY_SCOPES,
+      }}
     />
   );
 }

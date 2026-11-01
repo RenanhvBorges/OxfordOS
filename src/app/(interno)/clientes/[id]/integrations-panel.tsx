@@ -26,6 +26,25 @@ const PLATFORMS = [
   { key: "google_ads", label: "Google Ads", hint: "Customer ID (só dígitos)" },
 ];
 
+const SHOPIFY_STATUS: Record<string, { ok: boolean; text: string }> = {
+  ok: { ok: true, text: "Loja Shopify conectada e vendas coletadas." },
+  ok_sem_dados: {
+    ok: true,
+    text: "Loja conectada, mas a primeira coleta falhou — use “Sincronizar” e veja o erro.",
+  },
+  negado: { ok: false, text: "A autorização foi cancelada na Shopify." },
+  estado: { ok: false, text: "Sessão de conexão expirada ou inválida. Tente de novo." },
+  env: {
+    ok: false,
+    text: "O app da Shopify ainda não foi configurado (Administração → Integrações).",
+  },
+  loja: { ok: false, text: "Domínio da loja inválido. Use algo como minha-loja.myshopify.com." },
+  em_uso: { ok: false, text: "Esta loja já está conectada a outro cliente." },
+  escopo: { ok: false, text: "A loja não concedeu a permissão de leitura de pedidos." },
+  permissao: { ok: false, text: "Sem permissão para gerenciar integrações." },
+  erro: { ok: false, text: "Não foi possível concluir a conexão com a Shopify." },
+};
+
 const selectCls =
   "h-10 w-full rounded-lg border border-ink-200 bg-white px-3 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/25";
 
@@ -39,14 +58,28 @@ export function IntegrationsPanel({
   clientId,
   integrations,
   canManage,
+  shopifyStatus = null,
 }: {
   clientId: string;
   integrations: Integration[];
   canManage: boolean;
+  shopifyStatus?: string | null;
 }) {
   const [pending, startTransition] = useTransition();
   const [open, setOpen] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(
+    shopifyStatus ? (SHOPIFY_STATUS[shopifyStatus] ?? null) : null,
+  );
+  const [shopDomain, setShopDomain] = useState("");
+  const hasShopify = integrations.some((i) => i.platform === "shopify");
+
+  function connectShopify(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!shopDomain.trim()) return;
+    window.location.href = `/api/integracoes/shopify/conectar?clientId=${encodeURIComponent(
+      clientId,
+    )}&shop=${encodeURIComponent(shopDomain.trim())}`;
+  }
   const [platform, setPlatform] = useState(PLATFORMS[0].key);
   const [accounts, setAccounts] = useState<AdAccount[] | null>(null);
   const [accountId, setAccountId] = useState("");
@@ -103,7 +136,7 @@ export function IntegrationsPanel({
     <Card className="p-6">
       <div className="mb-1 flex items-center justify-between">
         <h2 className="text-sm font-semibold text-ink-700">
-          Integrações de anúncios ({integrations.length})
+          Integrações ({integrations.length})
         </h2>
         {canManage && !open && (
           <Button size="sm" variant="secondary" onClick={openForm}>
@@ -119,7 +152,10 @@ export function IntegrationsPanel({
       {integrations.length > 0 && (
         <ul className="mb-3 divide-y divide-ink-100">
           {integrations.map((i) => {
-            const plat = PLATFORMS.find((p) => p.key === i.platform);
+            const plat =
+              i.platform === "shopify"
+                ? { label: "Shopify (vendas)" }
+                : PLATFORMS.find((p) => p.key === i.platform);
             const st = STATUS_META[i.status] ?? STATUS_META.ativa;
             return (
               <li key={i.id} className="flex items-center justify-between gap-3 py-3">
@@ -167,6 +203,29 @@ export function IntegrationsPanel({
             );
           })}
         </ul>
+      )}
+
+      {canManage && !hasShopify && (
+        <form
+          onSubmit={connectShopify}
+          className="mb-3 space-y-2 border-t border-ink-100 pt-3"
+        >
+          <p className="text-xs text-ink-500">
+            Loja Shopify (vendas): informe o domínio da loja e autorize o app.
+            Para cruzar vendas com campanhas, os anúncios precisam enviar
+            utm_campaign com o ID da campanha.
+          </p>
+          <div className="flex gap-2">
+            <Input
+              value={shopDomain}
+              onChange={(e) => setShopDomain(e.target.value)}
+              placeholder="minha-loja.myshopify.com"
+            />
+            <Button type="submit" size="sm" variant="secondary" disabled={!shopDomain.trim()}>
+              Conectar Shopify
+            </Button>
+          </div>
+        </form>
       )}
 
       {open && canManage && (
