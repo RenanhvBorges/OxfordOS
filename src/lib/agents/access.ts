@@ -1,4 +1,5 @@
 import "server-only";
+import { notFound } from "next/navigation";
 import { can, getCurrentUser, type CurrentUser } from "@/lib/session";
 
 /**
@@ -24,4 +25,15 @@ export async function agentsUserOrError(): Promise<
     return { ok: false, error: "Você não tem permissão para usar agentes." };
   }
   return { ok: true, user };
+}
+
+/**
+ * Para páginas do módulo: devolve o usuário ou responde 404 (módulo desligado ou
+ * sem permissão). Cada página chama isto, sem depender só do layout (que não
+ * reexecuta em toda navegação do cliente).
+ */
+export async function requireAgentsUser(): Promise<CurrentUser> {
+  const user = await getCurrentUser();
+  if (!user || !canUseAgents(user)) notFound();
+  return user;
 }

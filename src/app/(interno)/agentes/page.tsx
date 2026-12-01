@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireUser } from "@/lib/session";
+import { requireAgentsUser } from "@/lib/agents/access";
 import { getAgentStats, listAgents } from "@/lib/agents/agent-service";
 import { listProviders } from "@/lib/agents/provider-service";
 import { PROVIDER_LABEL } from "@/lib/agents/meta";
@@ -10,7 +10,7 @@ import { AgentAvatar } from "@/components/agent-avatar";
 import { Badge, Card } from "@/components/ui";
 
 export default async function AgentesPage() {
-  const user = await requireUser();
+  const user = await requireAgentsUser();
   const [agents, providers, stats] = await Promise.all([
     listAgents(user.id),
     listProviders(user.id),

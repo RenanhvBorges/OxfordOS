@@ -19,6 +19,7 @@ export type CronCheck = { ok: true; next: Date } | { ok: false; error: string };
 /** Valida um cron de 5 campos, a regra de intervalo mínimo e devolve a próxima execução. */
 export function checkCron(expr: string, tz: string, from: Date = new Date()): CronCheck {
   const clean = expr.trim().replace(/\s+/g, " ");
+  if (clean.length > 100) return { ok: false, error: "A expressão é longa demais." };
   if (clean.split(" ").length !== 5) {
     return { ok: false, error: "Use 5 campos: minuto hora dia mês dia-da-semana (ex: 0 9 * * 1-5)." };
   }

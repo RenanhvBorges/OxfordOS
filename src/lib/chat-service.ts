@@ -150,6 +150,8 @@ export async function listMessages(clientId: string): Promise<ChatMessageDTO[]> 
       color: aiAgents.color,
     })
     .from(chatMessages)
+    // ATENÇÃO: este join mostra o agente a TODOS que acessam o chat do cliente. Só campos
+    // visuais (avatar e cor) podem sair daqui: nunca instruções, chave, modelo ou dono.
     .leftJoin(aiAgents, eq(aiAgents.id, chatMessages.agentId))
     .where(eq(chatMessages.clientId, clientId))
     .orderBy(desc(chatMessages.createdAt))

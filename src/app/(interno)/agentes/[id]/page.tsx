@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { requireUser } from "@/lib/session";
+import { requireAgentsUser } from "@/lib/agents/access";
 import { getAgent } from "@/lib/agents/agent-service";
 import { listModelOptions, listProviders } from "@/lib/agents/provider-service";
 import type { AgentDTO } from "@/lib/agents/agent-service";
@@ -33,7 +33,7 @@ export default async function AgentePage({
 }) {
   const [{ id }, { aba }] = await Promise.all([params, searchParams]);
   const tab: Tab = TABS.some((t) => t.key === aba) ? (aba as Tab) : "configurar";
-  const user = await requireUser();
+  const user = await requireAgentsUser();
   const agent = await getAgent(user.id, id);
   if (!agent) notFound();
 
