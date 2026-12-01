@@ -87,16 +87,6 @@ export async function runTestMessage(
   if (!key) return { ok: false, error: "A chave de IA do agente não foi encontrada ou está ilegível." };
 
   const { maxRunsPerDay } = parseLimits(agent.limits);
-  if (maxRunsPerDay) {
-    const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
-    const [{ n }] = await db
-      .select({ n: sql<number>`count(*)::int` })
-      .from(agentRuns)
-      .where(and(eq(agentRuns.agentId, agentId), gte(agentRuns.startedAt, since)));
-    if (n >= maxRunsPerDay) {
-      return { ok: false, error: `Limite de ${maxRunsPerDay} execuções nas últimas 24h atingido.` };
-    }
-  }
 
   // Histórico antes de gravar a mensagem nova.
   const previous = await db
@@ -112,18 +102,37 @@ export async function runTestMessage(
   // A conversa precisa começar pelo usuário.
   while (history.length && history[0].role !== "user") history.shift();
 
-  await db.insert(agentTestMessages).values({ agentId, author: "usuario", body: message });
-  const [run] = await db
-    .insert(agentRuns)
-    .values({
-      agentId,
-      triggeredBy: ownerId,
-      origin: "teste",
-      provider: key.provider,
-      model: agent.model,
-      input: message,
-    })
-    .returning({ id: agentRuns.id });
+  // Checagem do limite + gravação numa transação com trava por agente: duas
+  // mensagens simultâneas não conseguem passar juntas do limite diário, e a
+  // mensagem nunca fica gravada sem a execução correspondente.
+  const started = await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${agentId}))`);
+    if (maxRunsPerDay) {
+      const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+      const [{ n }] = await tx
+        .select({ n: sql<number>`count(*)::int` })
+        .from(agentRuns)
+        .where(and(eq(agentRuns.agentId, agentId), gte(agentRuns.startedAt, since)));
+      if (n >= maxRunsPerDay) return null;
+    }
+    await tx.insert(agentTestMessages).values({ agentId, author: "usuario", body: message });
+    const [row] = await tx
+      .insert(agentRuns)
+      .values({
+        agentId,
+        triggeredBy: ownerId,
+        origin: "teste",
+        provider: key.provider,
+        model: agent.model,
+        input: message,
+      })
+      .returning({ id: agentRuns.id });
+    return row;
+  });
+  if (!started) {
+    return { ok: false, error: `Limite de ${maxRunsPerDay} execuções nas últimas 24h atingido.` };
+  }
+  const run = started;
 
   try {
     const result = await getProvider(key.provider).chat({

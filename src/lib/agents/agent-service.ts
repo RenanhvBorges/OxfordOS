@@ -34,12 +34,12 @@ export interface AgentDTO {
   updatedAt: string;
 }
 
-export async function listAgents(ownerId: string): Promise<AgentDTO[]> {
+async function selectAgents(ownerId: string, id?: string): Promise<AgentDTO[]> {
   const rows = await db
     .select({ agent: aiAgents, providerLabel: aiProviders.label, providerKind: aiProviders.provider })
     .from(aiAgents)
     .leftJoin(aiProviders, eq(aiProviders.id, aiAgents.providerId))
-    .where(eq(aiAgents.ownerId, ownerId))
+    .where(id ? and(eq(aiAgents.ownerId, ownerId), eq(aiAgents.id, id)) : eq(aiAgents.ownerId, ownerId))
     .orderBy(desc(aiAgents.updatedAt));
   return rows.map((r) => ({
     id: r.agent.id,
@@ -56,9 +56,16 @@ export async function listAgents(ownerId: string): Promise<AgentDTO[]> {
   }));
 }
 
+export function listAgents(ownerId: string): Promise<AgentDTO[]> {
+  return selectAgents(ownerId);
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function getAgent(ownerId: string, id: string): Promise<AgentDTO | null> {
-  const all = await listAgents(ownerId);
-  return all.find((a) => a.id === id) ?? null;
+  if (!UUID_RE.test(id)) return null; // id malformado → 404, não erro do banco
+  const [agent] = await selectAgents(ownerId, id);
+  return agent ?? null;
 }
 
 export interface AgentInput {
