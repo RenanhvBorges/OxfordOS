@@ -1,0 +1,20 @@
+import type { AiProviderKind } from "@/db/schema";
+
+// Metadados de exibição (sem "server-only": usado também em componentes de cliente).
+
+export const PROVIDER_LABEL: Record<AiProviderKind, string> = {
+  anthropic: "Anthropic (Claude)",
+  openai: "OpenAI (GPT)",
+};
+
+/** Sugestão de modelo ao criar um agente (o usuário pode trocar). */
+export const DEFAULT_MODEL: Record<AiProviderKind, string> = {
+  anthropic: "claude-opus-5-5",
+  openai: "gpt-5.5",
+};
+
+export const MAX_INSTRUCTIONS = 20_000;
+export const MAX_TEST_MESSAGE = 8_000;
+
+/** Lista de provedores para seletores (sem importar o schema no navegador). */
+export const PROVIDER_KINDS = Object.keys(PROVIDER_LABEL) as AiProviderKind[];
