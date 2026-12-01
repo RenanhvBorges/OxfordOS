@@ -5,9 +5,12 @@ import { getAgent } from "@/lib/agents/agent-service";
 import { listModelOptions, listProviders } from "@/lib/agents/provider-service";
 import type { AgentDTO } from "@/lib/agents/agent-service";
 import { listRuns, listTestMessages } from "@/lib/agents/run-service";
+import { listSchedules } from "@/lib/agents/schedule-service";
+import { listVisibleClients } from "@/lib/scope";
 import { AgentForm } from "../agent-form";
 import { TestChat } from "./test-chat";
 import { RunLog } from "./run-log";
+import { SchedulesPanel } from "./schedules-panel";
 
 // As actions desta página chamam o provedor de IA, que pode levar dezenas de segundos.
 export const maxDuration = 120;
@@ -15,6 +18,7 @@ export const maxDuration = 120;
 const TABS = [
   { key: "configurar", label: "Configurar" },
   { key: "testar", label: "Testar" },
+  { key: "agendamentos", label: "Agendamentos" },
   { key: "log", label: "Log" },
 ] as const;
 type Tab = (typeof TABS)[number]["key"];
@@ -54,6 +58,13 @@ export default async function AgentePage({
       {tab === "configurar" && (await renderForm(user.id, agent))}
       {tab === "testar" && (
         <TestChat agentId={agent.id} agentName={agent.name} messages={await listTestMessages(user.id, agent.id)} />
+      )}
+      {tab === "agendamentos" && (
+        <SchedulesPanel
+          agentId={agent.id}
+          schedules={await listSchedules(user.id, agent.id)}
+          clients={(await listVisibleClients(user)).filter((c) => c.isActive).map((c) => ({ id: c.id, name: c.name }))}
+        />
       )}
       {tab === "log" && <RunLog runs={await listRuns(user.id, agent.id)} />}
     </div>

@@ -1,6 +1,6 @@
 import "server-only";
 import { db } from "@/db";
-import { agentRuns, agentTestMessages, aiAgents, type AgentRunStatus } from "@/db/schema";
+import { agentRuns, agentSchedules, agentTestMessages, aiAgents, type AgentRunStatus } from "@/db/schema";
 import { and, asc, desc, eq, gte, sql } from "drizzle-orm";
 import { getProvider, ProviderError, type ChatTurn } from "./providers";
 import { resolveProviderKey } from "./provider-service";
@@ -218,6 +218,7 @@ export async function runTestMessage(
 export interface RunDTO {
   id: string;
   origin: string;
+  scheduleName: string | null;
   status: AgentRunStatus | "interrompida";
   provider: string | null;
   model: string | null;
@@ -233,18 +234,20 @@ export interface RunDTO {
 
 export async function listRuns(ownerId: string, agentId: string, limit = 50): Promise<RunDTO[]> {
   const rows = await db
-    .select({ r: agentRuns })
+    .select({ r: agentRuns, scheduleName: agentSchedules.name })
     .from(agentRuns)
     .innerJoin(aiAgents, eq(aiAgents.id, agentRuns.agentId))
+    .leftJoin(agentSchedules, eq(agentSchedules.id, agentRuns.scheduleId))
     .where(and(eq(agentRuns.agentId, agentId), eq(aiAgents.ownerId, ownerId)))
     .orderBy(desc(agentRuns.startedAt))
     .limit(limit);
   const now = Date.now();
-  return rows.map(({ r }) => {
+  return rows.map(({ r, scheduleName }) => {
     const stale = r.status === "executando" && now - r.startedAt.getTime() > STALE_MS;
     return {
       id: r.id,
       origin: r.origin,
+      scheduleName,
       status: stale ? "interrompida" : (r.status as AgentRunStatus),
       provider: r.provider,
       model: r.model,

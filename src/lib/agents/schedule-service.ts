@@ -1,7 +1,7 @@
 import "server-only";
 import { db } from "@/db";
 import { agentSchedules, aiAgents, clients, type ScheduleKind } from "@/db/schema";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, count, eq, sql } from "drizzle-orm";
 import { canAccessClient } from "@/lib/scope";
 import type { CurrentUser } from "@/lib/session";
 import { checkCron, isValidTimezone, localToUtc, utcToLocalInput } from "./cron";
@@ -159,13 +159,22 @@ type Result = { ok: true } | { ok: false; error: string };
 
 export async function createSchedule(user: CurrentUser, agentId: string, input: ScheduleInput): Promise<Result> {
   if (!(await ownsAgent(user.id, agentId))) return { ok: false, error: "Agente não encontrado." };
-  const existing = await listSchedules(user.id, agentId);
-  if (existing.length >= MAX_SCHEDULES_PER_AGENT) {
-    return { ok: false, error: `Cada agente pode ter até ${MAX_SCHEDULES_PER_AGENT} agendamentos.` };
-  }
   const v = await validate(user, input);
   if (!v.ok) return v;
-  await db.insert(agentSchedules).values({ ...v.values, agentId });
+  // Contagem + inserção sob trava por agente: requisições paralelas não passam do limite.
+  const created = await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"sched:" + agentId}))`);
+    const [{ n }] = await tx
+      .select({ n: count() })
+      .from(agentSchedules)
+      .where(eq(agentSchedules.agentId, agentId));
+    if (n >= MAX_SCHEDULES_PER_AGENT) return false;
+    await tx.insert(agentSchedules).values({ ...v.values, agentId });
+    return true;
+  });
+  if (!created) {
+    return { ok: false, error: `Cada agente pode ter até ${MAX_SCHEDULES_PER_AGENT} agendamentos.` };
+  }
   return { ok: true };
 }
 

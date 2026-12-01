@@ -300,6 +300,7 @@ Tudo é feito pela UI, sem código nem variáveis de ambiente:
 - **Chat** — no chat interno de um cliente (5.5), **qualquer colaborador** com acesso àquele chat pode chamar um agente. A resposta fica visível para a equipe Oxford, nunca para o cliente. Quando quem chama **não é o PM dono**, o agente **só analisa e responde**, sem executar nenhuma ação nas plataformas. Quando é o **PM dono**, o agente pode executar as ações permitidas.
 - **Chat privado com os agentes** — cada PM tem um chat só seu com os próprios agentes, separado do chat da equipe. Nele o agente pode executar as ações permitidas. Ninguém além do PM dono vê essa conversa.
 - **Ajustes** — é possível pedir ajuste na entrega do agente; o pedido e a nova versão ficam registrados.
+- **Tarefas agendadas** — o PM agenda execuções recorrentes (a cada hora, diária, dias úteis, semanal, mensal, cron avançado) ou únicas, com fuso horário, no estilo das tarefas agendadas do Claude. A cada disparo o agente recebe a instrução salva. O resultado vai sempre para o log do agente e, por escolha do PM, para uma notificação e/ou para o chat interno de um cliente (só equipe Oxford). Intervalo mínimo de 1 hora. Cada agendamento terá um interruptor "permitir ações nas plataformas" (desligado por padrão), que só passa a valer quando as ferramentas de escrita existirem.
 
 ### 12.3 Ações nas plataformas de anúncio
 

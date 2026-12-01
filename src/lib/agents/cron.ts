@@ -1,4 +1,5 @@
 import { CronExpressionParser } from "cron-parser";
+import { TIMEZONES } from "./schedule-format";
 
 /**
  * Cálculo de agendamentos (cron de 5 campos + fuso). Sem "server-only": só
@@ -8,15 +9,6 @@ import { CronExpressionParser } from "cron-parser";
 
 /** Intervalo mínimo entre duas execuções: protege custo de IA e cota das APIs (PRD §12.4). */
 export const MIN_INTERVAL_MS = 60 * 60 * 1000;
-
-export const TIMEZONES: { id: string; label: string }[] = [
-  { id: "America/Sao_Paulo", label: "Brasília (UTC−3)" },
-  { id: "America/Manaus", label: "Manaus (UTC−4)" },
-  { id: "America/Cuiaba", label: "Cuiabá (UTC−4)" },
-  { id: "America/Rio_Branco", label: "Rio Branco (UTC−5)" },
-  { id: "America/Noronha", label: "Fernando de Noronha (UTC−2)" },
-  { id: "UTC", label: "UTC" },
-];
 
 export function isValidTimezone(tz: string): boolean {
   return TIMEZONES.some((t) => t.id === tz);
@@ -90,33 +82,4 @@ export function localToUtc(local: string, tz: string): Date | null {
 export function utcToLocalInput(date: Date, tz: string): string {
   const off = tzOffsetMs(date, tz);
   return new Date(date.getTime() + off).toISOString().slice(0, 16);
-}
-
-export function formatInTz(date: Date | string, tz: string): string {
-  return new Intl.DateTimeFormat("pt-BR", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone: tz,
-  }).format(new Date(date));
-}
-
-/** Descrição legível dos cron mais comuns; senão devolve o próprio cron. */
-export function describeCron(expr: string): string {
-  const f = expr.trim().split(/\s+/);
-  if (f.length !== 5) return expr;
-  const [min, hour, dom, mon, dow] = f;
-  const hhmm = (h: string, m: string) => `${h.padStart(2, "0")}:${m.padStart(2, "0")}`;
-  const num = (v: string) => /^\d+$/.test(v);
-  const names = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
-  if (num(min) && hour === "*" && dom === "*" && mon === "*" && dow === "*") return `A cada hora, no minuto ${min}`;
-  if (num(min) && num(hour) && dom === "*" && mon === "*") {
-    if (dow === "*") return `Todo dia, ${hhmm(hour, min)}`;
-    if (dow === "1-5") return `Dias úteis, ${hhmm(hour, min)}`;
-    if (/^[0-7]$/.test(dow)) return `Toda ${names[Number(dow) % 7]}, ${hhmm(hour, min)}`;
-  }
-  if (num(min) && num(hour) && num(dom) && mon === "*" && dow === "*") return `Todo mês, dia ${dom}, ${hhmm(hour, min)}`;
-  return `Cron: ${expr}`;
 }

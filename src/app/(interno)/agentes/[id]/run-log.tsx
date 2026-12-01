@@ -18,7 +18,7 @@ const STATUS: Record<RunDTO["status"], { label: string; color: "green" | "red" |
   interrompida: { label: "Interrompida", color: "slate" },
 };
 
-const ORIGIN: Record<string, string> = { teste: "Teste", tarefa: "Tarefa", chat: "Chat" };
+const ORIGIN: Record<string, string> = { teste: "Teste", tarefa: "Tarefa", chat: "Chat", agendada: "Agendada" };
 
 export function RunLog({ runs }: { runs: RunDTO[] }) {
   if (runs.length === 0) {
@@ -31,7 +31,10 @@ export function RunLog({ runs }: { runs: RunDTO[] }) {
           <summary className="flex cursor-pointer list-none flex-wrap items-center gap-3 text-sm">
             <Badge color={STATUS[r.status].color}>{STATUS[r.status].label}</Badge>
             <span className="text-ink-500">{fmt.format(new Date(r.startedAt))}</span>
-            <span className="text-ink-700">{ORIGIN[r.origin] ?? r.origin}</span>
+            <span className="text-ink-700">
+              {ORIGIN[r.origin] ?? r.origin}
+              {r.scheduleName && `: ${r.scheduleName}`}
+            </span>
             <span className="min-w-0 flex-1 truncate text-ink-600">{r.input}</span>
             <span className="text-xs text-ink-400">
               {r.durationMs !== null && `${(r.durationMs / 1000).toFixed(1)}s`}

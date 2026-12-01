@@ -7,10 +7,10 @@ import {
   chatMessages,
   clients,
 } from "@/db/schema";
-import { and, asc, eq, lte } from "drizzle-orm";
+import { and, asc, eq, lte, sql } from "drizzle-orm";
 import { notifyUsers } from "@/lib/notification-service";
 import { canAccessClient } from "@/lib/scope";
-import { loadUserById } from "@/lib/session";
+import { can, loadUserById, type CurrentUser } from "@/lib/session";
 import { MAX_CHAT_BODY } from "@/lib/chat-service";
 import { agentsEnabled } from "./access";
 import { nextCronRun } from "./cron";
@@ -25,6 +25,8 @@ import { buildSystem, executeRun, limitMessage, startRun } from "./run-service";
 
 /** Quantos agendamentos vencidos uma chamada do cron processa (cabe no tempo da função). */
 const BATCH = 3;
+/** Intervalo mínimo entre duas execuções manuais do mesmo agendamento. */
+const MANUAL_COOLDOWN_MS = 60_000;
 
 type Outcome = { ok: true; runId: string } | { ok: false; error: string };
 
@@ -40,6 +42,17 @@ export async function executeSchedule(
     .limit(1);
   if (!row) return { ok: false, error: "Agendamento não encontrado." };
   const { s: schedule, agent } = row;
+
+  // O dono precisa continuar ativo e com permissão: se foi desativado ou perdeu o cargo,
+  // o agendamento é desligado em vez de seguir gastando a chave de IA dele.
+  const owner = await loadUserById(agent.ownerId);
+  if (!owner || !owner.isActive || !can(owner, "agentes.gerenciar")) {
+    await db
+      .update(agentSchedules)
+      .set({ enabled: false, nextRunAt: null, updatedAt: new Date() })
+      .where(eq(agentSchedules.id, scheduleId));
+    return { ok: false, error: "O dono do agente está inativo ou sem permissão para usar agentes." };
+  }
   const title = `${agent.name}: ${schedule.name}`;
   const href = `/agentes/${agent.id}?aba=log`;
 
@@ -115,7 +128,7 @@ export async function executeSchedule(
     }).catch((e) => console.error("[agentes] notificação falhou", e));
   }
   if (schedule.chatClientId) {
-    await postToClientChat(agent.ownerId, schedule.chatClientId, agent.name, res.text).catch((e) =>
+    await postToClientChat(owner, schedule.chatClientId, agent.name, res.text).catch((e) =>
       console.error("[agentes] mensagem no chat falhou", e),
     );
   }
@@ -123,9 +136,8 @@ export async function executeSchedule(
 }
 
 /** Posta no chat interno do cliente, só se o dono ainda tem acesso a ele. */
-async function postToClientChat(ownerId: string, clientId: string, agentName: string, text: string) {
-  const owner = await loadUserById(ownerId);
-  if (!owner || !owner.isActive || !(await canAccessClient(owner, clientId))) return;
+async function postToClientChat(owner: CurrentUser, clientId: string, agentName: string, text: string) {
+  if (!(await canAccessClient(owner, clientId))) return;
   const [client] = await db
     .select({ isActive: clients.isActive })
     .from(clients)
@@ -172,11 +184,34 @@ export async function processDueSchedules(): Promise<{ skipped?: boolean; ran: n
         enabled: Boolean(recurring && next),
         updatedAt: now,
       })
-      .where(and(eq(agentSchedules.id, s.id), eq(agentSchedules.nextRunAt, s.nextRunAt)))
+      // Compara em milissegundos: o JS só tem essa precisão e o Postgres guarda microssegundos
+      // (ex: um horário ajustado à mão com now()). Igualdade exata deixaria o agendamento preso.
+      .where(
+        and(
+          eq(agentSchedules.id, s.id),
+          sql`date_trunc('milliseconds', ${agentSchedules.nextRunAt}) = ${s.nextRunAt.toISOString()}::timestamp`,
+        ),
+      )
       .returning({ id: agentSchedules.id });
     if (res.length) claimed.push(s.id);
   }
 
   await Promise.allSettled(claimed.map((id) => executeSchedule(id, { triggeredBy: null })));
   return { ran: claimed.length };
+}
+
+/** "Executar agora": roda o agendamento na hora, só se o agente é do usuário. Não altera a próxima execução. */
+export async function runScheduleNow(ownerId: string, scheduleId: string): Promise<Outcome> {
+  const [row] = await db
+    .select({ id: agentSchedules.id, lastRunAt: agentSchedules.lastRunAt })
+    .from(agentSchedules)
+    .innerJoin(aiAgents, eq(aiAgents.id, agentSchedules.agentId))
+    .where(and(eq(agentSchedules.id, scheduleId), eq(aiAgents.ownerId, ownerId)))
+    .limit(1);
+  if (!row) return { ok: false, error: "Agendamento não encontrado." };
+  // Evita cliques repetidos/paralelos gastando a chave de IA.
+  if (row.lastRunAt && Date.now() - row.lastRunAt.getTime() < MANUAL_COOLDOWN_MS) {
+    return { ok: false, error: "Este agendamento acabou de executar. Aguarde um minuto." };
+  }
+  return executeSchedule(scheduleId, { triggeredBy: ownerId });
 }

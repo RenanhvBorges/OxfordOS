@@ -1,7 +1,7 @@
 # Plano de implementação — Agentes de IA
 
 Especificação: PRD §12 e `docs/AGENTES-ENDPOINTS.md`. Este plano diz **como** e **em que ordem**.
-Status: **fase 1 implementada** (aguardando teste com chave real); fases 2–4 pendentes.
+Status: **fase 1 implementada e em produção**; **agendamentos e dropdown de modelos implementados** (migração 0018); ferramentas (fases 2 e 3) e chats (fase 4) pendentes.
 
 ## Decisões de arquitetura
 
@@ -73,3 +73,16 @@ Ferramentas, tarefas, chats, ações nas plataformas.
 
 - Plano da Vercel e limite de duração das funções (impacta fases 2+, não a 1).
 - Valores padrão das travas (fase 3).
+
+## Ajuste pós-fase 1 — modelos em lista e agendamentos
+
+- **Modelos em dropdown:** a lista vem da API do provedor (`listModels`), só modelos de
+  texto; lista de reserva com aviso se a API falhar.
+- **Agendamentos:** tabela `agent_schedules` (cron de 5 campos + fuso, ou disparo único),
+  executor em `src/lib/agents/schedule-runner.ts`, rota `/api/cron/agentes` (Bearer
+  `CRON_SECRET`) chamada a cada 5 min pelo workflow `agentes-agendados.yml`. Reivindicação
+  atômica do horário (sem execução dupla), entrega isolada (log, notificação, chat).
+- **Decidido:** execuções agendadas só leitura/relatório por padrão; o interruptor
+  "permitir ações" por agendamento existe no schema (`allow_actions`) mas fica desligado e
+  inativo até as ferramentas de escrita existirem.
+- **Próximo:** catálogo de ferramentas (leitura primeiro, depois escrita com log imutável).
