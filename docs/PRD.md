@@ -324,6 +324,6 @@ Cada agente tem um log auditável com: o que executou, quando, quem acionou, a t
 
 ### 12.7 A definir
 
-- Lista final de ações disponíveis. Meta mapeada em `docs/AGENTES-ENDPOINTS.md`; falta o Google Ads.
+- Lista final de ações disponíveis: catálogo de Meta e Google mapeado em `docs/AGENTES-ENDPOINTS.md`, a confirmar na documentação oficial na implementação.
 - Origem dos dados pessoais para ações de público e conversões offline (upload de arquivo pelo PM? outra integração?).
 - Valores padrão das travas de ação ao criar um agente.

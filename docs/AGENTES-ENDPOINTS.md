@@ -88,6 +88,72 @@ e nunca recebe os dados brutos.
 - Erros da Graph API vêm em `{ error: { message, code, error_subcode, error_user_msg, fbtrace_id } }`;
   `error_user_msg` é a mensagem legível para mostrar ao PM.
 
-## Google Ads
+## Google Ads (Google Ads API)
 
-Aguardando o MCP de referência.
+Fonte: `google_ads_mcp` (Python, `server.py`, 25 tools). O MCP usa a biblioteca oficial
+`google-ads` (gRPC); o OxfordOS usa a **API REST** (`lib/ads/google.ts`). Abaixo, cada operação
+com o equivalente REST: `POST https://googleads.googleapis.com/{versão}/customers/{customerId}/{recurso}:mutate`.
+Versão no OxfordOS: `GOOGLE_ADS_API_VERSION` (padrão `v25`). **Confirmar a versão e o formato
+REST de cada mutate na documentação oficial antes de implementar.**
+
+Autenticação (já existente no OxfordOS): access token via refresh token OAuth (escopo `adwords`,
+que permite escrita), header `developer-token` e `login-customer-id` (MCC).
+
+**Valores em micros:** R$ 1,00 = `1_000_000`. Vale para orçamento, lances e CPA alvo.
+
+### Leitura (análise — liberada a qualquer agente)
+
+Tudo via `POST /customers/{id}/googleAds:searchStream` com GAQL (o OxfordOS já usa):
+
+| Uso (tool do MCP) | Recurso GAQL |
+|---|---|
+| Campanhas, detalhe (`list_campaigns`, `get_campaign`) | `campaign`, `campaign_budget` |
+| Grupos de anúncios (`list_ad_groups`) | `ad_group` |
+| Anúncios (`list_ads`) | `ad_group_ad` |
+| Palavras-chave (`list_keywords`) | `ad_group_criterion` (tipo KEYWORD) |
+| Resumo da conta, desempenho por dia | `customer`, `campaign` + `segments.date` |
+| Ações de conversão | `conversion_action` |
+| Orçamentos órfãos | `campaign_budget` sem campanha |
+
+O MCP também tem `custom_query` (GAQL livre). Para os agentes, preferir consultas fixas: GAQL
+livre é só leitura, mas pode puxar dados fora do que o agente precisa.
+
+### Escrita — candidatas ao catálogo de ações
+
+Atualizações usam `update` + `updateMask` (só os campos alterados).
+
+| Ação (tool do MCP) | Recurso `:mutate` | Campos | Risco |
+|---|---|---|---|
+| Pausar / ativar campanha (`update_campaign_status`) | `campaigns` | `status` = `PAUSED` / `ENABLED` | Pausar: baixo · Ativar: alto |
+| Alterar orçamento diário (`update_campaign`) | `campaignBudgets` | `amount_micros` | Alto. O orçamento é um recurso separado e pode ser **compartilhado** entre campanhas: alterar afeta todas |
+| Renomear campanha | `campaigns` | `name` | Baixo |
+| Criar campanha (`create_campaign`) | `campaignBudgets` + `campaigns` | orçamento, canal, estratégia de lance (CPA/ROAS alvo), status | Alto (o MCP desfaz o orçamento se a campanha falhar) |
+| Criar / editar grupo de anúncios (`create_ad_group`, `update_ad_group`) | `adGroups` | `name`, `status`, `cpc_bid_micros` | Médio a alto |
+| Adicionar palavras-chave (`add_keywords`) | `adGroupCriteria` (create) | texto, tipo de correspondência, lance | Médio |
+| Editar palavra-chave (`update_keyword`) | `adGroupCriteria` (update) | `status`, `cpc_bid_micros` | Médio |
+| Criar anúncio responsivo de pesquisa (`create_responsive_search_ad`) | `adGroupAds` | títulos, descrições, URL final | Médio |
+| Pausar / ativar anúncio (`update_ad_status`) | `adGroupAds` | `status` | Pausar: baixo · Ativar: alto |
+
+### Irreversíveis (habilitáveis pelo PM, sinalizadas na interface)
+
+| Ação (tool do MCP) | Recurso `:mutate` | Observação |
+|---|---|---|
+| Remover palavras-chave (`remove_keywords`) | `adGroupCriteria` (`remove`) | Não há como desfazer; recriar gera outro ID |
+| Excluir orçamento órfão (`delete_budget`) | `campaignBudgets` (`remove`) | Só orçamentos sem campanha |
+| Remover campanha / grupo / anúncio | `status = REMOVED` | O MCP **não** oferece; existe na API. Não há como desfazer |
+
+### Dados pessoais / conversões offline (habilitáveis pelo PM, sinalizadas na interface)
+
+| Ação (tool do MCP) | Endpoint | Observação |
+|---|---|---|
+| Enviar conversões de clique (`upload_click_conversions`) | `customers/{id}:uploadClickConversions` | Segundo o MCP, **fechado para integrações novas desde 15/06/2026**. Não usar |
+| Enviar eventos offline (`ingest_offline_events`) | `POST https://datamanager.googleapis.com/v1/events:ingest` (Data Manager API) | Substituto do anterior. Usa `gclid` + ação + data/hora + valor; `transactionId` derivado para evitar duplicatas. **Exige o escopo extra `https://www.googleapis.com/auth/datamanager` no refresh token**, que o OxfordOS hoje não pede |
+
+### Notas de implementação
+
+- **Valor anterior:** antes de cada `mutate`, ler o estado atual via GAQL (ex: `campaign.status`,
+  `campaign_budget.amount_micros`) para o log imutável e a reversão.
+- **Orçamento compartilhado:** antes de alterar `amount_micros`, checar
+  `campaign_budget.explicitly_shared` e quantas campanhas usam o orçamento, e mostrar isso no log.
+- Erros: o REST devolve `error.details[].errors[]` com `errorCode` e `message`; usar `message`
+  para o PM. Envios em lote usam `partialFailure` (falhas por item).
