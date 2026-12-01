@@ -297,7 +297,7 @@ Tudo é feito pela UI, sem código nem variáveis de ambiente:
 ### 12.2 Uso
 
 - **Tarefas** — o PM atribui tarefas rotineiras (inclusive recorrentes) a um agente seu, no mesmo modelo 5W2H das demais tarefas.
-- **Chat** — no chat interno de um cliente (5.5), **qualquer colaborador** com acesso àquele chat pode chamar um agente. A resposta fica visível para a equipe Oxford, nunca para o cliente.
+- **Chat** — no chat interno de um cliente (5.5), **qualquer colaborador** com acesso àquele chat pode chamar um agente. A resposta fica visível para a equipe Oxford, nunca para o cliente. Quando quem chama **não é o PM dono**, o agente **só analisa e responde**, sem executar nenhuma ação nas plataformas.
 - **Ajustes** — é possível pedir ajuste na entrega do agente; o pedido e a nova versão ficam registrados.
 
 ### 12.3 Ações nas plataformas de anúncio
@@ -321,6 +321,6 @@ Cada agente tem um log auditável com: o que executou, quando, quem acionou, a t
 
 ### 12.7 A definir
 
-- Lista final de ações disponíveis, a partir dos endpoints já usados nos MCPs de Meta Ads e Google Ads da Oxford.
-- Quando quem chama o agente no chat não é o PM dono: o agente pode executar ações nas plataformas ou só responder/analisar?
+- Lista final de ações disponíveis. Meta mapeada em `docs/AGENTES-ENDPOINTS.md`; falta o Google Ads.
+- Quando o próprio PM dono chama o agente no chat: pode executar ações ou também só analisa?
 - Valores padrão das travas de ação ao criar um agente.
