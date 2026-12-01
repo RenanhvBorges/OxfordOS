@@ -308,21 +308,31 @@ Tudo é feito pela UI, sem código nem variáveis de ambiente:
 - O catálogo inclui ações **irreversíveis** (ex: excluir campanha) e ações com **dados pessoais** (ex: públicos personalizados, conversões offline). O PM pode habilitá-las; a interface as sinaliza como tal. Ações irreversíveis ficam no log, mas não podem ser desfeitas.
 - Cada ação é gravada em log imutável com: agente, quem acionou (tarefa ou colaborador no chat), cliente, conta, objeto alterado, valor anterior, valor novo, horário e resultado. Isso permite auditar e reverter.
 
-### 12.4 Dados e escopo
+### 12.4 Isolamento das funções atuais
+
+Os agentes **não podem atrapalhar** o que já funciona com as plataformas (dashboards, sincronização, vendas):
+
+- Código separado: módulo próprio dos agentes e das ações de escrita. As funções atuais de leitura e sincronização não são alteradas; os agentes só reaproveitam a leitura das credenciais.
+- Falha isolada: erro, lentidão ou chave inválida de um agente/provedor de IA nunca derruba telas, sincronizações ou chamados.
+- Cota das APIs: as plataformas limitam chamadas por conta/token. As chamadas dos agentes devem ser contidas (limites por execução e intervalo entre chamadas) para não esgotar a cota usada pelos dashboards.
+- Conexões existentes intocadas: nenhuma mudança obrigatória na conexão atual da Meta ou do Google. Permissões extras (ex: escopo `datamanager` para conversões offline) ficam opcionais e separadas.
+- Desligamento geral: um interruptor desativa todos os agentes sem afetar o resto do sistema.
+
+### 12.5 Dados e escopo
 
 - O agente só atua nos clientes que o PM dono pode ver.
 - Ao provedor de IA vão somente dados de campanhas e performance, além das instruções da tarefa ou da mensagem que acionou o agente.
 - Dados pessoais usados em ações (listas de público, conversões offline) devem ser processados pelo servidor do OxfordOS (hash SHA-256 exigido pela Meta), sem passar pelo modelo de IA. *(proposta, a validar)*
 
-### 12.5 Log por agente
+### 12.6 Log por agente
 
 Cada agente tem um log auditável com: o que executou, quando, quem acionou, a tarefa ou conversa relacionada, entrada/saída, ações nas plataformas e resultado, incluindo falhas. O log não é editável.
 
-### 12.6 Fora do escopo inicial
+### 12.7 Fora do escopo inicial
 
 - Modos de produção (planejamento, aprovação por ação, automático), adiados pela complexidade inicial.
 
-### 12.7 A definir
+### 12.8 A definir
 
 - Lista final de ações disponíveis: catálogo de Meta e Google mapeado em `docs/AGENTES-ENDPOINTS.md`, a confirmar na documentação oficial na implementação.
 - Origem dos dados pessoais para ações de público e conversões offline (upload de arquivo pelo PM? outra integração?).
