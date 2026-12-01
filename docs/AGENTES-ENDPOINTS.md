@@ -48,13 +48,36 @@ Todas as atualizações são `POST /{id}` com os campos a alterar.
 | Duplicar | campanha / conjunto / anúncio | `POST /{id}/copies` (`status_option=PAUSED`) | Médio |
 | Criar | campanha / conjunto / anúncio / criativo | `POST /{act_id}/campaigns` · `/adsets` · `/ads` · `/adcreatives` (criar sempre `PAUSED`) | Alto |
 
-### Fora do catálogo (o agente nunca terá)
+| Upload de mídia | conta | `POST /{act_id}/adimages` · `/advideos` | Baixo (necessário para criar criativos) |
 
-- `DELETE /{id}` (campanha, conjunto, anúncio, criativo, público) e `status=DELETED`: irreversível.
-- `graph_api_request` / `batch_request` (`POST /`): acesso genérico a qualquer endpoint.
-- Públicos com dados pessoais (`POST|DELETE /{audience_id}/users`) e conversões offline
-  (`POST /{dataset_id}/events`): envolvem PII de clientes finais.
-- Token (`/debug_token`, `/oauth/access_token`), upload de mídia, Lead Ads (dados pessoais).
+### Irreversíveis (habilitáveis pelo PM, sinalizadas na interface)
+
+| Ação | Método e caminho | Observação |
+|---|---|---|
+| Excluir campanha / conjunto / anúncio / criativo | `DELETE /{id}` (ou `status=DELETED`) | Excluir campanha apaga em cascata conjuntos e anúncios. Não há como desfazer |
+| Excluir público | `DELETE /{audience_id}` | Não há como desfazer |
+
+### Dados pessoais (habilitáveis pelo PM, sinalizadas na interface)
+
+| Ação | Método e caminho | Observação |
+|---|---|---|
+| Criar público personalizado / semelhante | `POST /{act_id}/customaudiences` | Semelhante não usa PII diretamente |
+| Adicionar / remover pessoas do público | `POST` / `DELETE /{audience_id}/users` | Dados com hash SHA-256 (exigência da Meta) |
+| Compartilhar público com outra conta | `POST /{audience_id}/adaccounts` | |
+| Conjuntos de eventos offline | `GET|POST /{business_id}/offline_conversion_data_sets` | |
+| Enviar conversões offline | `POST /{dataset_id}/events` | Dados com hash SHA-256 |
+| Ler leads (Lead Ads) | `GET /{page_id}/leadgen_forms`, `GET /{form_id}/leads` | Leitura de dados pessoais |
+
+Proposta (a validar): os dados pessoais são processados e enviados pelo servidor do
+OxfordOS; o modelo de IA só decide a ação (ex: "adicionar a lista X ao público Y")
+e nunca recebe os dados brutos.
+
+### Não incluídos (sem uso para os agentes)
+
+- `graph_api_request` / `batch_request` (`POST /`): acesso genérico a qualquer endpoint,
+  o que tornaria a lista de ações permitidas inútil.
+- Gestão de token (`/debug_token`, `/oauth/access_token`): a credencial é da Oxford,
+  gerida em *Administração → Integrações*.
 
 ### Notas de implementação
 

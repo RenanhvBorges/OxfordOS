@@ -297,19 +297,22 @@ Tudo é feito pela UI, sem código nem variáveis de ambiente:
 ### 12.2 Uso
 
 - **Tarefas** — o PM atribui tarefas rotineiras (inclusive recorrentes) a um agente seu, no mesmo modelo 5W2H das demais tarefas.
-- **Chat** — no chat interno de um cliente (5.5), **qualquer colaborador** com acesso àquele chat pode chamar um agente. A resposta fica visível para a equipe Oxford, nunca para o cliente. Quando quem chama **não é o PM dono**, o agente **só analisa e responde**, sem executar nenhuma ação nas plataformas.
+- **Chat** — no chat interno de um cliente (5.5), **qualquer colaborador** com acesso àquele chat pode chamar um agente. A resposta fica visível para a equipe Oxford, nunca para o cliente. Quando quem chama **não é o PM dono**, o agente **só analisa e responde**, sem executar nenhuma ação nas plataformas. Quando é o **PM dono**, o agente pode executar as ações permitidas.
+- **Chat privado com os agentes** — cada PM tem um chat só seu com os próprios agentes, separado do chat da equipe. Nele o agente pode executar as ações permitidas. Ninguém além do PM dono vê essa conversa.
 - **Ajustes** — é possível pedir ajuste na entrega do agente; o pedido e a nova versão ficam registrados.
 
 ### 12.3 Ações nas plataformas de anúncio
 
 - Os agentes agem nas plataformas (Meta Ads e Google Ads) usando as mesmas credenciais que a Oxford já usa.
 - Só executam as ações permitidas no agente e dentro dos limites configurados.
+- O catálogo inclui ações **irreversíveis** (ex: excluir campanha) e ações com **dados pessoais** (ex: públicos personalizados, conversões offline). O PM pode habilitá-las; a interface as sinaliza como tal. Ações irreversíveis ficam no log, mas não podem ser desfeitas.
 - Cada ação é gravada em log imutável com: agente, quem acionou (tarefa ou colaborador no chat), cliente, conta, objeto alterado, valor anterior, valor novo, horário e resultado. Isso permite auditar e reverter.
 
 ### 12.4 Dados e escopo
 
 - O agente só atua nos clientes que o PM dono pode ver.
 - Ao provedor de IA vão somente dados de campanhas e performance, além das instruções da tarefa ou da mensagem que acionou o agente.
+- Dados pessoais usados em ações (listas de público, conversões offline) devem ser processados pelo servidor do OxfordOS (hash SHA-256 exigido pela Meta), sem passar pelo modelo de IA. *(proposta, a validar)*
 
 ### 12.5 Log por agente
 
@@ -322,5 +325,5 @@ Cada agente tem um log auditável com: o que executou, quando, quem acionou, a t
 ### 12.7 A definir
 
 - Lista final de ações disponíveis. Meta mapeada em `docs/AGENTES-ENDPOINTS.md`; falta o Google Ads.
-- Quando o próprio PM dono chama o agente no chat: pode executar ações ou também só analisa?
+- Origem dos dados pessoais para ações de público e conversões offline (upload de arquivo pelo PM? outra integração?).
 - Valores padrão das travas de ação ao criar um agente.
