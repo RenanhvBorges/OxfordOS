@@ -951,10 +951,51 @@ export const aiAgents = pgTable(
   (t) => [index("ai_agents_owner_idx").on(t.ownerId)],
 );
 
-export const AGENT_RUN_ORIGIN = ["teste", "tarefa", "chat"] as const;
+export const AGENT_RUN_ORIGIN = ["teste", "tarefa", "chat", "agendada"] as const;
 export type AgentRunOrigin = (typeof AGENT_RUN_ORIGIN)[number];
 export const AGENT_RUN_STATUS = ["executando", "concluida", "erro"] as const;
 export type AgentRunStatus = (typeof AGENT_RUN_STATUS)[number];
+
+export const SCHEDULE_KIND = ["recorrente", "uma_vez"] as const;
+export type ScheduleKind = (typeof SCHEDULE_KIND)[number];
+
+/**
+ * Tarefa agendada de um agente (como as tarefas agendadas do Claude): a cada
+ * disparo o agente recebe `prompt` e a resposta vai para o log, e (opcional)
+ * para uma notificação do dono e/ou o chat interno de um cliente.
+ * `nextRunAt` é o que o agendador consulta; null = não há próxima execução.
+ */
+export const agentSchedules = pgTable(
+  "agent_schedules",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    agentId: uuid("agent_id")
+      .notNull()
+      .references(() => aiAgents.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    prompt: text("prompt").notNull(),
+    kind: text("kind").notNull().default("recorrente"),
+    // Cron de 5 campos (minuto hora dia mês dia-da-semana), no fuso `timezone`.
+    cron: text("cron"),
+    // Disparo único (kind = uma_vez).
+    runAt: timestamp("run_at"),
+    timezone: text("timezone").notNull().default("America/Sao_Paulo"),
+    enabled: boolean("enabled").notNull().default(true),
+    nextRunAt: timestamp("next_run_at"),
+    lastRunAt: timestamp("last_run_at"),
+    // Entrega do resultado (o log do agente é sempre gravado).
+    notifyOwner: boolean("notify_owner").notNull().default(true),
+    chatClientId: uuid("chat_client_id").references(() => clients.id, { onDelete: "set null" }),
+    // Reservado: permitir ações de escrita nas plataformas (vale quando as ferramentas existirem).
+    allowActions: boolean("allow_actions").notNull().default(false),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("agent_schedules_agent_idx").on(t.agentId),
+    index("agent_schedules_due_idx").on(t.enabled, t.nextRunAt),
+  ],
+);
 
 // Log de execuções do agente (PRD §12.6): o que fez, quando, quem acionou, resultado.
 export const agentRuns = pgTable(
@@ -967,6 +1008,8 @@ export const agentRuns = pgTable(
     triggeredBy: uuid("triggered_by").references(() => users.id, {
       onDelete: "set null",
     }),
+    // Agendamento que originou a execução (origem "agendada").
+    scheduleId: uuid("schedule_id").references(() => agentSchedules.id, { onDelete: "set null" }),
     origin: text("origin").notNull(),
     status: text("status").notNull().default("executando"),
     // Snapshot do provedor/modelo usados (o agente pode mudar depois).
