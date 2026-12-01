@@ -57,20 +57,12 @@ Todas as atualizações são `POST /{id}` com os campos a alterar.
 | Excluir campanha / conjunto / anúncio / criativo | `DELETE /{id}` (ou `status=DELETED`) | Excluir campanha apaga em cascata conjuntos e anúncios. Não há como desfazer |
 | Excluir público | `DELETE /{audience_id}` | Não há como desfazer |
 
-### Dados pessoais (habilitáveis pelo PM, sinalizadas na interface)
+### Públicos (sem envio de dados de pessoas)
 
 | Ação | Método e caminho | Observação |
 |---|---|---|
-| Criar público personalizado / semelhante | `POST /{act_id}/customaudiences` | Semelhante não usa PII diretamente |
-| Adicionar / remover pessoas do público | `POST` / `DELETE /{audience_id}/users` | Dados com hash SHA-256 (exigência da Meta) |
+| Criar público personalizado (regras, ex: site/engajamento) ou semelhante | `POST /{act_id}/customaudiences` | Sem lista de pessoas |
 | Compartilhar público com outra conta | `POST /{audience_id}/adaccounts` | |
-| Conjuntos de eventos offline | `GET|POST /{business_id}/offline_conversion_data_sets` | |
-| Enviar conversões offline | `POST /{dataset_id}/events` | Dados com hash SHA-256 |
-| Ler leads (Lead Ads) | `GET /{page_id}/leadgen_forms`, `GET /{form_id}/leads` | Leitura de dados pessoais |
-
-Proposta (a validar): os dados pessoais são processados e enviados pelo servidor do
-OxfordOS; o modelo de IA só decide a ação (ex: "adicionar a lista X ao público Y")
-e nunca recebe os dados brutos.
 
 ### Não incluídos (sem uso para os agentes)
 
@@ -78,6 +70,11 @@ e nunca recebe os dados brutos.
   o que tornaria a lista de ações permitidas inútil.
 - Gestão de token (`/debug_token`, `/oauth/access_token`): a credencial é da Oxford,
   gerida em *Administração → Integrações*.
+- **Upload de públicos e conversões offline** (`POST|DELETE /{audience_id}/users`,
+  `/{business_id}/offline_conversion_data_sets`, `POST /{dataset_id}/events`): feitos pela
+  equipe via MCP local, fora do OxfordOS (decisão de produto).
+- Lead Ads (`/{page_id}/leadgen_forms`, `/{form_id}/leads`): dados pessoais, que não podem ir
+  ao provedor de IA (PRD §12.5).
 
 ### Notas de implementação
 
@@ -115,8 +112,6 @@ Tudo via `POST /customers/{id}/googleAds:searchStream` com GAQL (o OxfordOS já 
 | Ações de conversão | `conversion_action` |
 | Orçamentos órfãos | `campaign_budget` sem campanha |
 
-O MCP também tem `custom_query` (GAQL livre). Para os agentes, preferir consultas fixas: GAQL
-livre é só leitura, mas pode puxar dados fora do que o agente precisa.
 
 ### Escrita — candidatas ao catálogo de ações
 
@@ -142,12 +137,11 @@ Atualizações usam `update` + `updateMask` (só os campos alterados).
 | Excluir orçamento órfão (`delete_budget`) | `campaignBudgets` (`remove`) | Só orçamentos sem campanha |
 | Remover campanha / grupo / anúncio | `status = REMOVED` | O MCP **não** oferece; existe na API. Não há como desfazer |
 
-### Dados pessoais / conversões offline (habilitáveis pelo PM, sinalizadas na interface)
+### Não incluídos
 
-| Ação (tool do MCP) | Endpoint | Observação |
-|---|---|---|
-| Enviar conversões de clique (`upload_click_conversions`) | `customers/{id}:uploadClickConversions` | Segundo o MCP, **fechado para integrações novas desde 15/06/2026**. Não usar |
-| Enviar eventos offline (`ingest_offline_events`) | `POST https://datamanager.googleapis.com/v1/events:ingest` (Data Manager API) | Substituto do anterior. Usa `gclid` + ação + data/hora + valor; `transactionId` derivado para evitar duplicatas. **Exige o escopo extra `https://www.googleapis.com/auth/datamanager` no refresh token**, que o OxfordOS hoje não pede |
+- **Conversões offline** (`uploadClickConversions` e Data Manager API `events:ingest`): feitas
+  pela equipe via MCP local, fora do OxfordOS (decisão de produto).
+- `custom_query` (GAQL livre): substituída por consultas fixas.
 
 ### Notas de implementação
 

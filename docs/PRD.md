@@ -305,7 +305,8 @@ Tudo é feito pela UI, sem código nem variáveis de ambiente:
 
 - Os agentes agem nas plataformas (Meta Ads e Google Ads) usando as mesmas credenciais que a Oxford já usa.
 - Só executam as ações permitidas no agente e dentro dos limites configurados.
-- O catálogo inclui ações **irreversíveis** (ex: excluir campanha) e ações com **dados pessoais** (ex: públicos personalizados, conversões offline). O PM pode habilitá-las; a interface as sinaliza como tal. Ações irreversíveis ficam no log, mas não podem ser desfeitas.
+- O catálogo inclui ações **irreversíveis** (ex: excluir campanha). O PM pode habilitá-las; a interface as sinaliza como tal. Ações irreversíveis ficam no log, mas não podem ser desfeitas.
+- **Fora dos agentes:** upload de públicos (listas de pessoas) e conversões offline continuam sendo feitos pela equipe via MCP local, fora do OxfordOS.
 - Cada ação é gravada em log imutável com: agente, quem acionou (tarefa ou colaborador no chat), cliente, conta, objeto alterado, valor anterior, valor novo, horário e resultado. Isso permite auditar e reverter.
 
 ### 12.4 Isolamento das funções atuais
@@ -315,14 +316,13 @@ Os agentes **não podem atrapalhar** o que já funciona com as plataformas (dash
 - Código separado: módulo próprio dos agentes e das ações de escrita. As funções atuais de leitura e sincronização não são alteradas; os agentes só reaproveitam a leitura das credenciais.
 - Falha isolada: erro, lentidão ou chave inválida de um agente/provedor de IA nunca derruba telas, sincronizações ou chamados.
 - Cota das APIs: as plataformas limitam chamadas por conta/token. As chamadas dos agentes devem ser contidas (limites por execução e intervalo entre chamadas) para não esgotar a cota usada pelos dashboards.
-- Conexões existentes intocadas: nenhuma mudança obrigatória na conexão atual da Meta ou do Google. Permissões extras (ex: escopo `datamanager` para conversões offline) ficam opcionais e separadas.
+- Conexões existentes intocadas: nenhuma mudança na conexão atual da Meta ou do Google.
 - Desligamento geral: um interruptor desativa todos os agentes sem afetar o resto do sistema.
 
 ### 12.5 Dados e escopo
 
 - O agente só atua nos clientes que o PM dono pode ver.
 - Ao provedor de IA vão somente dados de campanhas e performance, além das instruções da tarefa ou da mensagem que acionou o agente.
-- Dados pessoais usados em ações (listas de público, conversões offline) devem ser processados pelo servidor do OxfordOS (hash SHA-256 exigido pela Meta), sem passar pelo modelo de IA. *(proposta, a validar)*
 
 ### 12.6 Log por agente
 
@@ -335,5 +335,4 @@ Cada agente tem um log auditável com: o que executou, quando, quem acionou, a t
 ### 12.8 A definir
 
 - Lista final de ações disponíveis: catálogo de Meta e Google mapeado em `docs/AGENTES-ENDPOINTS.md`, a confirmar na documentação oficial na implementação.
-- Origem dos dados pessoais para ações de público e conversões offline (upload de arquivo pelo PM? outra integração?).
 - Valores padrão das travas de ação ao criar um agente.
