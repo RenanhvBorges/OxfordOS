@@ -59,7 +59,7 @@ export default async function AgentePage({
 
       {tab === "configurar" && (await renderForm(user.id, agent))}
       {tab === "testar" && (
-        <TestChat agentId={agent.id} agentName={agent.name} messages={await listTestMessages(user.id, agent.id)} />
+        <TestChat agentId={agent.id} agentName={agent.name} seed={agent.seed} color={agent.color} messages={await listTestMessages(user.id, agent.id)} />
       )}
       {tab === "agendamentos" && (
         <SchedulesPanel

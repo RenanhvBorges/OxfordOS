@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Badge, Button, Card, Input, Label } from "@/components/ui";
 import {
@@ -11,6 +11,7 @@ import {
   cronToPreset,
   describeCron,
   formatInTz,
+  fmtUntil,
   presetToCron,
   type Freq,
   type Preset,
@@ -19,6 +20,7 @@ import type { ScheduleDTO } from "@/lib/agents/schedule-service";
 import {
   createScheduleAction,
   deleteScheduleAction,
+  previewScheduleAction,
   runScheduleNowAction,
   toggleScheduleAction,
   updateScheduleAction,
@@ -102,7 +104,18 @@ export function SchedulesPanel({
                     · {TIMEZONES.find((t) => t.id === s.timezone)?.label ?? s.timezone}
                   </p>
                   <p className="mt-1 text-xs text-ink-500">
-                    Próxima: {s.nextRunAt ? formatInTz(s.nextRunAt, s.timezone) : "—"} · Última:{" "}
+                    Próxima:{" "}
+                    {s.nextRunAt ? (
+                      <>
+                        {formatInTz(s.nextRunAt, s.timezone)}{" "}
+                        <span className="font-medium text-ink-700" suppressHydrationWarning>
+                          ({fmtUntil(s.nextRunAt)})
+                        </span>
+                      </>
+                    ) : (
+                      "—"
+                    )}{" "}
+                    · Última:{" "}
                     {s.lastRunAt ? formatInTz(s.lastRunAt, s.timezone) : "nunca"}
                   </p>
                   <p className="mt-1 text-xs text-ink-500">
@@ -177,8 +190,42 @@ function ScheduleForm({
   );
   const [runAtLocal, setRunAtLocal] = useState(schedule?.runAtLocal ?? "");
   const [timezone, setTimezone] = useState(schedule?.timezone ?? TIMEZONES[0].id);
-  const set = <K extends keyof Preset>(k: K, v: Preset[K]) => setPreset((p) => ({ ...p, [k]: v }));
+  const [preview, setPreview] = useState<{ ok: boolean; lines: string[] } | null>(null);
+  const previewSeq = useRef(0);
   const cron = presetToCron(preset);
+
+  // Recalcula a prévia a cada mudança feita pelo usuário (chamado nos handlers, não em efeito).
+  function refreshPreview(p: Preset, tz: string, at: string) {
+    const seq = ++previewSeq.current;
+    previewScheduleAction({
+      kind: p.freq === "uma_vez" ? "uma_vez" : "recorrente",
+      cron: presetToCron(p),
+      runAtLocal: at,
+      timezone: tz,
+    }).then((res) => {
+      if (seq !== previewSeq.current) return; // resposta antiga: já houve outra mudança
+      setPreview(res.ok ? { ok: true, lines: res.runs } : { ok: false, lines: [res.error] });
+    });
+  }
+  const set = <K extends keyof Preset>(k: K, v: Preset[K]) => {
+    const next = { ...preset, [k]: v };
+    setPreset(next);
+    refreshPreview(next, timezone, runAtLocal);
+  };
+  function changeTimezone(tz: string) {
+    setTimezone(tz);
+    refreshPreview(preset, tz, runAtLocal);
+  }
+  function changeRunAt(v: string) {
+    setRunAtLocal(v);
+    refreshPreview(preset, timezone, v);
+  }
+
+  // Prévia inicial ao abrir o formulário (a resposta chega de forma assíncrona).
+  useEffect(() => {
+    refreshPreview(preset, timezone, runAtLocal);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -270,7 +317,7 @@ function ScheduleForm({
           {preset.freq === "uma_vez" && (
             <div>
               <Label htmlFor="s-at">Data e hora</Label>
-              <Input id="s-at" type="datetime-local" required value={runAtLocal} onChange={(e) => setRunAtLocal(e.target.value)} />
+              <Input id="s-at" type="datetime-local" required value={runAtLocal} onChange={(e) => changeRunAt(e.target.value)} />
             </div>
           )}
           {preset.freq === "cron" && (
@@ -284,7 +331,7 @@ function ScheduleForm({
         <div className="grid gap-4 md:grid-cols-2">
           <div>
             <Label htmlFor="s-tz">Fuso horário</Label>
-            <select id="s-tz" value={timezone} onChange={(e) => setTimezone(e.target.value)} className={selectCls}>
+            <select id="s-tz" value={timezone} onChange={(e) => changeTimezone(e.target.value)} className={selectCls}>
               {TIMEZONES.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.label}
@@ -317,6 +364,22 @@ function ScheduleForm({
             <input type="checkbox" disabled /> Permitir ações nas plataformas (em breve)
           </label>
         </div>
+        {preview && (
+          <div className={`rounded-lg px-3 py-2 text-sm ${preview.ok ? "bg-ink-50 text-ink-700" : "bg-danger-bg text-danger"}`}>
+            {preview.ok ? (
+              <>
+                <p className="text-xs font-medium uppercase text-ink-400">Próximas execuções</p>
+                <ul className="mt-1 space-y-0.5">
+                  {preview.lines.map((l) => (
+                    <li key={l}>{l}</li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              preview.lines[0]
+            )}
+          </div>
+        )}
         <p className="text-xs text-ink-500">
           Intervalo mínimo entre execuções: 1 hora. O agendador roda a cada ~5 minutos, então o
           horário pode atrasar alguns minutos.

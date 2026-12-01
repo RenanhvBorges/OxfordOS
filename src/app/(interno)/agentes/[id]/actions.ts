@@ -11,6 +11,8 @@ import {
   type ScheduleInput,
 } from "@/lib/agents/schedule-service";
 import { runScheduleNow } from "@/lib/agents/schedule-runner";
+import { checkCron, isValidTimezone, localToUtc, nextCronRuns } from "@/lib/agents/cron";
+import { formatInTz } from "@/lib/agents/schedule-format";
 
 export type TestActionResult = { ok: boolean; error?: string };
 
@@ -78,4 +80,25 @@ export async function runScheduleNowAction(agentId: string, scheduleId: string):
   const res = await runScheduleNow(auth.user.id, scheduleId);
   revalidatePath(`/agentes/${agentId}`);
   return res.ok ? { ok: true, message: "Execução concluída. O resultado está na aba Log." } : { ok: false, error: res.error };
+}
+
+/** Prévia das próximas execuções de uma frequência (cálculo no servidor, mesma regra do salvamento). */
+export async function previewScheduleAction(input: {
+  kind: string;
+  cron: string;
+  runAtLocal: string;
+  timezone: string;
+}): Promise<{ ok: true; runs: string[] } | { ok: false; error: string }> {
+  const auth = await agentsUserOrError();
+  if (!auth.ok) return auth;
+  if (!isValidTimezone(input.timezone)) return { ok: false, error: "Fuso horário inválido." };
+  if (input.kind === "uma_vez") {
+    const at = localToUtc(input.runAtLocal, input.timezone);
+    if (!at) return { ok: false, error: "Informe a data e a hora." };
+    if (at.getTime() < Date.now() + 60_000) return { ok: false, error: "A data precisa estar no futuro." };
+    return { ok: true, runs: [formatInTz(at, input.timezone)] };
+  }
+  const check = checkCron(input.cron, input.timezone);
+  if (!check.ok) return check;
+  return { ok: true, runs: nextCronRuns(input.cron.trim(), input.timezone, 5).map((d) => formatInTz(d, input.timezone)) };
 }

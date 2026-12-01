@@ -23,20 +23,30 @@ export interface TestMessageDTO {
   author: "usuario" | "agente";
   body: string;
   createdAt: string;
+  /** Dados da execução que gerou a resposta (só em mensagens do agente). */
+  model: string | null;
+  tokensIn: number | null;
+  tokensOut: number | null;
+  durationMs: number | null;
 }
 
 export async function listTestMessages(ownerId: string, agentId: string): Promise<TestMessageDTO[]> {
   const rows = await db
-    .select({ m: agentTestMessages })
+    .select({ m: agentTestMessages, run: agentRuns })
     .from(agentTestMessages)
     .innerJoin(aiAgents, eq(aiAgents.id, agentTestMessages.agentId))
+    .leftJoin(agentRuns, eq(agentRuns.id, agentTestMessages.runId))
     .where(and(eq(agentTestMessages.agentId, agentId), eq(aiAgents.ownerId, ownerId)))
     .orderBy(asc(agentTestMessages.createdAt));
-  return rows.map(({ m }) => ({
+  return rows.map(({ m, run }) => ({
     id: m.id,
     author: m.author === "agente" ? "agente" : "usuario",
     body: m.body,
     createdAt: m.createdAt.toISOString(),
+    model: run?.model ?? null,
+    tokensIn: run?.tokensIn ?? null,
+    tokensOut: run?.tokensOut ?? null,
+    durationMs: run?.finishedAt ? run.finishedAt.getTime() - run.startedAt.getTime() : null,
   }));
 }
 

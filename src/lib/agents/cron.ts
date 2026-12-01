@@ -40,6 +40,16 @@ export function checkCron(expr: string, tz: string, from: Date = new Date()): Cr
   }
 }
 
+/** As próximas `n` execuções de um cron; lista vazia se for inválido. */
+export function nextCronRuns(expr: string, tz: string, n: number, from: Date = new Date()): Date[] {
+  try {
+    const it = CronExpressionParser.parse(expr, { tz, currentDate: from });
+    return Array.from({ length: n }, () => it.next().toDate());
+  } catch {
+    return [];
+  }
+}
+
 /** Próxima execução depois de `from`; null se o cron for inválido. */
 export function nextCronRun(expr: string, tz: string, from: Date = new Date()): Date | null {
   try {
