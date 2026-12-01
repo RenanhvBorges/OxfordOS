@@ -23,7 +23,9 @@ export function TestChat({
   const [error, setError] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => endRef.current?.scrollIntoView({ block: "end" }), [messages.length, sent]);
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: "end" });
+  }, [messages.length, sent]);
 
   function send(e: React.FormEvent) {
     e.preventDefault();

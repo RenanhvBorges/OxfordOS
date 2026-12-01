@@ -252,6 +252,23 @@ lidas por cliente e no menu. Cada pessoa apaga as suas mensagens; administradore
 apagam qualquer uma (some para todos, fica o marcador "Mensagem apagada").
 Cliente inativo: chat somente leitura. O cliente do portal **não** vê este chat.
 
+## Agentes de IA (fase 1)
+
+Agentes pessoais do PM (permissão `agentes.gerenciar`), em `/agentes`. Especificação
+no PRD §12; plano em `docs/PLANO-AGENTES.md`.
+
+- **Ligar:** defina `AGENTS_ENABLED=true` na Vercel. Sem isso o módulo fica desligado
+  (menu oculto, telas e ações recusam) e o resto do sistema não muda.
+- **Chaves de IA:** cada usuário cadastra a própria chave (Anthropic ou OpenAI) em
+  *Agentes → Chaves de IA*. A chave é testada antes de salvar, guardada cifrada
+  (`ENCRYPTION_KEY`) e exibida só com os 4 últimos caracteres. O custo vai para a
+  conta dona da chave.
+- **Agente:** nome, instruções, personalidade, chave, modelo e limite opcional de
+  execuções por dia. Aba **Testar** (conversa sem ferramentas) e aba **Log** (cada
+  execução com entrada, saída, tokens, duração e erro).
+- Ainda **não** há tarefas, chats nem ações nas plataformas de anúncio (próximas
+  fases). Nenhuma integração atual (Meta, Google, Shopify) foi alterada.
+
 ## Link de acesso ao portal (permanente)
 
 O link de acesso de cada contato (*Cliente → Contatos do portal → Copiar link de

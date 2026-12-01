@@ -1,7 +1,7 @@
 # Plano de implementação — Agentes de IA
 
 Especificação: PRD §12 e `docs/AGENTES-ENDPOINTS.md`. Este plano diz **como** e **em que ordem**.
-Status: **proposta, aguardando aprovação** (nenhum código escrito).
+Status: **fase 1 implementada** (aguardando teste com chave real); fases 2–4 pendentes.
 
 ## Decisões de arquitetura
 
