@@ -1,8 +1,9 @@
 import "server-only";
 import { db } from "@/db";
-import { aiAgents, aiProviders, type AiProviderKind } from "@/db/schema";
-import { and, desc, eq } from "drizzle-orm";
+import { agentRuns, agentSchedules, aiAgents, aiProviders, type AiProviderKind } from "@/db/schema";
+import { and, desc, eq, gte, inArray, isNotNull, min, sql } from "drizzle-orm";
 import { MAX_INSTRUCTIONS } from "./meta";
+import { isColorKey, isValidSeed, randomColorKey, randomSeed, resolveAppearance } from "./appearance";
 
 /**
  * Agentes de IA: pessoais do PM dono (PRD §12). Toda leitura e escrita filtra
@@ -29,6 +30,9 @@ export interface AgentDTO {
   providerLabel: string | null;
   providerKind: AiProviderKind | null;
   model: string;
+  /** Identidade visual já resolvida (agentes antigos derivam do id). */
+  seed: string;
+  color: string;
   limits: AgentLimits;
   isActive: boolean;
   updatedAt: string;
@@ -42,6 +46,7 @@ async function selectAgents(ownerId: string, id?: string): Promise<AgentDTO[]> {
     .where(id ? and(eq(aiAgents.ownerId, ownerId), eq(aiAgents.id, id)) : eq(aiAgents.ownerId, ownerId))
     .orderBy(desc(aiAgents.updatedAt));
   return rows.map((r) => ({
+    ...resolveAppearance({ id: r.agent.id, avatarSeed: r.agent.avatarSeed, color: r.agent.color }),
     id: r.agent.id,
     name: r.agent.name,
     instructions: r.agent.instructions,
@@ -76,6 +81,8 @@ export interface AgentInput {
   model: string;
   maxRunsPerDay: string;
   isActive: boolean;
+  avatarSeed: string;
+  color: string;
 }
 
 type Validated =
@@ -92,7 +99,9 @@ async function validate(ownerId: string, input: AgentInput): Promise<Validated> 
   if (instructions.length > MAX_INSTRUCTIONS || personality.length > MAX_INSTRUCTIONS) {
     return { ok: false, error: `Instruções e personalidade: até ${MAX_INSTRUCTIONS} caracteres.` };
   }
-  if (!model || model.length > 100) return { ok: false, error: "Informe o modelo." };
+  if (!model || model.length > 100) return { ok: false, error: "Escolha o modelo." };
+  if (input.color && !isColorKey(input.color)) return { ok: false, error: "Cor inválida." };
+  if (input.avatarSeed && !isValidSeed(input.avatarSeed)) return { ok: false, error: "Avatar inválido." };
 
   let providerId: string | null = null;
   if (input.providerId) {
@@ -124,6 +133,8 @@ async function validate(ownerId: string, input: AgentInput): Promise<Validated> 
       providerId,
       model,
       limits: { maxRunsPerDay } satisfies AgentLimits,
+      avatarSeed: input.avatarSeed || randomSeed(),
+      color: input.color || randomColorKey(),
       isActive: input.isActive,
     },
   };
@@ -166,4 +177,55 @@ export async function deleteAgent(
     .where(and(eq(aiAgents.id, id), eq(aiAgents.ownerId, ownerId)))
     .returning({ id: aiAgents.id });
   return res.length ? { ok: true } : { ok: false, error: "Agente não encontrado." };
+}
+
+// ---------------------------------------------------------------------------
+// Estatísticas para os cards da lista
+// ---------------------------------------------------------------------------
+
+export interface AgentStats {
+  lastRunAt: string | null;
+  lastRunStatus: string | null;
+  runs7d: number;
+  nextRunAt: string | null;
+  schedules: number;
+}
+
+export async function getAgentStats(ownerId: string): Promise<Map<string, AgentStats>> {
+  const ids = (await db.select({ id: aiAgents.id }).from(aiAgents).where(eq(aiAgents.ownerId, ownerId))).map((r) => r.id);
+  const map = new Map<string, AgentStats>();
+  if (ids.length === 0) return map;
+  const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+  const [last, counts, next, scheds] = await Promise.all([
+    db
+      .selectDistinctOn([agentRuns.agentId], {
+        agentId: agentRuns.agentId,
+        startedAt: agentRuns.startedAt,
+        status: agentRuns.status,
+      })
+      .from(agentRuns)
+      .where(inArray(agentRuns.agentId, ids))
+      .orderBy(agentRuns.agentId, desc(agentRuns.startedAt)),
+    db
+      .select({ agentId: agentRuns.agentId, n: sql<number>`count(*)::int` })
+      .from(agentRuns)
+      .where(and(inArray(agentRuns.agentId, ids), gte(agentRuns.startedAt, since)))
+      .groupBy(agentRuns.agentId),
+    db
+      .select({ agentId: agentSchedules.agentId, at: min(agentSchedules.nextRunAt) })
+      .from(agentSchedules)
+      .where(and(inArray(agentSchedules.agentId, ids), eq(agentSchedules.enabled, true), isNotNull(agentSchedules.nextRunAt)))
+      .groupBy(agentSchedules.agentId),
+    db
+      .select({ agentId: agentSchedules.agentId, n: sql<number>`count(*)::int` })
+      .from(agentSchedules)
+      .where(inArray(agentSchedules.agentId, ids))
+      .groupBy(agentSchedules.agentId),
+  ]);
+  for (const id of ids) map.set(id, { lastRunAt: null, lastRunStatus: null, runs7d: 0, nextRunAt: null, schedules: 0 });
+  last.forEach((r) => Object.assign(map.get(r.agentId)!, { lastRunAt: r.startedAt.toISOString(), lastRunStatus: r.status }));
+  counts.forEach((r) => (map.get(r.agentId)!.runs7d = r.n));
+  next.forEach((r) => (map.get(r.agentId)!.nextRunAt = r.at ? r.at.toISOString() : null));
+  scheds.forEach((r) => (map.get(r.agentId)!.schedules = r.n));
+  return map;
 }

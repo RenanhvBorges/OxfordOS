@@ -3,6 +3,9 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Card, Input, Label } from "@/components/ui";
+import { AgentAvatar } from "@/components/agent-avatar";
+import { AGENT_COLORS, colorByKey, randomColorKey, randomSeed } from "@/lib/agents/appearance";
+import { AGENT_TEMPLATES } from "@/lib/agents/templates";
 import { DEFAULT_MODEL, MAX_INSTRUCTIONS } from "@/lib/agents/meta";
 import type { AgentDTO } from "@/lib/agents/agent-service";
 import type { ModelOptions, ProviderDTO } from "@/lib/agents/provider-service";
@@ -17,15 +20,24 @@ export function AgentForm({
   agent,
   providers,
   initialModels,
+  initialAppearance,
 }: {
   agent?: AgentDTO;
   providers: ProviderDTO[];
   /** Modelos da chave inicialmente selecionada (carregados no servidor). */
   initialModels: ModelOptions | null;
+  /** Aparência sorteada no servidor para um agente novo (evita divergência na hidratação). */
+  initialAppearance?: { seed: string; color: string };
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [msg, setMsg] = useState<Msg>(null);
+  const [name, setName] = useState(agent?.name ?? "");
+  const [instructions, setInstructions] = useState(agent?.instructions ?? "");
+  const [personality, setPersonality] = useState(agent?.personality ?? "");
+  const [isActive, setIsActive] = useState(agent?.isActive ?? true);
+  const [seed, setSeed] = useState(agent?.seed ?? initialAppearance?.seed ?? "novo");
+  const [color, setColor] = useState(agent?.color ?? initialAppearance?.color ?? "azul");
   const [providerId, setProviderId] = useState(agent?.providerId ?? providers[0]?.id ?? "");
   const [options, setOptions] = useState<ModelOptions | null>(initialModels);
   const [loadingModels, setLoadingModels] = useState(false);
@@ -62,13 +74,15 @@ export function AgentForm({
     e.preventDefault();
     const data = new FormData(e.currentTarget);
     const input = {
-      name: String(data.get("name") ?? ""),
-      instructions: String(data.get("instructions") ?? ""),
-      personality: String(data.get("personality") ?? ""),
+      name,
+      instructions,
+      personality,
       providerId,
       model,
       maxRunsPerDay: String(data.get("maxRunsPerDay") ?? ""),
-      isActive: data.get("isActive") === "on",
+      isActive,
+      avatarSeed: seed,
+      color,
     };
     setMsg(null);
     startTransition(async () => {
@@ -88,16 +102,75 @@ export function AgentForm({
     });
   }
 
+  function applyTemplate(key: string) {
+    const t = AGENT_TEMPLATES.find((x) => x.key === key);
+    if (!t) return;
+    if ((name || instructions) && !confirm("Substituir o nome, as instruções e a personalidade atuais pelo modelo?")) return;
+    setName(t.name);
+    setInstructions(t.instructions);
+    setPersonality(t.personality);
+  }
+
+  function reroll() {
+    setSeed(randomSeed());
+    setColor(randomColorKey());
+  }
+
   return (
     <Card className="p-5">
       <form onSubmit={submit} className="space-y-4">
+        {!agent && (
+          <div className="rounded-lg bg-ink-50 p-3">
+            <p className="text-sm font-medium text-ink-800">Começar de um modelo</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {AGENT_TEMPLATES.map((t) => (
+                <Button key={t.key} type="button" size="sm" variant="secondary" onClick={() => applyTemplate(t.key)}>
+                  {t.label}
+                </Button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-4 rounded-lg border border-ink-100 p-3">
+          <AgentAvatar seed={seed} color={color} size={72} name={name || "agente"} />
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-medium text-ink-800">Aparência</p>
+            <div className="mt-2 flex flex-wrap items-center gap-2" role="radiogroup" aria-label="Cor do agente">
+              {AGENT_COLORS.map((c) => (
+                <button
+                  key={c.key}
+                  type="button"
+                  role="radio"
+                  aria-checked={color === c.key}
+                  aria-label={c.name}
+                  title={c.name}
+                  onClick={() => setColor(c.key)}
+                  className="h-7 w-7 rounded-full border-2 transition-transform hover:scale-110 focus:outline-none focus:ring-2 focus:ring-brand-500/40"
+                  style={{
+                    background: c.main,
+                    borderColor: color === c.key ? "#0a0d1a" : "transparent",
+                    boxShadow: color === c.key ? "0 0 0 2px #fff inset" : undefined,
+                  }}
+                />
+              ))}
+              <Button type="button" size="sm" variant="secondary" onClick={reroll}>
+                Sortear aparência
+              </Button>
+            </div>
+            <p className="mt-1 text-xs text-ink-500">
+              Cor: {colorByKey(color).name}. O desenho é gerado a partir de uma semente e não muda sozinho.
+            </p>
+          </div>
+        </div>
+
         <div className="grid gap-4 md:grid-cols-2">
           <div>
             <Label htmlFor="name">Nome</Label>
-            <Input id="name" name="name" required maxLength={80} defaultValue={agent?.name} placeholder="Ex: Analista de campanhas" />
+            <Input id="name" name="name" required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="Ex: Analista de campanhas" />
           </div>
           <div className="flex items-end gap-2 pb-2">
-            <input id="isActive" name="isActive" type="checkbox" defaultChecked={agent?.isActive ?? true} />
+            <input id="isActive" name="isActive" type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />
             <label htmlFor="isActive" className="text-sm text-ink-700">Ativo</label>
           </div>
         </div>
@@ -110,7 +183,8 @@ export function AgentForm({
             required
             rows={8}
             maxLength={MAX_INSTRUCTIONS}
-            defaultValue={agent?.instructions}
+            value={instructions}
+            onChange={(e) => setInstructions(e.target.value)}
             className={textareaCls}
             placeholder="O que o agente faz, como deve trabalhar, o que nunca deve fazer..."
           />
@@ -123,7 +197,8 @@ export function AgentForm({
             name="personality"
             rows={3}
             maxLength={MAX_INSTRUCTIONS}
-            defaultValue={agent?.personality ?? ""}
+            value={personality}
+            onChange={(e) => setPersonality(e.target.value)}
             className={textareaCls}
             placeholder="Tom de voz, nível de detalhe, formato das respostas..."
           />

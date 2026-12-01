@@ -678,6 +678,10 @@ export const chatMessages = pgTable(
     userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
     // Snapshot do nome: a mensagem continua legível se o colaborador for excluído.
     authorName: text("author_name").notNull(),
+    // Preenchido só pelo executor dos agentes (nunca pelo usuário): é o que faz a
+    // mensagem aparecer com o selo "Agente". Sem FK de propósito: se o agente for
+    // excluído, a mensagem continua marcada como de agente (com avatar genérico).
+    agentId: uuid("agent_id"),
     body: text("body").notNull(),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     // Apagar é lógico: a conversa mostra "mensagem apagada", sem buraco.
@@ -944,6 +948,10 @@ export const aiAgents = pgTable(
     model: text("model").notNull(),
     allowedActions: text("allowed_actions").array().notNull().default(sql`'{}'::text[]`),
     limits: jsonb("limits").notNull().default(sql`'{}'::jsonb`),
+    // Identidade visual: semente do avatar SVG e chave da cor (ver lib/agents/appearance.ts).
+    // Nulos em agentes antigos: o app deriva os dois a partir do id.
+    avatarSeed: text("avatar_seed"),
+    color: text("color"),
     isActive: boolean("is_active").notNull().default(true),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
