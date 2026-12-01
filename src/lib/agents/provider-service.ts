@@ -3,7 +3,8 @@ import { db } from "@/db";
 import { aiProviders, AI_PROVIDER, type AiProviderKind } from "@/db/schema";
 import { and, desc, eq } from "drizzle-orm";
 import { decrypt, encrypt, maskCredential } from "@/lib/crypto";
-import { getProvider, ProviderError } from "./providers";
+import { getProvider, ProviderError, type ModelInfo } from "./providers";
+import { FALLBACK_MODELS } from "./meta";
 
 /**
  * Chaves de API dos provedores de IA. Cada usuário só vê e usa as próprias.
@@ -106,7 +107,7 @@ export async function resolveProviderKey(
 export async function listModelsForProvider(
   ownerId: string,
   id: string,
-): Promise<{ ok: true; models: string[] } | { ok: false; error: string }> {
+): Promise<{ ok: true; models: ModelInfo[] } | { ok: false; error: string }> {
   const key = await resolveProviderKey(ownerId, id);
   if (!key) return { ok: false, error: "Chave não encontrada ou ilegível." };
   try {
@@ -117,4 +118,27 @@ export async function listModelsForProvider(
       error: err instanceof ProviderError ? err.message : "Falha ao consultar o provedor.",
     };
   }
+}
+
+export interface ModelOptions {
+  models: ModelInfo[];
+  /** true = a API não respondeu e o seletor mostra a lista de reserva. */
+  fallback: boolean;
+  error?: string;
+}
+
+/**
+ * Opções do dropdown de modelos de um agente: a lista real da API do provedor
+ * (usando a chave do dono) ou, se falhar, uma lista de reserva. Nunca lança.
+ */
+export async function listModelOptions(ownerId: string, providerId: string): Promise<ModelOptions> {
+  const key = await resolveProviderKey(ownerId, providerId);
+  if (!key) return { models: [], fallback: false, error: "Chave de IA não encontrada." };
+  const res = await listModelsForProvider(ownerId, providerId);
+  if (res.ok && res.models.length > 0) return { models: res.models, fallback: false };
+  return {
+    models: FALLBACK_MODELS[key.provider],
+    fallback: true,
+    error: res.ok ? "O provedor não devolveu modelos." : res.error,
+  };
 }

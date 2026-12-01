@@ -4,7 +4,11 @@ import { getCurrentUser } from "@/lib/session";
 import { listNotifications } from "@/lib/notification-service";
 import { Card } from "@/components/ui";
 import { TZ } from "@/lib/dates";
+import { AgentAvatar, AgentTag } from "@/components/agent-avatar";
+import { getAgentLooks } from "@/lib/agents/agent-service";
 import { MarkAllReadButton } from "./mark-all-read";
+
+const AGENT_HREF = /^\/agentes\/([0-9a-f-]{36})/i;
 
 const fmt = new Intl.DateTimeFormat("pt-BR", {
   day: "2-digit",
@@ -19,6 +23,9 @@ export default async function NotificacoesPage() {
   if (!user) redirect("/login");
   const items = await listNotifications(user.id);
   const unread = items.filter((n) => !n.readAt).length;
+  // Notificações de agentes (href /agentes/<id>): mostra o avatar do agente do próprio usuário.
+  const agentIds = items.flatMap((n) => (n.kind === "agente" && n.href ? [AGENT_HREF.exec(n.href)?.[1] ?? ""] : [])).filter(Boolean);
+  const agentLooks = await getAgentLooks(user.id, [...new Set(agentIds)]);
 
   return (
     <div className="space-y-6">
@@ -40,14 +47,17 @@ export default async function NotificacoesPage() {
       ) : (
         <Card className="divide-y divide-ink-100 p-0">
           {items.map((n) => {
+            const look = n.kind === "agente" && n.href ? agentLooks.get(AGENT_HREF.exec(n.href)?.[1] ?? "") : undefined;
             const inner = (
               <div className="flex items-start gap-3 p-5">
                 <span
                   className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${n.readAt ? "bg-transparent" : "bg-accent-500"}`}
                 />
+                {look && <AgentAvatar seed={look.seed} color={look.color} size={32} name={look.name} />}
                 <div className="min-w-0">
-                  <p className={`text-sm ${n.readAt ? "text-ink-700" : "font-semibold text-ink-900"}`}>
+                  <p className={`flex flex-wrap items-center gap-1.5 text-sm ${n.readAt ? "text-ink-700" : "font-semibold text-ink-900"}`}>
                     {n.title}
+                    {look && <AgentTag color={look.color} />}
                   </p>
                   {n.body && <p className="mt-0.5 text-sm text-ink-600">{n.body}</p>}
                   <p className="mt-1 text-xs text-ink-400">{fmt.format(n.createdAt)}</p>

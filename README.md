@@ -252,7 +252,7 @@ lidas por cliente e no menu. Cada pessoa apaga as suas mensagens; administradore
 apagam qualquer uma (some para todos, fica o marcador "Mensagem apagada").
 Cliente inativo: chat somente leitura. O cliente do portal **não** vê este chat.
 
-## Agentes de IA (fase 1)
+## Agentes de IA
 
 Agentes pessoais do PM (permissão `agentes.gerenciar`), em `/agentes`. Especificação
 no PRD §12; plano em `docs/PLANO-AGENTES.md`.
@@ -263,11 +263,37 @@ no PRD §12; plano em `docs/PLANO-AGENTES.md`.
   *Agentes → Chaves de IA*. A chave é testada antes de salvar, guardada cifrada
   (`ENCRYPTION_KEY`) e exibida só com os 4 últimos caracteres. O custo vai para a
   conta dona da chave.
-- **Agente:** nome, instruções, personalidade, chave, modelo e limite opcional de
-  execuções por dia. Aba **Testar** (conversa sem ferramentas) e aba **Log** (cada
-  execução com entrada, saída, tokens, duração e erro).
-- Ainda **não** há tarefas, chats nem ações nas plataformas de anúncio (próximas
-  fases). Nenhuma integração atual (Meta, Google, Shopify) foi alterada.
+- **Agente:** nome, instruções, personalidade, chave, **modelo escolhido em lista**
+  (carregada da API do provedor com a sua chave; se a API falhar, aparece uma lista
+  de modelos comuns com aviso) e limite opcional de execuções por dia. Abas
+  **Testar** (conversa sem ferramentas), **Agendamentos** e **Log** (cada execução
+  com entrada, saída, tokens, duração e erro).
+- **Agendamentos** (estilo tarefas agendadas do Claude): a cada disparo o agente
+  recebe a instrução salva e o resultado vai para o log, para uma notificação e,
+  opcionalmente, para o chat interno de um cliente (só a equipe Oxford vê).
+  Frequências: a cada hora, todo dia, dias úteis, toda semana, todo mês, uma vez ou
+  cron avançado (5 campos), com fuso horário, pausar/ativar e **Executar agora**.
+  Intervalo mínimo de 1 hora. Execuções perdidas (sistema fora do ar) não são
+  recuperadas: o próximo horário é calculado a partir de agora.
+- **Como o horário dispara:** o workflow `agentes-agendados.yml` chama
+  `/api/cron/agentes` a cada 5 minutos, com os mesmos secrets dos avisos de chamados
+  (`APP_URL` e `CRON_SECRET`). O GitHub pode atrasar alguns minutos. Sem esses
+  secrets, os agendamentos não disparam sozinhos (o **Executar agora** continua
+  funcionando).
+- **Identidade visual:** cada agente tem uma **cor** (paleta curada, contraste ≥ 4,5:1) e
+  um **avatar SVG gerado** a partir de uma semente salva no agente (não muda sozinho;
+  "Sortear aparência" gera outro). Mensagens de agente no chat do cliente aparecem com
+  **selo "Agente"**, avatar e borda na cor dele; o selo só vale para mensagens gravadas
+  pelo executor (`agent_id`), nunca para texto digitado por uma pessoa.
+- **Markdown seguro:** as respostas dos agentes (teste, log, chat do cliente) são
+  renderizadas com formatação (listas, tabelas, código). Imagens, HTML cru e links
+  `javascript:` são bloqueados; links abrem em nova aba sem referenciador.
+- **Modelos de agente prontos** (analista de campanhas, redator de relatórios, revisor
+  de copy), prévia das próximas execuções ao agendar, copiar resposta no teste e filtro
+  por status no log.
+- Ainda **não** há ferramentas dos agentes (acesso a dados de campanhas) nem ações
+  nas plataformas de anúncio (próxima etapa). Nenhuma integração atual (Meta,
+  Google, Shopify) foi alterada.
 
 ## Link de acesso ao portal (permanente)
 

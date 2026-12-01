@@ -1,0 +1,28 @@
+name: Tarefas agendadas dos agentes de IA
+
+# Dispara as tarefas agendadas dos agentes (Agentes → aba Agendamentos). O
+# GitHub pode atrasar execuções agendadas em alguns minutos, então um
+# agendamento pode sair com esse atraso. Requer os secrets APP_URL (ex:
+# https://seu-dominio) e CRON_SECRET (o mesmo da Vercel, usado também nos
+# avisos de chamados). Sem eles, ou com AGENTS_ENABLED desligado, o job não faz nada.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+jobs:
+  agentes:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Chamar /api/cron/agentes
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "APP_URL/CRON_SECRET não configurados — pulando."
+            exit 0
+          fi
+          curl --fail --silent --show-error --max-time 130 \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "$APP_URL/api/cron/agentes"

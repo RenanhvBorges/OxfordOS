@@ -1,6 +1,6 @@
 import "server-only";
 import OpenAI from "openai";
-import { ProviderError, PROVIDER_TIMEOUT_MS, type LlmProvider } from "./types";
+import { ProviderError, PROVIDER_TIMEOUT_MS, type LlmProvider, type ModelInfo } from "./types";
 
 function client(apiKey: string) {
   return new OpenAI({ apiKey, timeout: PROVIDER_TIMEOUT_MS, maxRetries: 1 });
@@ -31,6 +31,15 @@ function toProviderError(err: unknown): ProviderError {
   return new ProviderError("Erro inesperado ao chamar a OpenAI.");
 }
 
+/**
+ * A API da OpenAI lista TUDO (embeddings, áudio, imagem, moderação...). Mantém
+ * só modelos de texto/chat (família gpt e o1/o3/o4) e tira os de uso específico.
+ */
+const NOT_TEXT = /(embedding|whisper|tts|transcribe|audio|realtime|image|dall-e|moderation|search|computer-use|instruct|codex|davinci|babbage)/i;
+function isTextModel(id: string): boolean {
+  return /^(gpt-|chatgpt-|o\d)/i.test(id) && !NOT_TEXT.test(id);
+}
+
 export const openaiProvider: LlmProvider = {
   kind: "openai",
   label: "OpenAI (GPT)",
@@ -55,9 +64,12 @@ export const openaiProvider: LlmProvider = {
 
   async listModels(apiKey) {
     try {
-      const ids: string[] = [];
-      for await (const m of client(apiKey).models.list()) ids.push(m.id);
-      return ids.sort();
+      const models: ModelInfo[] = [];
+      for await (const m of client(apiKey).models.list()) {
+        if (isTextModel(m.id)) models.push({ id: m.id, label: m.id });
+      }
+      // Mais novos primeiro (ordem alfabética decrescente aproxima isso para a OpenAI).
+      return models.sort((a, b) => b.id.localeCompare(a.id));
     } catch (err) {
       throw toProviderError(err);
     }

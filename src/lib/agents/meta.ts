@@ -13,6 +13,16 @@ export const DEFAULT_MODEL: Record<AiProviderKind, string> = {
   openai: "gpt-5.5",
 };
 
+/** Lista de reserva do dropdown, usada só quando a API do provedor não responde. */
+export const FALLBACK_MODELS: Record<AiProviderKind, { id: string; label: string }[]> = {
+  anthropic: [
+    { id: "claude-opus-5-5", label: "Claude Opus 5.5" },
+    { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
+    { id: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
+  ],
+  openai: [{ id: "gpt-5.5", label: "gpt-5.5" }],
+};
+
 export const MAX_INSTRUCTIONS = 20_000;
 export const MAX_TEST_MESSAGE = 8_000;
 
