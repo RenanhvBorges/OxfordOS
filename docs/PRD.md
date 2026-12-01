@@ -1,9 +1,9 @@
 # PRD — OxfordOS
 ### Sistema de Gestão Interna e Portal de Clientes da Oxford Soluções Digitais
 
-**Versão:** 1.0 (MVP)
+**Versão:** 1.1
 **Status:** Em definição — pronto para início de desenvolvimento
-**Última atualização:** Julho de 2026
+**Última atualização:** Dezembro de 2026
 
 ---
 
@@ -42,9 +42,9 @@ Estes itens são reconhecidos como necessários no futuro, mas **não fazem part
 
 - Módulo financeiro (contratos, faturamento, comissionamento).
 - Módulo comercial dentro do app (pipeline continua no Active Campaign).
-- Qualquer canal de comunicação com o cliente dentro do app (permanece no WhatsApp/e-mail).
+- Chat entre a Oxford e o cliente dentro do app (a conversa com o cliente permanece no WhatsApp/e-mail). O chat interno por cliente (seção 5.5) é apenas do time Oxford.
 - Execução automática de ações nas plataformas de anúncio (o app é somente leitura de dados de performance).
-- Solicitações de clientes originadas dentro do app (o cliente nunca abre tarefa; solicita via WhatsApp/e-mail em horário de suporte, e um colaborador da Oxford transforma isso em tarefa manualmente, se necessário).
+- Criação direta de tarefas pelo cliente: o cliente abre **chamados** (seção 4), nunca tarefas. Um colaborador da Oxford avalia o chamado e, se necessário, cria a tarefa manualmente.
 
 ---
 
@@ -118,11 +118,12 @@ COMERCIAL (fora do fluxo operacional do app; MVP não inclui módulo próprio)
 
 ## 4. Modo Cliente
 
-Ambiente completamente isolado do modo interno, com apenas três funcionalidades:
+Ambiente completamente isolado do modo interno, com as seguintes funcionalidades:
 
-1. **Dashboard de performance** — dados de campanhas e ferramentas, consumidos via API em modo somente leitura.
+1. **Dashboard de performance** — dados de campanhas e ferramentas, consumidos via API em modo somente leitura. Inclui dados de vendas de algumas plataformas e, para clientes com rastreamento offline e/ou API de conversões, os valores atribuídos a cada campanha.
 2. **Fila de aprovações pendentes** — criativos, campanhas e ações aguardando decisão do cliente.
 3. **Histórico/log de decisões** — registro imutável de tudo que já foi aprovado ou reprovado, com timestamp, item e decisão.
+4. **Chamados** *(a implementar)* — o cliente abre chamados para a equipe Oxford. Chamado não é tarefa: um colaborador (tipicamente PM ou CS) o avalia e, se necessário, cria a tarefa manualmente (ver 5.2).
 
 ### 4.1 Fluxo de aprovação
 
@@ -147,8 +148,9 @@ Se reprovado → volta para o operador/PM
 
 ### 4.2 O que o Modo Cliente explicitamente NÃO tem
 
-- Chat ou canal de comunicação com o time (permanece no WhatsApp/e-mail, em horário de suporte definido).
-- Abertura de solicitações/chamados dentro do app.
+- Chat com o time (a conversa em tempo real permanece no WhatsApp/e-mail, em horário de suporte definido). O chat por cliente existe só no Modo Interno (5.5).
+- Criação de tarefas (o cliente só abre chamados).
+- Qualquer contato com agentes de IA: agentes (seção 12) não existem para o cliente.
 - Qualquer visão de processo interno (tarefas, prazos internos, quem está fazendo o quê).
 
 ---
@@ -176,7 +178,9 @@ Tarefas podem nascer de duas formas:
 1. **Criação manual** — por qualquer colaborador com autonomia para tal (a iniciativa é *obrigação* do PM; para os demais cargos, iniciativa é bem-vinda mas não obrigatória).
 2. **Recorrência automática** — configurada no próprio campo "When" no momento da criação (ex: relatório toda sexta-feira).
 
-> Nota: solicitações de clientes **não** entram no app diretamente. Um colaborador (tipicamente o PM ou CS) recebe a solicitação via WhatsApp/e-mail e, se necessário, cria a tarefa manualmente no app.
+> Nota: solicitações de clientes **não** viram tarefa automaticamente. O cliente pode abrir um **chamado** no portal (seção 4) ou falar via WhatsApp/e-mail; em qualquer caso, um colaborador (tipicamente o PM ou CS) avalia e, se necessário, cria a tarefa manualmente no app.
+
+Há uma terceira origem (planejada): tarefas **atribuídas a agentes de IA** (seção 12), criadas e atribuídas pelo PM.
 
 ### 5.3 Eixos de organização das tarefas
 
@@ -190,6 +194,13 @@ O Head não é aprovador obrigatório na cadeia de produção. Seu papel no app:
 - **SOS / pedido de ajuda técnica** — o operador pode acionar o Head diretamente dentro de uma tarefa quando trava; fica registrado.
 - **Auditoria por amostragem** — o Head escolhe entregas para revisar qualidade, não todas.
 - **Trilha de treinamento** — indicadores de quais operadores mais acionam SOS, em quais temas, alimentando capacitação futura.
+
+### 5.5 Chat interno por cliente *(a implementar)*
+
+- Cada cliente tem um chat próprio, com a **equipe Oxford** daquele cliente (PM, gestores e demais envolvidos).
+- O cliente **não** participa desse chat nem o enxerga. É estritamente do Modo Interno.
+- Visibilidade segue o escopo por cliente já existente (quem não está na equipe do cliente não vê o chat).
+- Pontos a definir: histórico, anexos, menções e notificações.
 
 ---
 
@@ -224,8 +235,9 @@ O Head não é aprovador obrigatório na cadeia de produção. Seu papel no app:
 | Meta Ads / Google Ads / outras plataformas de anúncio | API somente leitura | Alimentar dashboards de performance (interno e cliente) |
 | Ferramentas próprias do cliente (quando disponíveis) | API somente leitura | Complementar dashboard do cliente |
 | Active Campaign | Fora do MVP | Pipeline comercial; integração futura na virada lead → cliente |
+| Provedores de IA (OpenAI, Anthropic etc.) | API de chamada de modelos *(planejado)* | Executar os agentes de IA (seção 12). Chave cadastrada pela UI e armazenada cifrada |
 
-O app **nunca** escreve ou executa ações nessas plataformas — é estritamente consumidor de dados para exibição.
+O app **nunca** escreve ou executa ações nas plataformas de anúncio — é estritamente consumidor de dados para exibição. Isso vale também para os agentes de IA: eles não operam nas plataformas de anúncio.
 
 ---
 
@@ -235,6 +247,8 @@ O app **nunca** escreve ou executa ações nessas plataformas — é estritament
 - Separação técnica clara entre Modo Cliente e Modo Interno (idealmente domínios/rotas distintos, com controle de acesso rígido).
 - Dashboards de performance devem lidar com falha/latência de API externa sem quebrar a experiência (cache, estados de erro claros).
 - Sistema de permissões deve ser orientado a dados (tabela cargo → permissões, não hardcoded), para permitir customização pelo Admin sem deploy de código.
+- Chaves de API dos provedores de IA devem ser armazenadas cifradas, nunca expostas ao navegador nem aos logs.
+- Todo dado enviado a um provedor de IA deve respeitar o escopo do PM que usa o agente (sem cruzar dados entre clientes fora da permissão dele).
 
 ---
 
@@ -245,7 +259,11 @@ O app **nunca** escreve ou executa ações nessas plataformas — é estritament
 - **CS** — Customer Success. Ponte de relacionamento pós-venda; notifica e acompanha, não intermedeia aprovações.
 - **SOS** — Pedido de ajuda técnica de um operador a um Head, registrado dentro de uma tarefa.
 - **5W2H** — Método de estruturação de tarefa: What, Why, Who, Where, When, How, How much.
+- **Agente de IA** — assistente configurado dentro do app (prompt, personalidade, provedor e modelo), que executa tarefas atribuídas pelo PM e responde a ele. Nunca interage com o cliente.
+- **Chamado** — solicitação aberta pelo cliente no portal. Não é tarefa; um colaborador decide se vira tarefa.
 - **Modo Cliente / Modo Interno** — Os dois ambientes isolados do OxfordOS.
+
+---
 
 ---
 
@@ -255,3 +273,37 @@ O app **nunca** escreve ou executa ações nessas plataformas — é estritament
 2. Especificar o modelo de dados (entidades: Usuário, Cargo, Permissão, Cliente, Tarefa, Aprovação/Log, Integração de API).
 3. Definir stack técnica e arquitetura (a validar com o time de programação da Oxford).
 4. Priorizar backlog do MVP em sprints.
+
+---
+
+## 12. Agentes de IA *(planejado)*
+
+Os agentes são um recurso do **Modo Interno**, a serviço do **Gerente de Projetos (PM)**. **Nenhum agente interage com o cliente** (nem no portal, nem em canal algum).
+
+### 12.1 Configuração pela interface
+
+- O usuário autorizado cadastra a chave de API de um provedor (OpenAI, Anthropic etc.) diretamente no app. Nenhuma configuração via código ou variável de ambiente.
+- O usuário cria o agente pela UI, definindo: nome, prompt/instruções, personalidade, provedor e modelo.
+- Quem pode cadastrar provedores e criar agentes é controlado pelo sistema de permissões (seção 7).
+
+### 12.2 Uso
+
+- O PM atribui **tarefas rotineiras** (inclusive recorrentes) a um agente, no mesmo modelo 5W2H das demais tarefas.
+- O agente fica à disposição do PM, inclusive no chat interno do cliente (5.5), onde responde ao PM e à equipe Oxford. Nunca ao cliente.
+- O PM pode **pedir ajustes** na entrega do agente; o pedido e a nova versão ficam registrados.
+
+### 12.3 Log por agente
+
+Cada agente tem um log auditável com: o que executou, quando, a tarefa relacionada, a entrada/saída e o resultado, incluindo falhas. O log não é editável.
+
+### 12.4 Regras
+
+- Agentes nunca executam ações nas plataformas de anúncio (princípio da seção 8).
+- A entrega de um agente passa por revisão humana antes de seguir adiante (ex: virar entregável para o cliente).
+- Escopo de dados: o agente só acessa o que o PM que o usa já pode ver.
+
+### 12.5 A definir
+
+- Limites de custo/uso por agente ou por provedor.
+- Quais agentes são pessoais do PM e quais são compartilhados.
+- Quais dados do cliente podem ser enviados aos provedores externos (privacidade e LGPD).
