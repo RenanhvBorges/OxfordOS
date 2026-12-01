@@ -2,7 +2,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/session";
 import { getAgent } from "@/lib/agents/agent-service";
-import { listProviders } from "@/lib/agents/provider-service";
+import { listModelOptions, listProviders } from "@/lib/agents/provider-service";
+import type { AgentDTO } from "@/lib/agents/agent-service";
 import { listRuns, listTestMessages } from "@/lib/agents/run-service";
 import { AgentForm } from "../agent-form";
 import { TestChat } from "./test-chat";
@@ -50,11 +51,17 @@ export default async function AgentePage({
         </div>
       </div>
 
-      {tab === "configurar" && <AgentForm agent={agent} providers={await listProviders(user.id)} />}
+      {tab === "configurar" && (await renderForm(user.id, agent))}
       {tab === "testar" && (
         <TestChat agentId={agent.id} agentName={agent.name} messages={await listTestMessages(user.id, agent.id)} />
       )}
       {tab === "log" && <RunLog runs={await listRuns(user.id, agent.id)} />}
     </div>
   );
+}
+
+async function renderForm(userId: string, agent: AgentDTO) {
+  const providers = await listProviders(userId);
+  const initialModels = agent.providerId ? await listModelOptions(userId, agent.providerId) : null;
+  return <AgentForm agent={agent} providers={providers} initialModels={initialModels} />;
 }

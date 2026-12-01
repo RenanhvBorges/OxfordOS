@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { agentsUserOrError } from "@/lib/agents/access";
+import { listModelOptions, type ModelOptions } from "@/lib/agents/provider-service";
 import {
   createAgent,
   deleteAgent,
@@ -33,4 +34,13 @@ export async function deleteAgentAction(id: string): Promise<AgentActionResult> 
   const res = await deleteAgent(auth.user.id, id);
   if (res.ok) revalidatePath("/agentes");
   return res;
+}
+
+/** Modelos do dropdown para a chave escolhida (lista real da API do provedor). */
+export async function listModelsAction(
+  providerId: string,
+): Promise<{ ok: true; options: ModelOptions } | { ok: false; error: string }> {
+  const auth = await agentsUserOrError();
+  if (!auth.ok) return auth;
+  return { ok: true, options: await listModelOptions(auth.user.id, providerId) };
 }

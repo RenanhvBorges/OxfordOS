@@ -25,13 +25,21 @@ export interface ChatResult {
   tokensOut: number | null;
 }
 
+/** Modelo exibido no seletor do agente. */
+export interface ModelInfo {
+  /** Identificador exato exigido pela API (o usuário não precisa digitá-lo). */
+  id: string;
+  /** Nome legível para o dropdown. */
+  label: string;
+}
+
 export interface LlmProvider {
   kind: AiProviderKind;
   label: string;
   /** Envia a conversa e devolve a resposta em texto. Lança ProviderError. */
   chat(req: ChatRequest): Promise<ChatResult>;
-  /** Lista os modelos disponíveis para a chave (também serve de teste da chave). */
-  listModels(apiKey: string): Promise<string[]>;
+  /** Lista os modelos de TEXTO disponíveis para a chave (também serve de teste da chave). */
+  listModels(apiKey: string): Promise<ModelInfo[]>;
 }
 
 /** Erro legível para mostrar ao usuário (sem detalhes internos nem a chave). */

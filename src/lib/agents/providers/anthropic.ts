@@ -1,6 +1,6 @@
 import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
-import { ProviderError, PROVIDER_TIMEOUT_MS, type LlmProvider } from "./types";
+import { ProviderError, PROVIDER_TIMEOUT_MS, type LlmProvider, type ModelInfo } from "./types";
 
 function client(apiKey: string) {
   return new Anthropic({ apiKey, timeout: PROVIDER_TIMEOUT_MS, maxRetries: 1 });
@@ -63,9 +63,12 @@ export const anthropicProvider: LlmProvider = {
 
   async listModels(apiKey) {
     try {
-      const ids: string[] = [];
-      for await (const m of client(apiKey).models.list()) ids.push(m.id);
-      return ids;
+      const models: ModelInfo[] = [];
+      for await (const m of client(apiKey).models.list()) {
+        // Só a família Claude de texto; a API devolve do mais novo ao mais antigo.
+        if (m.id.startsWith("claude-")) models.push({ id: m.id, label: m.display_name || m.id });
+      }
+      return models;
     } catch (err) {
       throw toProviderError(err);
     }
