@@ -25,7 +25,8 @@ Next.js 16 (App Router) · React 19 · TypeScript strict · PostgreSQL + Drizzle
 - `src/app/(cliente)/portal/` — Modo Cliente (magic link). Isolado do interno.
 - `src/app/(auth)/` — login e convites
 - `src/proxy.ts` — gate de 1º nível (Next 16 usa `proxy.ts`, não `middleware.ts`)
-- `src/lib/` — regra de negócio: `session.ts` (usuário/permissões), `scope.ts` (visibilidade por cargo/cliente), `rbac.ts` (catálogo de permissões), `*-service.ts`, `ads/` (Meta/Google, read-only)
+- `src/lib/` — regra de negócio: `session.ts` (usuário/permissões), `scope.ts` (visibilidade por cargo/cliente), `rbac.ts` (catálogo de permissões), `*-service.ts` (tarefas, chamados, chat, notificações, onboarding, métricas, vendas), `ads/` (Meta/Google), `shopify/` (vendas)
+- `src/app/api/cron/` — rotas chamadas por agendador externo (GitHub Actions em `.github/workflows/`) com `Authorization: Bearer $CRON_SECRET`. Tarefas leves também rodam via `after()` no layout interno.
 - `src/db/` — `schema.ts`, `migrations/`, seeds e scripts
 
 ## Regras do projeto
@@ -34,7 +35,7 @@ Next.js 16 (App Router) · React 19 · TypeScript strict · PostgreSQL + Drizzle
 2. **Permissões e escopo**: toda Server Action e página deve validar com `requireUser`/`requirePermission` (`lib/session.ts`) e checar escopo com `lib/scope.ts` (`canViewTask`, `canAccessClient`...). Nunca confiar só no proxy.
 3. **Isolamento Interno × Cliente**: sessões, cookies e rotas separados. Nada do portal pode expor dados internos (ver PRD §2 e §9).
 4. **Banco**: alterar apenas `schema.ts` + `db:generate`. Nunca editar migração já gerada/aplicada. Migrações rodam automaticamente no deploy, então revise o SQL antes de commitar.
-5. **Dados de anúncios são somente leitura** (Meta/Google). Credenciais são cifradas (`lib/crypto.ts`); nunca logar nem expor.
+5. **Plataformas externas**: as telas são somente leitura (Meta, Google, Shopify). A única escrita permitida nas plataformas de anúncio é a dos **agentes de IA** (PRD §12), restrita às ações permitidas e aos limites de cada agente, sempre com registro em log imutável (valor anterior e novo). Credenciais e chaves de API são cifradas (`lib/crypto.ts`); nunca logar nem expor ao navegador.
 6. **Sem e-mail**: convites e magic links são gerados na UI e copiados manualmente.
 7. Textos de UI, commits e docs em **português (pt-BR)**. Simplicidade acima de configurabilidade (PRD §2).
 8. `.env*` nunca é commitado (exceto `.env.example`). Não ler nem imprimir segredos.
@@ -45,6 +46,7 @@ Next.js 16 (App Router) · React 19 · TypeScript strict · PostgreSQL + Drizzle
 - **Não altere código sem pedido explícito.** Proponha, aguarde o OK, depois implemente.
 - Não trate dúvida como certeza: diga o que foi verificado e o que é hipótese.
 - Não criar PR sem pedido.
+- Branches de trabalho partem do `main` atualizado (`git fetch origin main`). Os PRs entram por squash, então não reaproveitar branch antiga já mesclada.
 
 ## Agentes e skills (`.claude/`)
 
