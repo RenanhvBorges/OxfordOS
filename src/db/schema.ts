@@ -899,6 +899,107 @@ export const metricSnapshots = pgTable(
 );
 
 // ---------------------------------------------------------------------------
+// Agentes de IA (PRD §12). Módulo isolado: não toca nas integrações atuais.
+// ---------------------------------------------------------------------------
+
+export const AI_PROVIDER = ["anthropic", "openai"] as const;
+export type AiProviderKind = (typeof AI_PROVIDER)[number];
+
+// Chave de API de um provedor de IA, cadastrada pelo próprio usuário. Sempre CIFRADA.
+export const aiProviders = pgTable(
+  "ai_providers",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    // Nome livre para identificar a chave (ex: "Anthropic — conta Oxford").
+    label: text("label").notNull(),
+    apiKeyCipher: text("api_key_cipher").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [index("ai_providers_owner_idx").on(t.ownerId)],
+);
+
+/**
+ * Agente de IA, pessoal do PM dono. `allowedActions` e `limits` já ficam
+ * gravados, mas só passam a valer quando as ferramentas existirem (fases 2/3).
+ */
+export const aiAgents = pgTable(
+  "ai_agents",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    instructions: text("instructions").notNull(),
+    personality: text("personality"),
+    // Sem chave, o agente fica cadastrado mas não executa.
+    providerId: uuid("provider_id").references(() => aiProviders.id, {
+      onDelete: "set null",
+    }),
+    model: text("model").notNull(),
+    allowedActions: text("allowed_actions").array().notNull().default(sql`'{}'::text[]`),
+    limits: jsonb("limits").notNull().default(sql`'{}'::jsonb`),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [index("ai_agents_owner_idx").on(t.ownerId)],
+);
+
+export const AGENT_RUN_ORIGIN = ["teste", "tarefa", "chat"] as const;
+export type AgentRunOrigin = (typeof AGENT_RUN_ORIGIN)[number];
+export const AGENT_RUN_STATUS = ["executando", "concluida", "erro"] as const;
+export type AgentRunStatus = (typeof AGENT_RUN_STATUS)[number];
+
+// Log de execuções do agente (PRD §12.6): o que fez, quando, quem acionou, resultado.
+export const agentRuns = pgTable(
+  "agent_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    agentId: uuid("agent_id")
+      .notNull()
+      .references(() => aiAgents.id, { onDelete: "cascade" }),
+    triggeredBy: uuid("triggered_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    origin: text("origin").notNull(),
+    status: text("status").notNull().default("executando"),
+    // Snapshot do provedor/modelo usados (o agente pode mudar depois).
+    provider: text("provider"),
+    model: text("model"),
+    input: text("input"),
+    output: text("output"),
+    error: text("error"),
+    tokensIn: integer("tokens_in"),
+    tokensOut: integer("tokens_out"),
+    startedAt: timestamp("started_at").notNull().defaultNow(),
+    finishedAt: timestamp("finished_at"),
+  },
+  (t) => [index("agent_runs_agent_idx").on(t.agentId, t.startedAt)],
+);
+
+// Conversa da aba "Testar" (sem ferramentas). author: "usuario" | "agente".
+export const agentTestMessages = pgTable(
+  "agent_test_messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    agentId: uuid("agent_id")
+      .notNull()
+      .references(() => aiAgents.id, { onDelete: "cascade" }),
+    author: text("author").notNull(),
+    body: text("body").notNull(),
+    runId: uuid("run_id").references(() => agentRuns.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("agent_test_messages_agent_idx").on(t.agentId, t.createdAt)],
+);
+
+// ---------------------------------------------------------------------------
 // Relations
 // ---------------------------------------------------------------------------
 

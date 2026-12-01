@@ -53,6 +53,9 @@ export const PERMISSIONS = {
   // Módulo Gestão (dashboards gerenciais agregados)
   "gestao.ver_setor": "Ver dashboard gerencial do próprio macro-setor",
   "gestao.ver_empresa": "Ver dashboard gerencial de toda a empresa",
+
+  // Módulo Agentes de IA (PRD §12)
+  "agentes.gerenciar": "Criar e usar agentes de IA próprios (chaves de provedor, prompt, log)",
 } as const;
 
 export type PermissionKey = keyof typeof PERMISSIONS;
@@ -201,6 +204,7 @@ export const ROLES: RoleDef[] = [
       "entregaveis.ver_log",
       "performance.ver_carteira",
       "performance.ver_cliente",
+      "agentes.gerenciar",
     ],
   },
 
