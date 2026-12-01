@@ -11,6 +11,7 @@ import { unreadCount } from "@/lib/notification-service";
 import { totalChatUnread } from "@/lib/chat-service";
 import { openTicketCountForUser, processSlaRemindersIfDue } from "@/lib/ticket-service";
 import { Badge } from "@/components/ui";
+import { canUseAgents } from "@/lib/agents/access";
 
 export default async function InternoLayout({
   children,
@@ -57,6 +58,9 @@ export default async function InternoLayout({
   if (user.isAdmin || user.permissions.has("clientes.ver")) {
     items.push({ href: "/clientes", label: "Clientes" });
     items.push({ href: "/onboarding", label: "Onboarding" });
+  }
+  if (canUseAgents(user)) {
+    items.push({ href: "/agentes", label: "Agentes" });
   }
   if (isHead(user.roleKeys) || user.isAdmin) {
     items.push({ href: "/head", label: "Painel do Head" });

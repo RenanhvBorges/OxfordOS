@@ -19,10 +19,12 @@
     "build:app": "next build"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0",
     "better-auth": "^1.6.23",
     "clsx": "^2.1.1",
     "drizzle-orm": "^0.45.2",
     "next": "16.2.10",
+    "openai": "^7.66.0",
     "postgres": "^3.4.9",
     "react": "19.2.4",
     "react-dom": "19.2.4",

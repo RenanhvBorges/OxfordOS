@@ -1,9 +1,9 @@
 # PRD — OxfordOS
 ### Sistema de Gestão Interna e Portal de Clientes da Oxford Soluções Digitais
 
-**Versão:** 1.0 (MVP)
+**Versão:** 1.1
 **Status:** Em definição — pronto para início de desenvolvimento
-**Última atualização:** Julho de 2026
+**Última atualização:** Dezembro de 2026
 
 ---
 
@@ -42,9 +42,9 @@ Estes itens são reconhecidos como necessários no futuro, mas **não fazem part
 
 - Módulo financeiro (contratos, faturamento, comissionamento).
 - Módulo comercial dentro do app (pipeline continua no Active Campaign).
-- Qualquer canal de comunicação com o cliente dentro do app (permanece no WhatsApp/e-mail).
-- Execução automática de ações nas plataformas de anúncio (o app é somente leitura de dados de performance).
-- Solicitações de clientes originadas dentro do app (o cliente nunca abre tarefa; solicita via WhatsApp/e-mail em horário de suporte, e um colaborador da Oxford transforma isso em tarefa manualmente, se necessário).
+- Chat entre a Oxford e o cliente dentro do app (a conversa com o cliente permanece no WhatsApp/e-mail). O chat interno por cliente (seção 5.5) é apenas do time Oxford.
+- Ações nas plataformas de anúncio pelas telas do app (elas são somente leitura). A única exceção são os **agentes de IA** (seção 12), que executam apenas as ações e limites configurados pelo PM.
+- Criação direta de tarefas pelo cliente: o cliente abre **chamados** (seção 4), nunca tarefas. Um colaborador da Oxford avalia o chamado e, se necessário, cria a tarefa manualmente.
 
 ---
 
@@ -55,7 +55,7 @@ Estes princípios devem guiar toda decisão de produto e interface daqui em dian
 1. **Acompanhar resultado não é microgerenciar processo.** Dados de performance de cliente (campanhas, métricas) são visíveis a múltiplos níveis hierárquicos. Dados de execução interna (quem fez o quê, quando, com que dificuldade) são restritos ao par PM ↔ operador.
 2. **Cargos acima do Gerente de Projetos (PM) não podem microgerenciar o PM ou seus subordinados.** Visão gerencial é sempre agregada (verde/amarelo/vermelho), nunca no nível de subtarefa, a menos que o usuário faça drill-down deliberado.
 3. **Todo colaborador é, antes de tudo, um executor de tarefas.** Independente do cargo, todos possuem um dashboard universal de "minhas tarefas".
-4. **O app é fonte da verdade para tarefas, aprovações e histórico. É apenas espelho (read-only) para dados de performance externos.**
+4. **O app é fonte da verdade para tarefas, aprovações e histórico. É apenas espelho (read-only) para dados de performance externos.** Exceção: os agentes de IA (seção 12) podem executar ações nas plataformas de anúncio, dentro do que o PM configurou, e tudo fica registrado.
 5. **Simplicidade acima de configurabilidade.** Sempre que uma solução "simples e direta" resolver, ela é preferível a um sistema de configuração genérico (ex: 5W2H em vez de "templates de rotina").
 
 ---
@@ -118,11 +118,12 @@ COMERCIAL (fora do fluxo operacional do app; MVP não inclui módulo próprio)
 
 ## 4. Modo Cliente
 
-Ambiente completamente isolado do modo interno, com apenas três funcionalidades:
+Ambiente completamente isolado do modo interno, com as seguintes funcionalidades:
 
-1. **Dashboard de performance** — dados de campanhas e ferramentas, consumidos via API em modo somente leitura.
+1. **Dashboard de performance** — dados de campanhas e ferramentas, consumidos via API em modo somente leitura. Inclui dados de vendas de algumas plataformas e, para clientes com rastreamento offline e/ou API de conversões, os valores atribuídos a cada campanha.
 2. **Fila de aprovações pendentes** — criativos, campanhas e ações aguardando decisão do cliente.
 3. **Histórico/log de decisões** — registro imutável de tudo que já foi aprovado ou reprovado, com timestamp, item e decisão.
+4. **Chamados** — o cliente abre chamados para a equipe Oxford (assunto, tipo e descrição) e acompanha a conversa. Cada chamado cai para o PM do cliente, com prazo de 24 horas úteis para resposta e avisos de prazo. Chamado não é tarefa: o PM o avalia e, se necessário, cria a tarefa manualmente (ver 5.2).
 
 ### 4.1 Fluxo de aprovação
 
@@ -143,12 +144,13 @@ Se aprovado → operador publica manualmente na plataforma (fora do app)
 Se reprovado → volta para o operador/PM
 ```
 
-**Importante:** o app nunca executa ações nas plataformas de anúncio. A publicação após aprovação é sempre manual, feita por um colaborador.
+**Importante:** a publicação após aprovação é sempre manual, feita por um colaborador. Os agentes de IA (seção 12) não publicam entregáveis aprovados pelo cliente.
 
 ### 4.2 O que o Modo Cliente explicitamente NÃO tem
 
-- Chat ou canal de comunicação com o time (permanece no WhatsApp/e-mail, em horário de suporte definido).
-- Abertura de solicitações/chamados dentro do app.
+- Chat com o time (a conversa em tempo real permanece no WhatsApp/e-mail, em horário de suporte definido). O chat por cliente existe só no Modo Interno (5.5).
+- Criação de tarefas (o cliente só abre chamados).
+- Qualquer contato com agentes de IA: agentes (seção 12) não existem para o cliente.
 - Qualquer visão de processo interno (tarefas, prazos internos, quem está fazendo o quê).
 
 ---
@@ -176,7 +178,9 @@ Tarefas podem nascer de duas formas:
 1. **Criação manual** — por qualquer colaborador com autonomia para tal (a iniciativa é *obrigação* do PM; para os demais cargos, iniciativa é bem-vinda mas não obrigatória).
 2. **Recorrência automática** — configurada no próprio campo "When" no momento da criação (ex: relatório toda sexta-feira).
 
-> Nota: solicitações de clientes **não** entram no app diretamente. Um colaborador (tipicamente o PM ou CS) recebe a solicitação via WhatsApp/e-mail e, se necessário, cria a tarefa manualmente no app.
+> Nota: solicitações de clientes **não** viram tarefa automaticamente. O cliente pode abrir um **chamado** no portal (seção 4) ou falar via WhatsApp/e-mail; em qualquer caso, um colaborador (tipicamente o PM ou CS) avalia e, se necessário, cria a tarefa manualmente no app.
+
+Há uma terceira origem (planejada): tarefas **atribuídas a agentes de IA** (seção 12), criadas e atribuídas pelo PM.
 
 ### 5.3 Eixos de organização das tarefas
 
@@ -190,6 +194,15 @@ O Head não é aprovador obrigatório na cadeia de produção. Seu papel no app:
 - **SOS / pedido de ajuda técnica** — o operador pode acionar o Head diretamente dentro de uma tarefa quando trava; fica registrado.
 - **Auditoria por amostragem** — o Head escolhe entregas para revisar qualidade, não todas.
 - **Trilha de treinamento** — indicadores de quais operadores mais acionam SOS, em quais temas, alimentando capacitação futura.
+
+### 5.5 Chat interno por cliente
+
+- Cada cliente tem um chat próprio, com a **equipe Oxford** daquele cliente (PM, gestores e demais envolvidos).
+- O cliente **não** participa desse chat nem o enxerga. É estritamente do Modo Interno.
+- Visibilidade segue o escopo por cliente já existente (quem não está na equipe do cliente não vê o chat).
+- Atualização a cada poucos segundos (sem tempo real de verdade, por causa da hospedagem serverless), contador de não lidas e mensagens apagáveis pelo autor (ou por um administrador).
+- Cliente inativo: chat somente leitura.
+- Agentes de IA (seção 12) podem ser chamados neste chat por qualquer colaborador que tenha acesso a ele.
 
 ---
 
@@ -221,11 +234,13 @@ O Head não é aprovador obrigatório na cadeia de produção. Seu papel no app:
 
 | Integração | Tipo | Finalidade |
 |---|---|---|
-| Meta Ads / Google Ads / outras plataformas de anúncio | API somente leitura | Alimentar dashboards de performance (interno e cliente) |
+| Meta Ads / Google Ads / outras plataformas de anúncio | API de leitura; escrita só pelos agentes de IA *(planejado)* | Alimentar dashboards de performance (interno e cliente). Agentes executam as ações permitidas (seção 12) |
+| Shopify | API somente leitura (`read_orders`) | Vendas da loja e cruzamento com campanhas por UTM |
 | Ferramentas próprias do cliente (quando disponíveis) | API somente leitura | Complementar dashboard do cliente |
 | Active Campaign | Fora do MVP | Pipeline comercial; integração futura na virada lead → cliente |
+| Provedores de IA (OpenAI, Anthropic etc.) | API de chamada de modelos *(planejado)* | Executar os agentes de IA (seção 12). Chave cadastrada pelo próprio usuário na UI e armazenada cifrada |
 
-O app **nunca** escreve ou executa ações nessas plataformas — é estritamente consumidor de dados para exibição.
+As telas do app **nunca** escrevem nas plataformas de anúncio — são consumidoras de dados para exibição. A única via de escrita são os **agentes de IA** (seção 12): somente as ações marcadas como permitidas no agente, dentro dos limites configurados, com registro imutável de cada ação.
 
 ---
 
@@ -235,6 +250,9 @@ O app **nunca** escreve ou executa ações nessas plataformas — é estritament
 - Separação técnica clara entre Modo Cliente e Modo Interno (idealmente domínios/rotas distintos, com controle de acesso rígido).
 - Dashboards de performance devem lidar com falha/latência de API externa sem quebrar a experiência (cache, estados de erro claros).
 - Sistema de permissões deve ser orientado a dados (tabela cargo → permissões, não hardcoded), para permitir customização pelo Admin sem deploy de código.
+- Chaves de API dos provedores de IA devem ser armazenadas cifradas, nunca expostas ao navegador nem aos logs.
+- Dados enviados a provedores de IA: somente campanhas e performance, além das instruções da tarefa ou da mensagem que acionou o agente. Sempre dentro do escopo de clientes do PM dono do agente.
+- Toda ação de um agente nas plataformas de anúncio deve ser gravada em log **imutável**, com valor anterior e novo, permitindo auditoria e reversão.
 
 ---
 
@@ -245,7 +263,11 @@ O app **nunca** escreve ou executa ações nessas plataformas — é estritament
 - **CS** — Customer Success. Ponte de relacionamento pós-venda; notifica e acompanha, não intermedeia aprovações.
 - **SOS** — Pedido de ajuda técnica de um operador a um Head, registrado dentro de uma tarefa.
 - **5W2H** — Método de estruturação de tarefa: What, Why, Who, Where, When, How, How much.
+- **Agente de IA** — assistente pessoal de um PM, configurado dentro do app (prompt, personalidade, provedor, modelo, ações permitidas e limites). Executa tarefas atribuídas pelo PM, age nas plataformas de anúncio dentro do permitido e pode ser chamado no chat interno do cliente. Nunca interage com o cliente.
+- **Chamado** — solicitação aberta pelo cliente no portal. Não é tarefa; um colaborador decide se vira tarefa.
 - **Modo Cliente / Modo Interno** — Os dois ambientes isolados do OxfordOS.
+
+---
 
 ---
 
@@ -255,3 +277,62 @@ O app **nunca** escreve ou executa ações nessas plataformas — é estritament
 2. Especificar o modelo de dados (entidades: Usuário, Cargo, Permissão, Cliente, Tarefa, Aprovação/Log, Integração de API).
 3. Definir stack técnica e arquitetura (a validar com o time de programação da Oxford).
 4. Priorizar backlog do MVP em sprints.
+
+---
+
+## 12. Agentes de IA *(planejado)*
+
+Os agentes são um recurso do **Modo Interno**. Cada agente é **pessoal de um Gerente de Projetos (PM)**: só o dono cria, edita e configura. **Nenhum agente interage com o cliente** (nem no portal, nem em canal algum).
+
+### 12.1 Configuração pela interface
+
+Tudo é feito pela UI, sem código nem variáveis de ambiente:
+
+- **Provedor de IA** — o próprio usuário cadastra a chave de API do provedor (OpenAI, Anthropic etc.). A chave é armazenada cifrada.
+- **Agente** — nome, prompt/instruções, personalidade, provedor e modelo.
+- **Ações permitidas** — na criação/edição, o PM marca quais ações o agente pode executar nas plataformas de anúncio (ex: pausar/ativar campanha, ajustar orçamento). O agente não executa nada fora dessa lista.
+- **Limites** — configurados pelo PM na criação/edição: limite de uso (custo ou execuções; sem limite por padrão) e travas das ações (ex: variação máxima de orçamento).
+- Quem pode criar agentes é controlado pelo sistema de permissões (seção 7).
+
+### 12.2 Uso
+
+- **Tarefas** — o PM atribui tarefas rotineiras (inclusive recorrentes) a um agente seu, no mesmo modelo 5W2H das demais tarefas.
+- **Chat** — no chat interno de um cliente (5.5), **qualquer colaborador** com acesso àquele chat pode chamar um agente. A resposta fica visível para a equipe Oxford, nunca para o cliente. Quando quem chama **não é o PM dono**, o agente **só analisa e responde**, sem executar nenhuma ação nas plataformas. Quando é o **PM dono**, o agente pode executar as ações permitidas.
+- **Chat privado com os agentes** — cada PM tem um chat só seu com os próprios agentes, separado do chat da equipe. Nele o agente pode executar as ações permitidas. Ninguém além do PM dono vê essa conversa.
+- **Ajustes** — é possível pedir ajuste na entrega do agente; o pedido e a nova versão ficam registrados.
+
+### 12.3 Ações nas plataformas de anúncio
+
+- Os agentes agem nas plataformas (Meta Ads e Google Ads) usando as mesmas credenciais que a Oxford já usa.
+- Só executam as ações permitidas no agente e dentro dos limites configurados.
+- O catálogo inclui ações **irreversíveis** (ex: excluir campanha). O PM pode habilitá-las; a interface as sinaliza como tal. Ações irreversíveis ficam no log, mas não podem ser desfeitas.
+- **Fora dos agentes:** upload de públicos (listas de pessoas) e conversões offline continuam sendo feitos pela equipe via MCP local, fora do OxfordOS.
+- Cada ação é gravada em log imutável com: agente, quem acionou (tarefa ou colaborador no chat), cliente, conta, objeto alterado, valor anterior, valor novo, horário e resultado. Isso permite auditar e reverter.
+
+### 12.4 Isolamento das funções atuais
+
+Os agentes **não podem atrapalhar** o que já funciona com as plataformas (dashboards, sincronização, vendas):
+
+- Código separado: módulo próprio dos agentes e das ações de escrita. As funções atuais de leitura e sincronização não são alteradas; os agentes só reaproveitam a leitura das credenciais.
+- Falha isolada: erro, lentidão ou chave inválida de um agente/provedor de IA nunca derruba telas, sincronizações ou chamados.
+- Cota das APIs: as plataformas limitam chamadas por conta/token. As chamadas dos agentes devem ser contidas (limites por execução e intervalo entre chamadas) para não esgotar a cota usada pelos dashboards.
+- Conexões existentes intocadas: nenhuma mudança na conexão atual da Meta ou do Google.
+- Desligamento geral: um interruptor desativa todos os agentes sem afetar o resto do sistema.
+
+### 12.5 Dados e escopo
+
+- O agente só atua nos clientes que o PM dono pode ver.
+- Ao provedor de IA vão somente dados de campanhas e performance, além das instruções da tarefa ou da mensagem que acionou o agente.
+
+### 12.6 Log por agente
+
+Cada agente tem um log auditável com: o que executou, quando, quem acionou, a tarefa ou conversa relacionada, entrada/saída, ações nas plataformas e resultado, incluindo falhas. O log não é editável.
+
+### 12.7 Fora do escopo inicial
+
+- Modos de produção (planejamento, aprovação por ação, automático), adiados pela complexidade inicial.
+
+### 12.8 A definir
+
+- Lista final de ações disponíveis: catálogo de Meta e Google mapeado em `docs/AGENTES-ENDPOINTS.md`, a confirmar na documentação oficial na implementação.
+- Valores padrão das travas de ação ao criar um agente.
