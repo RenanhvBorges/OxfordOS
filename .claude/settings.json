@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(npm run lint)",
+      "Bash(npm run build:app)",
+      "Bash(npm run db:generate)",
+      "Bash(npx tsc --noEmit)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Bash(npm run db:push:*)",
+      "Bash(npm run db:migrate:*)",
+      "Bash(npm run db:demo:*)",
+      "Bash(npm run ads:sync:*)",
+      "Bash(git push --force:*)"
+    ]
+  }
+}

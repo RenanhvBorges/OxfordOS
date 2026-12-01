@@ -41,3 +41,6 @@ yarn-error.log*
 next-env.d.ts
 .env
 !.env.example
+
+# claude code (pessoal)
+.claude/settings.local.json
