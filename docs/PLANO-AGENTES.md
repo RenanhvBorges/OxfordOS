@@ -85,4 +85,9 @@ Ferramentas, tarefas, chats, ações nas plataformas.
 - **Decidido:** execuções agendadas só leitura/relatório por padrão; o interruptor
   "permitir ações" por agendamento existe no schema (`allow_actions`) mas fica desligado e
   inativo até as ferramentas de escrita existirem.
+- **Identidade visual (migração 0019):** cor e avatar SVG por semente (`ai_agents.avatar_seed`,
+  `color`), `chat_messages.agent_id` para o selo "Agente", markdown seguro
+  (`react-markdown`, sem imagens/HTML), cards com estatísticas, prévia de execuções,
+  modelos de agente prontos.
+- **Backlog visual:** chips de tom de voz, regenerar resposta no teste, calendário de execuções.
 - **Próximo:** catálogo de ferramentas (leitura primeiro, depois escrita com log imutável).

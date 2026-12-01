@@ -325,6 +325,12 @@ Os agentes **não podem atrapalhar** o que já funciona com as plataformas (dash
 - O agente só atua nos clientes que o PM dono pode ver.
 - Ao provedor de IA vão somente dados de campanhas e performance, além das instruções da tarefa ou da mensagem que acionou o agente.
 
+### 12.5.1 Identidade visual
+
+- Cada agente tem **cor** (paleta curada, com contraste de texto adequado) e **avatar SVG** gerado de forma determinística por uma semente salva (sorteável pelo PM).
+- Tudo que vem de um agente é identificado por um **selo fixo "Agente"** na cor dele (chat do cliente, notificações, log). O selo vale só para conteúdo gravado pelo sistema em nome do agente, nunca para texto digitado por pessoas.
+- Respostas de agentes são exibidas com **markdown seguro**: sem imagens, sem HTML cru, sem links `javascript:`.
+
 ### 12.6 Log por agente
 
 Cada agente tem um log auditável com: o que executou, quando, quem acionou, a tarefa ou conversa relacionada, entrada/saída, ações nas plataformas e resultado, incluindo falhas. O log não é editável.

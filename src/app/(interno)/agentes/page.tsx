@@ -45,10 +45,8 @@ export default async function AgentesPage() {
             const { main } = colorByKey(a.color);
             return (
               <Link key={a.id} href={`/agentes/${a.id}`}>
-                <Card
-                  className="h-full overflow-hidden border-t-4 p-5 transition-shadow hover:shadow-md"
-                  style={{ borderTopColor: main }}
-                >
+                <Card className="relative h-full overflow-hidden p-5 pt-6 transition-shadow hover:shadow-md">
+                  <div className="absolute inset-x-0 top-0 h-1.5" style={{ background: main }} aria-hidden="true" />
                   <div className="flex items-start gap-4">
                     <AgentAvatar seed={a.seed} color={a.color} size={56} name={a.name} status={a.isActive ? "ativo" : "pausado"} />
                     <div className="min-w-0 flex-1">

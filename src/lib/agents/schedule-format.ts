@@ -133,6 +133,7 @@ export function fmtUntil(date: Date | string, now: number = Date.now()): string 
 export function stripMarkdown(text: string): string {
   return text
     .replace(/```[\s\S]*?```/g, " ")
+    .replace(/^[\s:|-]*-[\s:|-]*$/gm, " ") // linha separadora de tabela (|---|---|) e régua (---)
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+/gm, "")
     .replace(/[*_`~|]/g, "")

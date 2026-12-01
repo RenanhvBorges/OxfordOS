@@ -58,7 +58,8 @@ export function TestChat({
   }
 
   return (
-    <Card className="flex h-[70vh] flex-col overflow-hidden border-t-4" style={{ borderTopColor: colorByKey(color).main }}>
+    <Card className="relative flex h-[70vh] flex-col overflow-hidden">
+      <div className="h-1.5 shrink-0" style={{ background: colorByKey(color).main }} aria-hidden="true" />
       <div className="flex items-center justify-between gap-3 border-b border-ink-100 px-4 py-3">
         <div className="flex min-w-0 items-center gap-3">
           <AgentAvatar seed={seed} color={color} size={32} name={agentName} />

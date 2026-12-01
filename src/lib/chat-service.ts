@@ -2,6 +2,7 @@ import "server-only";
 import { db } from "@/db";
 import { aiAgents, chatMessages, chatReads, clients, users } from "@/db/schema";
 import { resolveAppearance } from "./agents/appearance";
+import { stripMarkdown } from "./agents/schedule-format";
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { canAccessClient, listVisibleClients } from "./scope";
 import type { CurrentUser } from "./session";
@@ -96,6 +97,7 @@ export async function listChatsForUser(user: CurrentUser): Promise<ChatSummary[]
         clientId: chatMessages.clientId,
         body: chatMessages.body,
         authorName: chatMessages.authorName,
+        agentId: chatMessages.agentId,
         createdAt: chatMessages.createdAt,
       })
       .from(chatMessages)
@@ -112,7 +114,10 @@ export async function listChatsForUser(user: CurrentUser): Promise<ChatSummary[]
         clientName: c.name,
         unread: unread.get(c.id) ?? 0,
         lastAt: last ? last.createdAt.toISOString() : null,
-        lastPreview: last ? `${last.authorName.split(" ")[0]}: ${last.body}`.slice(0, 80) : null,
+        // Mensagens de agente vêm em markdown: a prévia mostra só o texto.
+        lastPreview: last
+          ? `${last.authorName.split(" ")[0]}: ${last.agentId ? stripMarkdown(last.body) : last.body}`.slice(0, 80)
+          : null,
       };
     })
     .sort((a, b) => {

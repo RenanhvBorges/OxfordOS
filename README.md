@@ -280,6 +280,17 @@ no PRD §12; plano em `docs/PLANO-AGENTES.md`.
   (`APP_URL` e `CRON_SECRET`). O GitHub pode atrasar alguns minutos. Sem esses
   secrets, os agendamentos não disparam sozinhos (o **Executar agora** continua
   funcionando).
+- **Identidade visual:** cada agente tem uma **cor** (paleta curada, contraste ≥ 4,5:1) e
+  um **avatar SVG gerado** a partir de uma semente salva no agente (não muda sozinho;
+  "Sortear aparência" gera outro). Mensagens de agente no chat do cliente aparecem com
+  **selo "Agente"**, avatar e borda na cor dele; o selo só vale para mensagens gravadas
+  pelo executor (`agent_id`), nunca para texto digitado por uma pessoa.
+- **Markdown seguro:** as respostas dos agentes (teste, log, chat do cliente) são
+  renderizadas com formatação (listas, tabelas, código). Imagens, HTML cru e links
+  `javascript:` são bloqueados; links abrem em nova aba sem referenciador.
+- **Modelos de agente prontos** (analista de campanhas, redator de relatórios, revisor
+  de copy), prévia das próximas execuções ao agendar, copiar resposta no teste e filtro
+  por status no log.
 - Ainda **não** há ferramentas dos agentes (acesso a dados de campanhas) nem ações
   nas plataformas de anúncio (próxima etapa). Nenhuma integração atual (Meta,
   Google, Shopify) foi alterada.
