@@ -52,15 +52,102 @@ export async function clearTestMessages(ownerId: string, agentId: string): Promi
   return true;
 }
 
-function buildSystem(agent: typeof aiAgents.$inferSelect): string {
+export type AgentRow = typeof aiAgents.$inferSelect;
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+export function buildSystem(agent: AgentRow, context: string): string {
   const parts = [agent.instructions.trim()];
   if (agent.personality?.trim()) parts.push(`Personalidade e estilo:\n${agent.personality.trim()}`);
   parts.push(
     "Contexto: você é um agente de IA dentro do OxfordOS, sistema interno da Oxford " +
-      "(agência de marketing digital). Responda em português do Brasil. Nesta conversa " +
-      "de teste você não tem acesso a ferramentas nem a dados das plataformas.",
+      `(agência de marketing digital). Responda em português do Brasil. ${context}`,
   );
   return parts.join("\n\n");
+}
+
+/**
+ * Reserva uma execução: confere o limite diário e grava a linha em `agent_runs`
+ * numa transação com trava por agente. Duas chamadas simultâneas não passam
+ * juntas do limite; `inTx` grava junto o que precisa nascer com a execução
+ * (ex: a mensagem do teste). Devolve null se o limite foi atingido.
+ */
+export async function startRun(args: {
+  agent: AgentRow;
+  provider: string;
+  origin: "teste" | "agendada";
+  triggeredBy: string | null;
+  scheduleId?: string | null;
+  input: string;
+  inTx?: (tx: Tx) => Promise<void>;
+}): Promise<{ id: string } | null> {
+  const { maxRunsPerDay } = parseLimits(args.agent.limits);
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${args.agent.id}))`);
+    if (maxRunsPerDay) {
+      const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+      const [{ n }] = await tx
+        .select({ n: sql<number>`count(*)::int` })
+        .from(agentRuns)
+        .where(and(eq(agentRuns.agentId, args.agent.id), gte(agentRuns.startedAt, since)));
+      if (n >= maxRunsPerDay) return null;
+    }
+    if (args.inTx) await args.inTx(tx);
+    const [row] = await tx
+      .insert(agentRuns)
+      .values({
+        agentId: args.agent.id,
+        triggeredBy: args.triggeredBy,
+        scheduleId: args.scheduleId ?? null,
+        origin: args.origin,
+        provider: args.provider,
+        model: args.agent.model,
+        input: args.input,
+      })
+      .returning({ id: agentRuns.id });
+    return row;
+  });
+}
+
+export function limitMessage(agent: AgentRow): string {
+  return `Limite de ${parseLimits(agent.limits).maxRunsPerDay} execuções nas últimas 24h atingido.`;
+}
+
+/** Chama o provedor e fecha a execução (sucesso ou erro). Nunca lança. */
+export async function executeRun(args: {
+  runId: string;
+  agent: AgentRow;
+  key: { provider: Parameters<typeof getProvider>[0]; apiKey: string };
+  system: string;
+  messages: ChatTurn[];
+}): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
+  try {
+    const result = await getProvider(args.key.provider).chat({
+      apiKey: args.key.apiKey,
+      model: args.agent.model,
+      system: args.system,
+      messages: args.messages,
+    });
+    const text = result.text || "(resposta vazia)";
+    await db
+      .update(agentRuns)
+      .set({
+        status: "concluida",
+        output: text,
+        tokensIn: result.tokensIn,
+        tokensOut: result.tokensOut,
+        finishedAt: new Date(),
+      })
+      .where(eq(agentRuns.id, args.runId));
+    return { ok: true, text };
+  } catch (err) {
+    const error = err instanceof ProviderError ? err.message : "Erro inesperado ao executar o agente.";
+    if (!(err instanceof ProviderError)) console.error("[agentes] falha na execução", args.runId, err);
+    await db
+      .update(agentRuns)
+      .set({ status: "erro", error, finishedAt: new Date() })
+      .where(eq(agentRuns.id, args.runId));
+    return { ok: false, error };
+  }
 }
 
 export async function runTestMessage(
@@ -86,8 +173,6 @@ export async function runTestMessage(
   const key = await resolveProviderKey(ownerId, agent.providerId);
   if (!key) return { ok: false, error: "A chave de IA do agente não foi encontrada ou está ilegível." };
 
-  const { maxRunsPerDay } = parseLimits(agent.limits);
-
   // Histórico antes de gravar a mensagem nova.
   const previous = await db
     .select()
@@ -102,67 +187,32 @@ export async function runTestMessage(
   // A conversa precisa começar pelo usuário.
   while (history.length && history[0].role !== "user") history.shift();
 
-  // Checagem do limite + gravação numa transação com trava por agente: duas
-  // mensagens simultâneas não conseguem passar juntas do limite diário, e a
-  // mensagem nunca fica gravada sem a execução correspondente.
-  const started = await db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${agentId}))`);
-    if (maxRunsPerDay) {
-      const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
-      const [{ n }] = await tx
-        .select({ n: sql<number>`count(*)::int` })
-        .from(agentRuns)
-        .where(and(eq(agentRuns.agentId, agentId), gte(agentRuns.startedAt, since)));
-      if (n >= maxRunsPerDay) return null;
-    }
-    await tx.insert(agentTestMessages).values({ agentId, author: "usuario", body: message });
-    const [row] = await tx
-      .insert(agentRuns)
-      .values({
-        agentId,
-        triggeredBy: ownerId,
-        origin: "teste",
-        provider: key.provider,
-        model: agent.model,
-        input: message,
-      })
-      .returning({ id: agentRuns.id });
-    return row;
+  const run = await startRun({
+    agent,
+    provider: key.provider,
+    origin: "teste",
+    triggeredBy: ownerId,
+    input: message,
+    // A mensagem nunca fica gravada sem a execução correspondente.
+    inTx: async (tx) => {
+      await tx.insert(agentTestMessages).values({ agentId, author: "usuario", body: message });
+    },
   });
-  if (!started) {
-    return { ok: false, error: `Limite de ${maxRunsPerDay} execuções nas últimas 24h atingido.` };
-  }
-  const run = started;
+  if (!run) return { ok: false, error: limitMessage(agent) };
 
-  try {
-    const result = await getProvider(key.provider).chat({
-      apiKey: key.apiKey,
-      model: agent.model,
-      system: buildSystem(agent),
-      messages: [...history, { role: "user", content: message }],
-    });
-    const text = result.text || "(resposta vazia)";
-    await db
-      .update(agentRuns)
-      .set({
-        status: "concluida",
-        output: text,
-        tokensIn: result.tokensIn,
-        tokensOut: result.tokensOut,
-        finishedAt: new Date(),
-      })
-      .where(eq(agentRuns.id, run.id));
-    await db.insert(agentTestMessages).values({ agentId, author: "agente", body: text, runId: run.id });
-    return { ok: true };
-  } catch (err) {
-    const error = err instanceof ProviderError ? err.message : "Erro inesperado ao executar o agente.";
-    if (!(err instanceof ProviderError)) console.error("[agentes] falha na execução", run.id, err);
-    await db
-      .update(agentRuns)
-      .set({ status: "erro", error, finishedAt: new Date() })
-      .where(eq(agentRuns.id, run.id));
-    return { ok: false, error };
-  }
+  const res = await executeRun({
+    runId: run.id,
+    agent,
+    key,
+    system: buildSystem(
+      agent,
+      "Nesta conversa de teste você não tem acesso a ferramentas nem a dados das plataformas.",
+    ),
+    messages: [...history, { role: "user", content: message }],
+  });
+  if (!res.ok) return res;
+  await db.insert(agentTestMessages).values({ agentId, author: "agente", body: res.text, runId: run.id });
+  return { ok: true };
 }
 
 export interface RunDTO {
