@@ -49,3 +49,23 @@ export function AgentAvatar({
     </span>
   );
 }
+
+/** Selo fixo "Agente": identifica mensagens e itens que vieram de um agente de IA, na cor dele. */
+export function AgentTag({ color, className }: { color: string; className?: string }) {
+  const { main, tint } = colorByKey(color);
+  return (
+    <span
+      className={cn("inline-flex items-center gap-1 rounded px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide", className)}
+      style={{ background: tint, color: main }}
+    >
+      <svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true">
+        <rect x="2.5" y="5" width="11" height="8" rx="2.5" fill="currentColor" />
+        <path d="M8 5V2.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        <circle cx="8" cy="2" r="1.2" fill="currentColor" />
+        <circle cx="6" cy="9" r="1" fill={tint} />
+        <circle cx="10" cy="9" r="1" fill={tint} />
+      </svg>
+      Agente
+    </span>
+  );
+}

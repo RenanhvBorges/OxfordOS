@@ -116,3 +116,26 @@ export function cronToPreset(cron: string | null): Preset {
   }
   return { ...base, freq: "cron", customCron: cron };
 }
+
+/** "em 3 h", "em 12 min", "amanhã"... para horários futuros (o passado usa fmtRelative). */
+export function fmtUntil(date: Date | string, now: number = Date.now()): string {
+  const d = typeof date === "string" ? new Date(date) : date;
+  const min = Math.round((d.getTime() - now) / 60000);
+  if (min <= 0) return "agora";
+  if (min < 60) return `em ${min} min`;
+  const h = Math.round(min / 60);
+  if (h < 24) return `em ${h} h`;
+  const days = Math.round(h / 24);
+  return days === 1 ? "amanhã" : `em ${days} dias`;
+}
+
+/** Texto simples de um trecho em markdown (para prévias de notificação). */
+export function stripMarkdown(text: string): string {
+  return text
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+/gm, "")
+    .replace(/[*_`~|]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}

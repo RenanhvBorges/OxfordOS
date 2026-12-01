@@ -7,6 +7,7 @@ import type { AgentDTO } from "@/lib/agents/agent-service";
 import { listRuns, listTestMessages } from "@/lib/agents/run-service";
 import { listSchedules } from "@/lib/agents/schedule-service";
 import { listVisibleClients } from "@/lib/scope";
+import { AgentAvatar } from "@/components/agent-avatar";
 import { AgentForm } from "../agent-form";
 import { TestChat } from "./test-chat";
 import { RunLog } from "./run-log";
@@ -39,6 +40,7 @@ export default async function AgentePage({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
+        <AgentAvatar seed={agent.seed} color={agent.color} size={44} name={agent.name} status={agent.isActive ? "ativo" : "pausado"} />
         <h2 className="text-xl font-semibold text-ink-900">{agent.name}</h2>
         <div className="flex gap-1">
           {TABS.map((t) => (

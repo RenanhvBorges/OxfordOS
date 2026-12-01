@@ -229,3 +229,20 @@ export async function getAgentStats(ownerId: string): Promise<Map<string, AgentS
   scheds.forEach((r) => (map.get(r.agentId)!.schedules = r.n));
   return map;
 }
+
+/** Nome e aparência de agentes do dono (para listas fora do módulo, ex: notificações). */
+export async function getAgentLooks(
+  ownerId: string,
+  ids: string[],
+): Promise<Map<string, { name: string; seed: string; color: string }>> {
+  const map = new Map<string, { name: string; seed: string; color: string }>();
+  if (ids.length === 0) return map;
+  const rows = await db
+    .select({ id: aiAgents.id, name: aiAgents.name, avatarSeed: aiAgents.avatarSeed, color: aiAgents.color })
+    .from(aiAgents)
+    .where(and(eq(aiAgents.ownerId, ownerId), inArray(aiAgents.id, ids)));
+  for (const r of rows) {
+    map.set(r.id, { name: r.name, ...resolveAppearance({ id: r.id, avatarSeed: r.avatarSeed, color: r.color }) });
+  }
+  return map;
+}

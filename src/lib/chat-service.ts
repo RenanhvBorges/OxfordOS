@@ -1,6 +1,7 @@
 import "server-only";
 import { db } from "@/db";
-import { chatMessages, chatReads, clients, users } from "@/db/schema";
+import { aiAgents, chatMessages, chatReads, clients, users } from "@/db/schema";
+import { resolveAppearance } from "./agents/appearance";
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { canAccessClient, listVisibleClients } from "./scope";
 import type { CurrentUser } from "./session";
@@ -24,10 +25,22 @@ export interface ChatMessageDTO {
   body: string;
   deleted: boolean;
   createdAt: string;
+  /** Mensagem postada por um agente de IA (selo "Agente" + avatar na cor dele). */
+  agent: { seed: string; color: string } | null;
 }
 
-function toDTO(m: typeof chatMessages.$inferSelect): ChatMessageDTO {
+type AgentLook = { id: string; avatarSeed: string | null; color: string | null } | null;
+
+function toDTO(m: typeof chatMessages.$inferSelect, agent: AgentLook = null): ChatMessageDTO {
+  // agent_id vem preenchido só pelo executor dos agentes. Se o agente foi excluído
+  // (join vazio), a mensagem continua marcada como de agente, com avatar neutro.
+  const look = m.agentId
+    ? agent
+      ? resolveAppearance(agent)
+      : { seed: "agente", color: "ardosia" }
+    : null;
   return {
+    agent: look,
     id: m.id,
     userId: m.userId,
     authorName: m.authorName,
@@ -125,12 +138,20 @@ export async function totalChatUnread(user: CurrentUser): Promise<number> {
 
 export async function listMessages(clientId: string): Promise<ChatMessageDTO[]> {
   const rows = await db
-    .select()
+    .select({
+      m: chatMessages,
+      agentId: aiAgents.id,
+      avatarSeed: aiAgents.avatarSeed,
+      color: aiAgents.color,
+    })
     .from(chatMessages)
+    .leftJoin(aiAgents, eq(aiAgents.id, chatMessages.agentId))
     .where(eq(chatMessages.clientId, clientId))
     .orderBy(desc(chatMessages.createdAt))
     .limit(CHAT_WINDOW);
-  return rows.reverse().map(toDTO);
+  return rows
+    .reverse()
+    .map((r) => toDTO(r.m, r.agentId ? { id: r.agentId, avatarSeed: r.avatarSeed, color: r.color } : null));
 }
 
 export async function markChatRead(userId: string, clientId: string) {

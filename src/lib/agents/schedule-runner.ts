@@ -14,6 +14,7 @@ import { can, loadUserById, type CurrentUser } from "@/lib/session";
 import { MAX_CHAT_BODY } from "@/lib/chat-service";
 import { agentsEnabled } from "./access";
 import { nextCronRun } from "./cron";
+import { stripMarkdown } from "./schedule-format";
 import { resolveProviderKey } from "./provider-service";
 import { buildSystem, executeRun, limitMessage, startRun } from "./run-service";
 
@@ -123,12 +124,12 @@ export async function executeSchedule(
     await notifyUsers([agent.ownerId], {
       kind: "agente",
       title,
-      body: res.text.slice(0, 200),
+      body: stripMarkdown(res.text).slice(0, 200),
       href,
     }).catch((e) => console.error("[agentes] notificação falhou", e));
   }
   if (schedule.chatClientId) {
-    await postToClientChat(owner, schedule.chatClientId, agent.name, res.text).catch((e) =>
+    await postToClientChat(owner, schedule.chatClientId, agent, res.text).catch((e) =>
       console.error("[agentes] mensagem no chat falhou", e),
     );
   }
@@ -136,7 +137,12 @@ export async function executeSchedule(
 }
 
 /** Posta no chat interno do cliente, só se o dono ainda tem acesso a ele. */
-async function postToClientChat(owner: CurrentUser, clientId: string, agentName: string, text: string) {
+async function postToClientChat(
+  owner: CurrentUser,
+  clientId: string,
+  agent: { id: string; name: string },
+  text: string,
+) {
   if (!(await canAccessClient(owner, clientId))) return;
   const [client] = await db
     .select({ isActive: clients.isActive })
@@ -149,7 +155,9 @@ async function postToClientChat(owner: CurrentUser, clientId: string, agentName:
   await db.insert(chatMessages).values({
     clientId,
     userId: null,
-    authorName: `${agentName} (agente)`,
+    authorName: agent.name,
+    // Só o executor define agent_id: é o que ativa o selo "Agente" no chat.
+    agentId: agent.id,
     body,
   });
 }

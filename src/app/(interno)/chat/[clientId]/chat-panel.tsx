@@ -2,7 +2,10 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { AgentAvatar, AgentTag } from "@/components/agent-avatar";
+import { Markdown } from "@/components/markdown";
 import { Button } from "@/components/ui";
+import { colorByKey } from "@/lib/agents/appearance";
 import type { ChatMessageDTO } from "@/lib/chat-service";
 import { TZ } from "@/lib/dates";
 import { deleteChatMessageAction, sendChatMessageAction } from "../actions";
@@ -185,6 +188,7 @@ export function ChatPanel({
             !newDay &&
             prev &&
             prev.userId === m.userId &&
+            Boolean(prev.agent) === Boolean(m.agent) &&
             prev.authorName === m.authorName &&
             new Date(m.createdAt).getTime() - new Date(prev.createdAt).getTime() < GROUP_MS;
           const mine = m.userId === currentUserId;
@@ -200,7 +204,10 @@ export function ChatPanel({
               )}
               <div className={`group flex gap-3 rounded-lg px-2 py-0.5 hover:bg-ink-50 ${grouped ? "" : "mt-2"}`}>
                 <div className="w-8 shrink-0">
-                  {!grouped && (
+                  {!grouped && m.agent && (
+                    <AgentAvatar seed={m.agent.seed} color={m.agent.color} size={32} name={m.authorName} />
+                  )}
+                  {!grouped && !m.agent && (
                     <span
                       className={`flex h-8 w-8 items-center justify-center rounded-full text-xs font-semibold ${
                         mine ? "bg-brand-500 text-white" : "bg-ink-100 text-ink-700"
@@ -210,15 +217,21 @@ export function ChatPanel({
                     </span>
                   )}
                 </div>
-                <div className="min-w-0 flex-1">
+                <div
+                  className={`min-w-0 flex-1 ${m.agent ? "border-l-2 pl-3" : ""}`}
+                  style={m.agent ? { borderColor: colorByKey(m.agent.color).main } : undefined}
+                >
                   {!grouped && (
-                    <p className="text-sm">
-                      <span className="font-semibold text-ink-900">{m.authorName}</span>{" "}
+                    <p className="flex flex-wrap items-center gap-x-1.5 text-sm">
+                      <span className="font-semibold text-ink-900">{m.authorName}</span>
+                      {m.agent && <AgentTag color={m.agent.color} />}
                       <span className="text-xs text-ink-400">{fmtTime.format(new Date(m.createdAt))}</span>
                     </p>
                   )}
                   {m.deleted ? (
                     <p className="text-sm italic text-ink-400">Mensagem apagada</p>
+                  ) : m.agent ? (
+                    <Markdown className="text-ink-800">{m.body}</Markdown>
                   ) : (
                     <p className="whitespace-pre-wrap break-words text-sm text-ink-800">
                       <Linkified text={m.body} />
