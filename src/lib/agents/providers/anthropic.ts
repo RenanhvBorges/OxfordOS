@@ -1,6 +1,6 @@
 import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
-import { ProviderError, PROVIDER_TIMEOUT_MS, type ChatWithToolsResult, type LlmProvider, type ModelInfo } from "./types";
+import { ProviderError, PROVIDER_TIMEOUT_MS, type LlmProvider, type ModelInfo } from "./types";
 
 function client(apiKey: string) {
   return new Anthropic({ apiKey, timeout: PROVIDER_TIMEOUT_MS, maxRetries: 1 });

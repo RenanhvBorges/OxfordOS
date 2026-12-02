@@ -31,7 +31,7 @@ const CONTEXT: Record<ConvoKind, string> = {
   teste: "Nesta conversa de teste você não tem acesso a ferramentas nem a dados das plataformas.",
   chat:
     "Este é o chat privado com o gerente de projetos que criou você. " +
-    "Você ainda não tem acesso a ferramentas nem a dados das plataformas: responda com o que ele escrever aqui.",
+    "Você não tem acesso a dados das plataformas de anúncio; só às ferramentas listadas, se houver.",
 };
 
 export interface ConvoMessageDTO {

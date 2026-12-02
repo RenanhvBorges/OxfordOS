@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { clients, users, clientUsers } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { getCurrentUser, can } from "@/lib/session";
+import { agentsEnabled } from "@/lib/agents/access";
 import { canAccessClient } from "@/lib/scope";
 import { listTasksByClient } from "@/lib/task-service";
 import { getClientIntegrations, buildPerformanceBlocks } from "@/lib/metrics-service";
@@ -131,6 +132,11 @@ export default async function ClientProjectPage({
             <Link href={`/chat/${client.id}`}>
               <Button variant="secondary">Chat da equipe</Button>
             </Link>
+            {agentsEnabled() && (
+              <Link href={`/clientes/${client.id}/documentos`}>
+                <Button variant="secondary">Documentos</Button>
+              </Link>
+            )}
             {can(user, "tarefas.criar") && (
               <Link href={`/tarefas/nova?clientId=${client.id}`}>
                 <Button>Nova tarefa</Button>

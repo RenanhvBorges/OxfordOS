@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Button, Card, Input, Label } from "@/components/ui";
 import { AgentAvatar } from "@/components/agent-avatar";
 import { AGENT_COLORS, colorByKey, randomColorKey, randomSeed } from "@/lib/agents/appearance";
+import { GROUP_LABEL, TOOL_CATALOG } from "@/lib/agents/tools/catalog";
 import { AGENT_TEMPLATES } from "@/lib/agents/templates";
 import { DEFAULT_MODEL, MAX_INSTRUCTIONS } from "@/lib/agents/meta";
 import type { AgentDTO } from "@/lib/agents/agent-service";
@@ -21,8 +22,11 @@ export function AgentForm({
   providers,
   initialModels,
   initialAppearance,
+  clients,
 }: {
   agent?: AgentDTO;
+  /** Clientes que o dono enxerga (para vincular ao agente). */
+  clients: { id: string; name: string }[];
   providers: ProviderDTO[];
   /** Modelos da chave inicialmente selecionada (carregados no servidor). */
   initialModels: ModelOptions | null;
@@ -37,6 +41,8 @@ export function AgentForm({
   const [personality, setPersonality] = useState(agent?.personality ?? "");
   const [isActive, setIsActive] = useState(agent?.isActive ?? true);
   const [teamChat, setTeamChat] = useState(agent?.teamChat ?? true);
+  const [tools, setTools] = useState<string[]>(agent?.tools ?? []);
+  const [clientIds, setClientIds] = useState<string[]>(agent?.clientIds ?? []);
   const [seed, setSeed] = useState(agent?.seed ?? initialAppearance?.seed ?? "novo");
   const [color, setColor] = useState(agent?.color ?? initialAppearance?.color ?? "azul");
   const [providerId, setProviderId] = useState(agent?.providerId ?? providers[0]?.id ?? "");
@@ -86,6 +92,8 @@ export function AgentForm({
       teamChat,
       avatarSeed: seed,
       color,
+      tools,
+      clientIds,
     };
     setMsg(null);
     startTransition(async () => {
@@ -113,6 +121,14 @@ export function AgentForm({
     setInstructions(t.instructions);
     setPersonality(t.personality);
   }
+
+  const toggle = (list: string[], set: (v: string[]) => void, key: string) =>
+    set(list.includes(key) ? list.filter((k) => k !== key) : [...list, key]);
+  // Vínculos que o dono já não enxerga continuam listados (para poder removê-los).
+  const clientOptions = [
+    ...clients,
+    ...clientIds.filter((id) => !clients.some((c) => c.id === id)).map((id) => ({ id, name: "Cliente sem acesso" })),
+  ];
 
   function reroll() {
     setSeed(randomSeed());
@@ -286,10 +302,54 @@ export function AgentForm({
             </span>
           </span>
         </label>
-        <p className="text-xs text-ink-500">
-          Ações nas plataformas de anúncio e suas travas entram numa próxima etapa. Por enquanto o
-          agente só conversa (aba Testar).
-        </p>
+
+        <fieldset className="rounded-lg border border-ink-100 p-3">
+          <legend className="px-1 text-sm font-medium text-ink-800">Ferramentas</legend>
+          <div className="grid gap-2 md:grid-cols-2">
+            {TOOL_CATALOG.map((t) => (
+              <label key={t.key} className={`flex items-start gap-2 text-sm ${t.comingSoon ? "text-ink-400" : "text-ink-700"}`}>
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  disabled={t.comingSoon}
+                  checked={tools.includes(t.key)}
+                  onChange={() => toggle(tools, setTools, t.key)}
+                />
+                <span>
+                  {t.label}
+                  {t.comingSoon && <span className="ml-1 text-xs">(em breve)</span>}
+                  <span className="block text-xs text-ink-500">
+                    {GROUP_LABEL[t.group]} · {t.description}
+                  </span>
+                </span>
+              </label>
+            ))}
+          </div>
+          <p className="mt-2 text-xs text-ink-500">
+            Ferramentas que gravam só funcionam quando você mesmo chama o agente (ou nos agendamentos). Colegas que o
+            chamam no chat da equipe só dão acesso de leitura, e só ao cliente daquele chat.
+          </p>
+        </fieldset>
+
+        <fieldset className="rounded-lg border border-ink-100 p-3">
+          <legend className="px-1 text-sm font-medium text-ink-800">Clientes em que o agente atua</legend>
+          {clientOptions.length === 0 ? (
+            <p className="text-sm text-ink-500">Você não tem clientes visíveis.</p>
+          ) : (
+            <div className="grid max-h-48 gap-1 overflow-y-auto md:grid-cols-2">
+              {clientOptions.map((c) => (
+                <label key={c.id} className="flex items-center gap-2 text-sm text-ink-700">
+                  <input type="checkbox" checked={clientIds.includes(c.id)} onChange={() => toggle(clientIds, setClientIds, c.id)} />
+                  {c.name}
+                </label>
+              ))}
+            </div>
+          )}
+          <p className="mt-2 text-xs text-ink-500">
+            Os documentos e as diretrizes só são acessíveis nos clientes marcados aqui. Sem vínculo, as ferramentas de
+            documentos não têm onde atuar.
+          </p>
+        </fieldset>
 
         <div className="flex flex-wrap items-center gap-3">
           <Button type="submit" disabled={pending}>

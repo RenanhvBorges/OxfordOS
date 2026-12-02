@@ -1,7 +1,7 @@
 import "server-only";
 import { db } from "@/db";
-import { agentRuns, agentSchedules, aiAgents, users, type AgentRunStatus } from "@/db/schema";
-import { and, desc, eq, gte, isNotNull, lt, not, sql } from "drizzle-orm";
+import { agentRuns, agentRunSteps, agentSchedules, aiAgents, users, type AgentRunStatus } from "@/db/schema";
+import { and, asc, desc, eq, gte, inArray, isNotNull, lt, not, sql } from "drizzle-orm";
 import { getProvider, ProviderError, type ChatTurn } from "./providers";
 import { parseLimits } from "./agent-service";
 import type { Toolset } from "./tools/registry";
@@ -219,6 +219,8 @@ export interface RunDTO {
   startedAt: string;
   finishedAt: string | null;
   durationMs: number | null;
+  /** Chamadas de ferramenta feitas na execução, em ordem. */
+  steps: { idx: number; tool: string; input: string | null; output: string | null; ok: boolean; durationMs: number | null }[];
 }
 
 export async function listRuns(ownerId: string, agentId: string, limit = 50): Promise<RunDTO[]> {
@@ -231,6 +233,13 @@ export async function listRuns(ownerId: string, agentId: string, limit = 50): Pr
     .where(and(eq(agentRuns.agentId, agentId), eq(aiAgents.ownerId, ownerId)))
     .orderBy(desc(agentRuns.startedAt))
     .limit(limit);
+  const stepRows = rows.length
+    ? await db
+        .select()
+        .from(agentRunSteps)
+        .where(inArray(agentRunSteps.runId, rows.map((x) => x.r.id)))
+        .orderBy(asc(agentRunSteps.idx))
+    : [];
   const now = Date.now();
   return rows.map(({ r, scheduleName, triggeredByName }) => {
     const stale = r.status === "executando" && now - r.startedAt.getTime() > STALE_MS;
@@ -250,6 +259,9 @@ export async function listRuns(ownerId: string, agentId: string, limit = 50): Pr
       startedAt: r.startedAt.toISOString(),
       finishedAt: r.finishedAt?.toISOString() ?? null,
       durationMs: r.finishedAt ? r.finishedAt.getTime() - r.startedAt.getTime() : null,
+      steps: stepRows
+        .filter((st) => st.runId === r.id)
+        .map((st) => ({ idx: st.idx, tool: st.tool, input: st.input, output: st.output, ok: st.ok, durationMs: st.durationMs })),
     };
   });
 }

@@ -7,11 +7,14 @@ import type { AgentDTO } from "@/lib/agents/agent-service";
 import { listTestMessages } from "@/lib/agents/conversation-service";
 import { listRuns } from "@/lib/agents/run-service";
 import { listSchedules } from "@/lib/agents/schedule-service";
+import type { CurrentUser } from "@/lib/session";
 import { listVisibleClients } from "@/lib/scope";
 import { AgentAvatar } from "@/components/agent-avatar";
 import { AgentForm } from "../agent-form";
 import { ConversationChat } from "../conversation-chat";
 import { clearTestAction, sendTestMessageAction } from "./actions";
+import { getMemory } from "@/lib/agents/memory-service";
+import { MemoryPanel } from "./memory-panel";
 import { RunLog } from "./run-log";
 import { SchedulesPanel } from "./schedules-panel";
 
@@ -20,6 +23,7 @@ export const maxDuration = 120;
 
 const TABS = [
   { key: "configurar", label: "Configurar" },
+  { key: "memoria", label: "Memória" },
   { key: "testar", label: "Testar" },
   { key: "agendamentos", label: "Agendamentos" },
   { key: "log", label: "Log" },
@@ -59,7 +63,10 @@ export default async function AgentePage({
         </div>
       </div>
 
-      {tab === "configurar" && (await renderForm(user.id, agent))}
+      {tab === "configurar" && (await renderForm(user, agent))}
+      {tab === "memoria" && (
+        <MemoryPanel agentId={agent.id} initial={(await getMemory(agent.id)).content} hasTool={agent.tools.includes("memoria")} />
+      )}
       {tab === "testar" && (
         <ConversationChat
           agentId={agent.id}
@@ -85,8 +92,9 @@ export default async function AgentePage({
   );
 }
 
-async function renderForm(userId: string, agent: AgentDTO) {
-  const providers = await listProviders(userId);
-  const initialModels = agent.providerId ? await listModelOptions(userId, agent.providerId) : null;
-  return <AgentForm agent={agent} providers={providers} initialModels={initialModels} />;
+async function renderForm(user: CurrentUser, agent: AgentDTO) {
+  const providers = await listProviders(user.id);
+  const initialModels = agent.providerId ? await listModelOptions(user.id, agent.providerId) : null;
+  const clients = (await listVisibleClients(user)).filter((c) => c.isActive).map((c) => ({ id: c.id, name: c.name }));
+  return <AgentForm agent={agent} providers={providers} initialModels={initialModels} clients={clients} />;
 }

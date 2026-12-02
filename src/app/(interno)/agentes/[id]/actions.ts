@@ -13,6 +13,8 @@ import {
 import { runScheduleNow } from "@/lib/agents/schedule-runner";
 import { checkCron, isValidTimezone, localToUtc, nextCronRuns } from "@/lib/agents/cron";
 import { formatInTz } from "@/lib/agents/schedule-format";
+import { getAgent } from "@/lib/agents/agent-service";
+import { saveMemory } from "@/lib/agents/memory-service";
 
 export type TestActionResult = { ok: boolean; error?: string };
 
@@ -101,4 +103,16 @@ export async function previewScheduleAction(input: {
   const check = checkCron(input.cron, input.timezone);
   if (!check.ok) return check;
   return { ok: true, runs: nextCronRuns(input.cron.trim(), input.timezone, 5).map((d) => formatInTz(d, input.timezone)) };
+}
+
+export async function saveMemoryAction(agentId: string, content: string): Promise<{ ok: boolean; error?: string; message?: string }> {
+  const auth = await agentsUserOrError();
+  if (!auth.ok) return auth;
+  // Só o dono edita a memória do próprio agente.
+  const agent = await getAgent(auth.user.id, agentId);
+  if (!agent) return { ok: false, error: "Agente não encontrado." };
+  const res = await saveMemory(agentId, String(content ?? ""));
+  if (!res.ok) return res;
+  revalidatePath(`/agentes/${agentId}`);
+  return { ok: true, message: "Memória salva." };
 }
