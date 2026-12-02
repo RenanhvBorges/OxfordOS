@@ -38,9 +38,11 @@ export interface CallableAgent {
   isOwn: boolean;
 }
 
-/** Agentes que o usuário pode chamar no chat deste cliente (já assume que ele tem acesso ao chat). */
+/** Agentes que o usuário pode chamar no chat deste cliente. Sem acesso ao cliente, a lista é vazia. */
 export async function listCallableAgents(user: CurrentUser, clientId: string): Promise<CallableAgent[]> {
-  if (!agentsEnabled()) return [];
+  if (!agentsEnabled() || !user.isActive) return [];
+  // Não depende de quem chama ter checado antes: sem acesso ao chat, nenhum agente aparece.
+  if (!(await canAccessClient(user, clientId))) return [];
   const rows = await db
     .select({
       id: aiAgents.id,
