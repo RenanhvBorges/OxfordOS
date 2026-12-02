@@ -947,6 +947,8 @@ export const aiAgents = pgTable(
     }),
     model: text("model").notNull(),
     allowedActions: text("allowed_actions").array().notNull().default(sql`'{}'::text[]`),
+    // Ferramentas habilitadas (chaves de lib/agents/tools/catalog.ts). Vazio = só conversa.
+    tools: text("tools").array().notNull().default(sql`'{}'::text[]`),
     limits: jsonb("limits").notNull().default(sql`'{}'::jsonb`),
     // Identidade visual: semente do avatar SVG e chave da cor (ver lib/agents/appearance.ts).
     // Nulos em agentes antigos: o app deriva os dois a partir do id.
@@ -1070,6 +1072,103 @@ export const agentTestMessages = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => [index("agent_test_messages_agent_idx").on(t.agentId, t.createdAt)],
+);
+
+// ---------------------------------------------------------------------------
+// Etapa 2: clientes do agente, documentos, memória e passos de ferramenta
+// ---------------------------------------------------------------------------
+
+// Vínculo explícito agente × cliente: o agente só atua (ferramentas) nos clientes vinculados.
+export const agentClients = pgTable(
+  "agent_clients",
+  {
+    agentId: uuid("agent_id")
+      .notNull()
+      .references(() => aiAgents.id, { onDelete: "cascade" }),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.agentId, t.clientId] }),
+    index("agent_clients_client_idx").on(t.clientId),
+  ],
+);
+
+/**
+ * Documentos de um cliente (markdown, JSON, CSV...), escritos por pessoas ou por agentes.
+ * É o "quadro compartilhado" entre agentes: um grava, outro lê. `diretrizes.md` é o
+ * documento publicado das diretrizes estratégicas (só pessoas gravam); agentes propõem
+ * mudanças em `diretrizes.rascunho.md`, que o PM publica.
+ */
+export const clientDocuments = pgTable(
+  "client_documents",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    path: text("path").notNull(),
+    content: text("content").notNull().default(""),
+    // Incrementa a cada gravação; serve de trava otimista contra edição concorrente.
+    version: integer("version").notNull().default(1),
+    updatedByUserId: uuid("updated_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    updatedByAgentId: uuid("updated_by_agent_id").references(() => aiAgents.id, { onDelete: "set null" }),
+    // Nome de quem gravou por último (continua legível se a pessoa ou o agente for excluído).
+    updatedByName: text("updated_by_name").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("client_documents_path_uniq").on(t.clientId, t.path)],
+);
+
+// Histórico de versões (só acrescenta): permite ver quem mudou o quê e voltar atrás.
+export const clientDocumentVersions = pgTable(
+  "client_document_versions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    documentId: uuid("document_id")
+      .notNull()
+      .references(() => clientDocuments.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    content: text("content").notNull(),
+    authorUserId: uuid("author_user_id").references(() => users.id, { onDelete: "set null" }),
+    authorAgentId: uuid("author_agent_id").references(() => aiAgents.id, { onDelete: "set null" }),
+    authorName: text("author_name").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("client_document_versions_uniq").on(t.documentId, t.version)],
+);
+
+// Memória própria de cada agente: carregada no contexto a cada execução, atualizada por ele ou pelo dono.
+export const agentMemories = pgTable("agent_memories", {
+  agentId: uuid("agent_id")
+    .primaryKey()
+    .references(() => aiAgents.id, { onDelete: "cascade" }),
+  content: text("content").notNull().default(""),
+  version: integer("version").notNull().default(1),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+// Cada chamada de ferramenta feita numa execução (auditoria, e base do supervisor).
+export const agentRunSteps = pgTable(
+  "agent_run_steps",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => agentRuns.id, { onDelete: "cascade" }),
+    idx: integer("idx").notNull(),
+    tool: text("tool").notNull(),
+    // Entrada e saída truncadas: o log não guarda documentos inteiros.
+    input: text("input"),
+    output: text("output"),
+    ok: boolean("ok").notNull(),
+    durationMs: integer("duration_ms"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("agent_run_steps_run_idx").on(t.runId, t.idx)],
 );
 
 // ---------------------------------------------------------------------------
