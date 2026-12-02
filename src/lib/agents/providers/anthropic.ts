@@ -61,6 +61,72 @@ export const anthropicProvider: LlmProvider = {
     }
   },
 
+  async chatWithTools({ apiKey, model, system, messages, tools, runTool, maxSteps, deadline }) {
+    const c = client(apiKey);
+    const toolDefs: Anthropic.Tool[] = tools.map((t) => ({
+      name: t.name,
+      description: t.description,
+      input_schema: t.parameters as Anthropic.Tool["input_schema"],
+    }));
+    const convo: Anthropic.MessageParam[] = messages.map((m) => ({ role: m.role, content: m.content }));
+    let tokensIn = 0;
+    let tokensOut = 0;
+    let texts: string[] = [];
+    let steps = 0;
+    try {
+      for (let i = 0; i < maxSteps; i++) {
+        const remaining = deadline - Date.now();
+        if (remaining < 3_000) {
+          return { text: texts.join("\n").trim(), tokensIn, tokensOut, steps, stoppedBy: "tempo" };
+        }
+        const lastStep = i === maxSteps - 1;
+        const res = await c.messages.create(
+          {
+            model,
+            max_tokens: 16000,
+            system,
+            messages: convo,
+            tools: toolDefs,
+            // No último passo o modelo não pode pedir outra ferramenta: precisa responder.
+            ...(lastStep ? { tool_choice: { type: "none" as const } } : {}),
+          },
+          { timeout: Math.min(PROVIDER_TIMEOUT_MS, remaining) },
+        );
+        steps++;
+        tokensIn += res.usage.input_tokens ?? 0;
+        tokensOut += res.usage.output_tokens ?? 0;
+        if (res.stop_reason === "refusal") throw new ProviderError("O modelo recusou responder a esta mensagem.");
+        const text = res.content
+          .flatMap((b) => (b.type === "text" ? [b.text] : []))
+          .join("\n")
+          .trim();
+        if (text) texts.push(text);
+
+        const calls = res.content.filter((b): b is Anthropic.ToolUseBlock => b.type === "tool_use");
+        if (res.stop_reason !== "tool_use" || calls.length === 0) {
+          if (res.stop_reason === "max_tokens" && calls.length > 0) {
+            throw new ProviderError("A resposta do modelo foi cortada pelo limite de tamanho.");
+          }
+          return { text: text || texts.join("\n").trim(), tokensIn, tokensOut, steps, stoppedBy: null };
+        }
+        // Executa as ferramentas pedidas, uma por vez, e devolve todos os resultados juntos.
+        convo.push({ role: "assistant", content: res.content });
+        const results: Anthropic.ToolResultBlockParam[] = [];
+        for (const call of calls) {
+          const out = await runTool(call.name, call.input);
+          results.push({ type: "tool_result", tool_use_id: call.id, content: out.output, is_error: !out.ok });
+        }
+        convo.push({ role: "user", content: results });
+        // Só o texto do passo final vale como resposta; o das etapas intermediárias não se repete.
+        texts = [];
+      }
+      return { text: texts.join("\n").trim(), tokensIn, tokensOut, steps, stoppedBy: "passos" };
+    } catch (err) {
+      if (err instanceof ProviderError) throw err;
+      throw toProviderError(err);
+    }
+  },
+
   async listModels(apiKey) {
     try {
       const models: ModelInfo[] = [];

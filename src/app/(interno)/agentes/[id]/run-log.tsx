@@ -113,6 +113,24 @@ export function RunLog({ runs }: { runs: RunDTO[] }) {
                   <p className="text-xs font-medium uppercase text-ink-400">Entrada</p>
                   <p className="whitespace-pre-wrap text-ink-800">{r.input}</p>
                 </div>
+                {r.steps.length > 0 && (
+                  <div>
+                    <p className="text-xs font-medium uppercase text-ink-400">Ferramentas ({r.steps.length})</p>
+                    <ol className="mt-1 space-y-1">
+                      {r.steps.map((st) => (
+                        <li key={st.idx} className="rounded bg-ink-50 px-2 py-1 text-xs text-ink-700">
+                          <span className={`font-mono font-medium ${st.ok ? "" : "text-danger"}`}>
+                            {st.idx + 1}. {st.tool}
+                            {!st.ok && " (erro)"}
+                          </span>
+                          {st.durationMs !== null && <span className="text-ink-400"> · {st.durationMs} ms</span>}
+                          {st.input && <p className="whitespace-pre-wrap break-all text-ink-500">→ {st.input}</p>}
+                          {st.output && <p className="whitespace-pre-wrap break-all">← {st.output}</p>}
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                )}
                 {r.output && (
                   <div>
                     <p className="text-xs font-medium uppercase text-ink-400">Saída</p>

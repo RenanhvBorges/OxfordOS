@@ -15,6 +15,7 @@ import { nextCronRun } from "./cron";
 import { stripMarkdown } from "./schedule-format";
 import { resolveProviderKey } from "./provider-service";
 import { buildSystem, executeRun, startRun } from "./run-service";
+import { buildToolset } from "./tools/registry";
 import { insertAgentChatMessage } from "./team-chat-service";
 
 /**
@@ -108,9 +109,14 @@ export async function executeSchedule(
     system: buildSystem(
       agent,
       `Esta é a execução agendada "${schedule.name}", sem ninguém acompanhando em tempo real. ` +
-        "Você não tem acesso a ferramentas nem a dados das plataformas. Entregue o resultado final completo.",
+        "Você não tem acesso a dados das plataformas de anúncio; só às ferramentas listadas, se houver. " +
+        "Entregue o resultado final completo.",
     ),
     messages: [{ role: "user", content: schedule.prompt }],
+    tooling: await buildToolset({ agent, runId: run.id, callerIsOwner: true, activeClientId: null }).catch((e) => {
+      console.error("[agentes] ferramentas indisponíveis", e);
+      return null;
+    }),
   });
   if (!res.ok) {
     await notifyFailure(res.error);

@@ -15,7 +15,7 @@ export type AgentActionResult = { ok: boolean; error?: string; message?: string;
 export async function createAgentAction(input: AgentInput): Promise<AgentActionResult> {
   const auth = await agentsUserOrError();
   if (!auth.ok) return auth;
-  const res = await createAgent(auth.user.id, input);
+  const res = await createAgent(auth.user, input);
   if (res.ok) revalidatePath("/agentes");
   return res;
 }
@@ -23,7 +23,7 @@ export async function createAgentAction(input: AgentInput): Promise<AgentActionR
 export async function updateAgentAction(id: string, input: AgentInput): Promise<AgentActionResult> {
   const auth = await agentsUserOrError();
   if (!auth.ok) return auth;
-  const res = await updateAgent(auth.user.id, id, input);
+  const res = await updateAgent(auth.user, id, input);
   if (res.ok) revalidatePath("/agentes", "layout");
   return res.ok ? { ok: true, message: "Agente salvo." } : res;
 }

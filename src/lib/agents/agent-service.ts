@@ -1,8 +1,11 @@
 import "server-only";
 import { db } from "@/db";
-import { agentRuns, agentSchedules, aiAgents, aiProviders, type AiProviderKind } from "@/db/schema";
+import { agentClients, agentRuns, clients, agentSchedules, aiAgents, aiProviders, type AiProviderKind } from "@/db/schema";
 import { and, desc, eq, gte, inArray, isNotNull, min, sql } from "drizzle-orm";
 import { MAX_INSTRUCTIONS } from "./meta";
+import { isSelectableTool } from "./tools/catalog";
+import type { CurrentUser } from "@/lib/session";
+import { visibleClientIdsFor } from "@/lib/scope";
 import { isColorKey, isValidSeed, randomColorKey, randomSeed, resolveAppearance } from "./appearance";
 
 /**
@@ -49,6 +52,10 @@ export interface AgentDTO {
   isActive: boolean;
   /** Pode ser chamado com @ nos chats da equipe. */
   teamChat: boolean;
+  /** Chaves do catálogo de ferramentas habilitadas. */
+  tools: string[];
+  /** Clientes vinculados (o agente só atua neles). */
+  clientIds: string[];
   updatedAt: string;
 }
 
@@ -59,6 +66,12 @@ async function selectAgents(ownerId: string, id?: string): Promise<AgentDTO[]> {
     .leftJoin(aiProviders, eq(aiProviders.id, aiAgents.providerId))
     .where(id ? and(eq(aiAgents.ownerId, ownerId), eq(aiAgents.id, id)) : eq(aiAgents.ownerId, ownerId))
     .orderBy(desc(aiAgents.updatedAt));
+  const links = rows.length
+    ? await db
+        .select({ agentId: agentClients.agentId, clientId: agentClients.clientId })
+        .from(agentClients)
+        .where(inArray(agentClients.agentId, rows.map((r) => r.agent.id)))
+    : [];
   return rows.map((r) => ({
     ...resolveAppearance({ id: r.agent.id, avatarSeed: r.agent.avatarSeed, color: r.agent.color }),
     id: r.agent.id,
@@ -72,6 +85,8 @@ async function selectAgents(ownerId: string, id?: string): Promise<AgentDTO[]> {
     limits: parseLimits(r.agent.limits),
     isActive: r.agent.isActive,
     teamChat: r.agent.teamChat,
+    tools: r.agent.tools ?? [],
+    clientIds: links.filter((l) => l.agentId === r.agent.id).map((l) => l.clientId),
     updatedAt: r.agent.updatedAt.toISOString(),
   }));
 }
@@ -100,13 +115,16 @@ export interface AgentInput {
   teamChat: boolean;
   avatarSeed: string;
   color: string;
+  tools: string[];
+  clientIds: string[];
 }
 
 type Validated =
-  | { ok: true; values: Omit<typeof aiAgents.$inferInsert, "ownerId"> }
+  | { ok: true; values: Omit<typeof aiAgents.$inferInsert, "ownerId">; clientIds: string[] }
   | { ok: false; error: string };
 
-async function validate(ownerId: string, input: AgentInput): Promise<Validated> {
+async function validate(owner: CurrentUser, input: AgentInput, currentClientIds: string[] = []): Promise<Validated> {
+  const ownerId = owner.id;
   const name = input.name.trim();
   const instructions = input.instructions.trim();
   const personality = input.personality.trim();
@@ -151,9 +169,28 @@ async function validate(ownerId: string, input: AgentInput): Promise<Validated> 
     maxTeamRunsPerDay = n;
   }
 
+  const tools = [...new Set(input.tools)];
+  if (tools.length > 20 || tools.some((k) => typeof k !== "string" || !isSelectableTool(k))) {
+    return { ok: false, error: "Ferramenta inválida." };
+  }
+  const clientIds = [...new Set(input.clientIds)];
+  if (clientIds.length > 200 || clientIds.some((c) => typeof c !== "string")) {
+    return { ok: false, error: "Clientes inválidos." };
+  }
+  if (clientIds.length) {
+    // Só pode vincular clientes que o dono enxerga (vínculos antigos que ele manteve são preservados).
+    const visible = await visibleClientIdsFor(owner);
+    const bad = clientIds.filter((c) => !currentClientIds.includes(c) && visible !== "all" && !visible.includes(c));
+    if (bad.length) return { ok: false, error: "Você não tem acesso a um dos clientes escolhidos." };
+    const found = await db.select({ id: clients.id }).from(clients).where(inArray(clients.id, clientIds));
+    if (found.length !== clientIds.length) return { ok: false, error: "Cliente não encontrado." };
+  }
+
   return {
     ok: true,
+    clientIds,
     values: {
+      tools,
       name,
       instructions,
       personality: personality || null,
@@ -169,31 +206,50 @@ async function validate(ownerId: string, input: AgentInput): Promise<Validated> 
 }
 
 export async function createAgent(
-  ownerId: string,
+  owner: CurrentUser,
   input: AgentInput,
 ): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
-  const v = await validate(ownerId, input);
+  const v = await validate(owner, input);
   if (!v.ok) return v;
-  const [row] = await db
-    .insert(aiAgents)
-    .values({ ...v.values, ownerId })
-    .returning({ id: aiAgents.id });
-  return { ok: true, id: row.id };
+  const id = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .insert(aiAgents)
+      .values({ ...v.values, ownerId: owner.id })
+      .returning({ id: aiAgents.id });
+    if (v.clientIds.length) {
+      await tx.insert(agentClients).values(v.clientIds.map((clientId) => ({ agentId: row.id, clientId })));
+    }
+    return row.id;
+  });
+  return { ok: true, id };
 }
 
 export async function updateAgent(
-  ownerId: string,
+  owner: CurrentUser,
   id: string,
   input: AgentInput,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const v = await validate(ownerId, input);
+  if (!UUID_RE.test(id)) return { ok: false, error: "Agente não encontrado." };
+  const current = await db
+    .select({ clientId: agentClients.clientId })
+    .from(agentClients)
+    .innerJoin(aiAgents, eq(aiAgents.id, agentClients.agentId))
+    .where(and(eq(agentClients.agentId, id), eq(aiAgents.ownerId, owner.id)));
+  const v = await validate(owner, input, current.map((c) => c.clientId));
   if (!v.ok) return v;
-  const res = await db
-    .update(aiAgents)
-    .set({ ...v.values, updatedAt: new Date() })
-    .where(and(eq(aiAgents.id, id), eq(aiAgents.ownerId, ownerId)))
-    .returning({ id: aiAgents.id });
-  return res.length ? { ok: true } : { ok: false, error: "Agente não encontrado." };
+  return db.transaction(async (tx) => {
+    const res = await tx
+      .update(aiAgents)
+      .set({ ...v.values, updatedAt: new Date() })
+      .where(and(eq(aiAgents.id, id), eq(aiAgents.ownerId, owner.id)))
+      .returning({ id: aiAgents.id });
+    if (!res.length) return { ok: false as const, error: "Agente não encontrado." };
+    await tx.delete(agentClients).where(eq(agentClients.agentId, id));
+    if (v.clientIds.length) {
+      await tx.insert(agentClients).values(v.clientIds.map((clientId) => ({ agentId: id, clientId })));
+    }
+    return { ok: true as const };
+  });
 }
 
 export async function deleteAgent(

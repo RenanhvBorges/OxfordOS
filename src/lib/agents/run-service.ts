@@ -1,9 +1,14 @@
 import "server-only";
 import { db } from "@/db";
-import { agentRuns, agentSchedules, aiAgents, users, type AgentRunStatus } from "@/db/schema";
-import { and, desc, eq, gte, isNotNull, lt, not, sql } from "drizzle-orm";
+import { agentRuns, agentRunSteps, agentSchedules, aiAgents, users, type AgentRunStatus } from "@/db/schema";
+import { and, asc, desc, eq, gte, inArray, isNotNull, lt, not, sql } from "drizzle-orm";
 import { getProvider, ProviderError, type ChatTurn } from "./providers";
 import { parseLimits } from "./agent-service";
+import type { Toolset } from "./tools/registry";
+
+/** Laço de ferramentas: máximo de chamadas ao modelo e tempo total por execução. */
+const TOOL_MAX_STEPS = 10;
+const TOOL_DEADLINE_MS = 100_000;
 
 /**
  * Núcleo das execuções do agente: reserva (limite diário atômico), chamada ao
@@ -145,15 +150,36 @@ export async function executeRun(args: {
   key: { provider: Parameters<typeof getProvider>[0]; apiKey: string };
   system: string;
   messages: ChatTurn[];
+  /** Ferramentas da etapa 2 (documentos, memória...). Sem isto, é uma conversa simples. */
+  tooling?: Toolset | null;
 }): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
   try {
-    const result = await getProvider(args.key.provider).chat({
-      apiKey: args.key.apiKey,
-      model: args.agent.model,
-      system: args.system,
-      messages: args.messages,
-    });
-    const text = result.text || "(resposta vazia)";
+    const provider = getProvider(args.key.provider);
+    let result: { text: string; tokensIn: number | null; tokensOut: number | null };
+    let note = "";
+    if (args.tooling) {
+      const r = await provider.chatWithTools({
+        apiKey: args.key.apiKey,
+        model: args.agent.model,
+        system: `${args.system}\n\n${args.tooling.contextNote}`,
+        messages: args.messages,
+        tools: args.tooling.tools,
+        runTool: args.tooling.runTool,
+        maxSteps: TOOL_MAX_STEPS,
+        deadline: Date.now() + TOOL_DEADLINE_MS,
+      });
+      result = r;
+      if (r.stoppedBy === "passos") note = "\n\n(Parei por atingir o limite de passos desta execução.)";
+      if (r.stoppedBy === "tempo") note = "\n\n(Parei por atingir o tempo máximo desta execução.)";
+    } else {
+      result = await provider.chat({
+        apiKey: args.key.apiKey,
+        model: args.agent.model,
+        system: args.system,
+        messages: args.messages,
+      });
+    }
+    const text = (result.text || "(resposta vazia)") + note;
     await db
       .update(agentRuns)
       .set({
@@ -193,6 +219,8 @@ export interface RunDTO {
   startedAt: string;
   finishedAt: string | null;
   durationMs: number | null;
+  /** Chamadas de ferramenta feitas na execução, em ordem. */
+  steps: { idx: number; tool: string; input: string | null; output: string | null; ok: boolean; durationMs: number | null }[];
 }
 
 export async function listRuns(ownerId: string, agentId: string, limit = 50): Promise<RunDTO[]> {
@@ -205,6 +233,13 @@ export async function listRuns(ownerId: string, agentId: string, limit = 50): Pr
     .where(and(eq(agentRuns.agentId, agentId), eq(aiAgents.ownerId, ownerId)))
     .orderBy(desc(agentRuns.startedAt))
     .limit(limit);
+  const stepRows = rows.length
+    ? await db
+        .select()
+        .from(agentRunSteps)
+        .where(inArray(agentRunSteps.runId, rows.map((x) => x.r.id)))
+        .orderBy(asc(agentRunSteps.idx))
+    : [];
   const now = Date.now();
   return rows.map(({ r, scheduleName, triggeredByName }) => {
     const stale = r.status === "executando" && now - r.startedAt.getTime() > STALE_MS;
@@ -224,6 +259,9 @@ export async function listRuns(ownerId: string, agentId: string, limit = 50): Pr
       startedAt: r.startedAt.toISOString(),
       finishedAt: r.finishedAt?.toISOString() ?? null,
       durationMs: r.finishedAt ? r.finishedAt.getTime() - r.startedAt.getTime() : null,
+      steps: stepRows
+        .filter((st) => st.runId === r.id)
+        .map((st) => ({ idx: st.idx, tool: st.tool, input: st.input, output: st.output, ok: st.ok, durationMs: st.durationMs })),
     };
   });
 }

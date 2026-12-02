@@ -148,6 +148,13 @@
       "when": 1796173713225,
       "tag": "0020_chat_agentes",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796205308554,
+      "tag": "0021_documentos_memoria",
+      "breakpoints": true
     }
   ]
 }
