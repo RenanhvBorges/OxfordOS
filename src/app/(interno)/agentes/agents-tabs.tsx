@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 
 const TABS = [
   { href: "/agentes", label: "Meus agentes" },
+  { href: "/agentes/chat", label: "Conversar" },
   { href: "/agentes/provedores", label: "Chaves de IA" },
 ];
 
@@ -15,7 +16,7 @@ export function AgentsTabs() {
       {TABS.map((tab) => {
         const active =
           tab.href === "/agentes"
-            ? pathname === "/agentes" || /^\/agentes\/(?!provedores)/.test(pathname)
+            ? pathname === "/agentes" || /^\/agentes\/(?!provedores|chat)/.test(pathname)
             : pathname.startsWith(tab.href);
         return (
           <Link

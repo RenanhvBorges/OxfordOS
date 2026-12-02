@@ -149,3 +149,18 @@ export const listTestMessages = (ownerId: string, agentId: string) => listConver
 export const clearTestMessages = (ownerId: string, agentId: string) => clearConversation("teste", ownerId, agentId);
 export const runTestMessage = (ownerId: string, agentId: string, message: string) =>
   sendConversationMessage("teste", ownerId, agentId, message);
+
+/** Última mensagem do chat privado de cada agente do dono (para a lista lateral). */
+export async function lastChatPreviews(ownerId: string): Promise<Map<string, { body: string; at: string }>> {
+  const rows = await db
+    .selectDistinctOn([agentChatMessages.agentId], {
+      agentId: agentChatMessages.agentId,
+      body: agentChatMessages.body,
+      createdAt: agentChatMessages.createdAt,
+    })
+    .from(agentChatMessages)
+    .innerJoin(aiAgents, eq(aiAgents.id, agentChatMessages.agentId))
+    .where(eq(aiAgents.ownerId, ownerId))
+    .orderBy(agentChatMessages.agentId, desc(agentChatMessages.createdAt));
+  return new Map(rows.map((r) => [r.agentId, { body: r.body, at: r.createdAt.toISOString() }]));
+}

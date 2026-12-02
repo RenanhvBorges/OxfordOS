@@ -10,7 +10,8 @@ import { listSchedules } from "@/lib/agents/schedule-service";
 import { listVisibleClients } from "@/lib/scope";
 import { AgentAvatar } from "@/components/agent-avatar";
 import { AgentForm } from "../agent-form";
-import { TestChat } from "./test-chat";
+import { ConversationChat } from "../conversation-chat";
+import { clearTestAction, sendTestMessageAction } from "./actions";
 import { RunLog } from "./run-log";
 import { SchedulesPanel } from "./schedules-panel";
 
@@ -60,7 +61,17 @@ export default async function AgentePage({
 
       {tab === "configurar" && (await renderForm(user.id, agent))}
       {tab === "testar" && (
-        <TestChat agentId={agent.id} agentName={agent.name} seed={agent.seed} color={agent.color} messages={await listTestMessages(user.id, agent.id)} />
+        <ConversationChat
+          agentId={agent.id}
+          agentName={agent.name}
+          seed={agent.seed}
+          color={agent.color}
+          messages={await listTestMessages(user.id, agent.id)}
+          send={sendTestMessageAction}
+          clear={clearTestAction}
+          intro="Conversa de teste. Sem ferramentas nem dados das plataformas."
+          emptyText="Mande uma mensagem para testar o agente."
+        />
       )}
       {tab === "agendamentos" && (
         <SchedulesPanel
