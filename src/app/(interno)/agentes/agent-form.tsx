@@ -81,6 +81,7 @@ export function AgentForm({
       providerId,
       model,
       maxRunsPerDay: String(data.get("maxRunsPerDay") ?? ""),
+      maxTeamRunsPerDay: String(data.get("maxTeamRunsPerDay") ?? ""),
       isActive,
       teamChat,
       avatarSeed: seed,
@@ -256,7 +257,23 @@ export function AgentForm({
               defaultValue={agent?.limits.maxRunsPerDay ?? ""}
               placeholder="Sem limite"
             />
+            <p className="mt-1 text-xs text-ink-500">Suas execuções: teste, chat privado e agendamentos.</p>
           </div>
+        </div>
+        <div className="max-w-xs">
+          <Label htmlFor="maxTeamRunsPerDay">Chamadas da equipe/dia</Label>
+          <Input
+            id="maxTeamRunsPerDay"
+            name="maxTeamRunsPerDay"
+            type="number"
+            min={1}
+            max={10000}
+            defaultValue={agent?.limits.maxTeamRunsPerDay ?? ""}
+            placeholder="30 (padrão)"
+          />
+          <p className="mt-1 text-xs text-ink-500">
+            Cota à parte para colegas que chamam este agente nos chats da equipe: não consome a sua.
+          </p>
         </div>
         <label className="flex items-start gap-2 text-sm text-ink-700">
           <input type="checkbox" className="mt-0.5" checked={teamChat} onChange={(e) => setTeamChat(e.target.checked)} />
@@ -264,7 +281,8 @@ export function AgentForm({
             Disponível nos chats da equipe
             <span className="block text-xs text-ink-500">
               Qualquer colaborador do chat de um cliente em que você participa pode chamar este agente com @.
-              Quem não é você só recebe análise e resposta, e o uso conta na sua chave de IA e no limite diário do agente.
+              Quem não é você só recebe análise e resposta, e o uso conta na sua chave de IA (cota própria abaixo).
+              Atenção: as instruções do agente podem ser reveladas a quem o chamar.
             </span>
           </span>
         </label>

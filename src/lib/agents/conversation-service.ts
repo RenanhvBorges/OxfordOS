@@ -4,8 +4,8 @@ import { agentChatMessages, agentRuns, agentTestMessages, aiAgents } from "@/db/
 import { and, asc, desc, eq } from "drizzle-orm";
 import type { ChatTurn } from "./providers";
 import { resolveProviderKey } from "./provider-service";
-import { buildSystem, executeRun, limitMessage, startRun } from "./run-service";
-import { MAX_TEST_MESSAGE } from "./meta";
+import { buildSystem, executeRun, startRun } from "./run-service";
+import { isUuid, MAX_TEST_MESSAGE } from "./meta";
 
 /**
  * Conversas 1 a 1 entre o dono e um agente. Há duas, com a mesma mecânica e
@@ -49,6 +49,7 @@ export type TestMessageDTO = ConvoMessageDTO;
 
 export async function listConversation(kind: ConvoKind, ownerId: string, agentId: string): Promise<ConvoMessageDTO[]> {
   const t = TABLES[kind];
+  if (!isUuid(agentId)) return [];
   const rows = await db
     .select({ m: t, run: agentRuns })
     .from(t)
@@ -69,6 +70,7 @@ export async function listConversation(kind: ConvoKind, ownerId: string, agentId
 }
 
 export async function clearConversation(kind: ConvoKind, ownerId: string, agentId: string): Promise<boolean> {
+  if (!isUuid(agentId)) return false;
   const [agent] = await db
     .select({ id: aiAgents.id })
     .from(aiAgents)
@@ -87,6 +89,8 @@ export async function sendConversationMessage(
   rawMessage: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const t = TABLES[kind];
+  if (!isUuid(agentId)) return { ok: false, error: "Agente não encontrado." };
+  if (typeof rawMessage !== "string") return { ok: false, error: "Mensagem inválida." };
   const message = rawMessage.trim();
   if (!message) return { ok: false, error: "Escreva a mensagem." };
   if (message.length > MAX_TEST_MESSAGE) {
@@ -130,7 +134,7 @@ export async function sendConversationMessage(
       await tx.insert(t).values({ agentId, author: "usuario", body: message });
     },
   });
-  if (!run) return { ok: false, error: limitMessage(agent) };
+  if ("limit" in run) return { ok: false, error: run.limit };
 
   const res = await executeRun({
     runId: run.id,

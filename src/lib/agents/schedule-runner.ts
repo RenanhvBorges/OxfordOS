@@ -14,7 +14,7 @@ import { agentsEnabled } from "./access";
 import { nextCronRun } from "./cron";
 import { stripMarkdown } from "./schedule-format";
 import { resolveProviderKey } from "./provider-service";
-import { buildSystem, executeRun, limitMessage, startRun } from "./run-service";
+import { buildSystem, executeRun, startRun } from "./run-service";
 import { insertAgentChatMessage } from "./team-chat-service";
 
 /**
@@ -95,11 +95,10 @@ export async function executeSchedule(
     scheduleId,
     input: schedule.prompt,
   });
-  if (!run) {
+  if ("limit" in run) {
     // Limite diário: não vira execução (não consumiria o limite de novo), só aviso.
-    const error = limitMessage(agent);
-    await notifyFailure(error);
-    return { ok: false, error };
+    await notifyFailure(run.limit);
+    return { ok: false, error: run.limit };
   }
 
   const res = await executeRun({

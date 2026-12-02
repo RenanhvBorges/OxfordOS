@@ -6,7 +6,7 @@ import { deleteMessage, sendMessage, type ChatMessageDTO } from "@/lib/chat-serv
 import { startAgentCall } from "@/lib/agents/team-chat-service";
 
 export type SendResult =
-  | { ok: true; message: ChatMessageDTO; warning?: string }
+  | { ok: true; message: ChatMessageDTO }
   | { ok: false; error: string };
 
 /** Com `agentId`, a mensagem chama esse agente: ele responde em segundo plano (aparece "digitando…"). */
@@ -17,13 +17,14 @@ export async function sendChatMessageAction(
 ): Promise<SendResult> {
   const user = await getCurrentUser();
   if (!user) return { ok: false, error: "Sessão expirada. Entre novamente." };
+  if (typeof body !== "string") return { ok: false, error: "Mensagem inválida." };
   if (!agentId) return sendMessage(user, clientId, body);
 
   const res = await startAgentCall(user, clientId, body, agentId);
   if (!res.ok) return res;
   // Roda depois da resposta à pessoa; o chat consulta novidades a cada poucos segundos.
-  if (res.execute) after(res.execute);
-  return { ok: true, message: res.message, warning: res.warning };
+  after(res.execute);
+  return { ok: true, message: res.message };
 }
 
 export async function deleteChatMessageAction(

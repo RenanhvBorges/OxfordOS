@@ -118,7 +118,6 @@ export function ChatPanel({
   const [messages, setMessages] = useState(initialMessages);
   const [typing, setTyping] = useState(initialTyping);
   const [agentId, setAgentId] = useState("");
-  const [notice, setNotice] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [sending, startSending] = useTransition();
@@ -170,7 +169,6 @@ export function ChatPanel({
     const body = draft.trim();
     if (!body || sending) return;
     setError(null);
-    setNotice(null);
     startSending(async () => {
       const res = await sendChatMessageAction(clientId, body, agentId || undefined);
       if (!res.ok) {
@@ -180,7 +178,6 @@ export function ChatPanel({
       setDraft("");
       // Cada chamada de agente é deliberada: o seletor volta para "ninguém" depois de enviar.
       if (agentId) setAgentId("");
-      if (res.warning) setNotice(res.warning);
       stickRef.current = true;
       setMessages((prev) => (prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]));
     });
@@ -310,7 +307,6 @@ export function ChatPanel({
         ) : (
           <>
             {error && <p className="mb-2 px-1 text-sm text-danger">{error}</p>}
-            {notice && <p className="mb-2 px-1 text-sm text-warning">{notice}</p>}
             {callableAgents.length > 0 && (
               <div className="mb-2 flex flex-wrap items-center gap-2 px-1 text-sm">
                 <label htmlFor="chat-agent" className="text-ink-600">

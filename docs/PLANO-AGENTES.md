@@ -92,6 +92,9 @@ Ferramentas, tarefas, chats, ações nas plataformas.
 - **Etapa 1 (chat privado + @agente):** migração 0020 (`agent_chat_messages`,
   `ai_agents.team_chat`, `agent_runs.client_id`). `/agentes/chat`; dropdown de agente no chat
   da equipe; `after()` para responder em segundo plano; indicador digitando.
+- **Etapa 2 (a fazer) — pré-requisito de segurança:** a regra "quem não é o dono só lê" deve ser
+  **imposta no código** (filtrar as ferramentas por `callerIsOwner`: só leitura para não donos),
+  não apenas no prompt. O histórico do chat já é enviado como dado não confiável.
 - **Etapa 2 (a fazer):** documentos por cliente com versões, memória por agente, diretrizes
   (rascunho dos agentes, publicação só pelo PM), vínculo agente × cliente, seleção de
   ferramentas e o laço de ferramentas nos dois provedores (limite de passos e de tempo).
