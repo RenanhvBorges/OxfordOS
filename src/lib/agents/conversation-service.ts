@@ -5,6 +5,7 @@ import { and, asc, desc, eq } from "drizzle-orm";
 import type { ChatTurn } from "./providers";
 import { resolveProviderKey } from "./provider-service";
 import { buildSystem, executeRun, startRun } from "./run-service";
+import { buildToolset } from "./tools/registry";
 import { isUuid, MAX_TEST_MESSAGE } from "./meta";
 
 /**
@@ -136,12 +137,16 @@ export async function sendConversationMessage(
   });
   if ("limit" in run) return { ok: false, error: run.limit };
 
+  // A aba Testar é um sandbox sem ferramentas; o chat privado usa as ferramentas do agente.
+  const tooling =
+    kind === "chat" ? await buildToolset({ agent, runId: run.id, callerIsOwner: true, activeClientId: null }) : null;
   const res = await executeRun({
     runId: run.id,
     agent,
     key,
     system: buildSystem(agent, CONTEXT[kind]),
     messages: [...history, { role: "user", content: message }],
+    tooling,
   });
   if (!res.ok) return res;
   await db.insert(t).values({ agentId, author: "agente", body: res.text, runId: run.id });

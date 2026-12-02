@@ -10,6 +10,7 @@ import { isUuid } from "./meta";
 import { resolveAppearance } from "./appearance";
 import { resolveProviderKey } from "./provider-service";
 import { buildSystem, executeRun, startRun } from "./run-service";
+import { buildToolset } from "./tools/registry";
 import type { ChatTurn } from "./providers";
 
 /**
@@ -226,9 +227,21 @@ export async function startAgentCall(
           (callerIsOwner
             ? ""
             : "Quem chamou NÃO é o dono deste agente: você apenas analisa e responde, sem executar ações. ") +
-          "Nesta versão você não tem acesso a ferramentas nem a dados das plataformas.",
+          "Você não tem acesso a dados das plataformas de anúncio; só às ferramentas listadas, se houver.",
       );
-      const res = await executeRun({ runId: run.id, agent, key, system, messages: await buildContext(clientId, agent.id) });
+      // Nunca falha a chamada por causa das ferramentas: sem elas, responde só com texto.
+      const tooling = await buildToolset({ agent, runId: run.id, callerIsOwner, activeClientId: clientId }).catch((e) => {
+        console.error("[agentes] ferramentas indisponíveis", e);
+        return null;
+      });
+      const res = await executeRun({
+        runId: run.id,
+        agent,
+        key,
+        system,
+        messages: await buildContext(clientId, agent.id),
+        tooling,
+      });
       await insertAgentChatMessage(clientId, agent, res.ok ? res.text : `⚠️ Não consegui responder: ${res.error}`);
     } catch (err) {
       // Nunca deixa o indicador preso nem derruba o chat: fecha a execução e avisa a equipe.
