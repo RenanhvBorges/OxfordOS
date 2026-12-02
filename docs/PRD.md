@@ -298,7 +298,8 @@ Tudo é feito pela UI, sem código nem variáveis de ambiente:
 
 - **Tarefas** — o PM atribui tarefas rotineiras (inclusive recorrentes) a um agente seu, no mesmo modelo 5W2H das demais tarefas.
 - **Chat** — no chat interno de um cliente (5.5), **qualquer colaborador** com acesso àquele chat pode chamar um agente. A resposta fica visível para a equipe Oxford, nunca para o cliente. Quando quem chama **não é o PM dono**, o agente **só analisa e responde**, sem executar nenhuma ação nas plataformas. Quando é o **PM dono**, o agente pode executar as ações permitidas.
-- **Chat privado com os agentes** — cada PM tem um chat só seu com os próprios agentes, separado do chat da equipe. Nele o agente pode executar as ações permitidas. Ninguém além do PM dono vê essa conversa.
+- **Chat privado com os agentes** — cada PM tem um chat só seu com os próprios agentes, separado do chat da equipe, com seletor de agente e histórico por agente. Nele o agente pode executar as ações permitidas (quando existirem). Ninguém além do PM dono vê essa conversa.
+- **@agente na equipe** — em cada chat de cliente, um dropdown lista os agentes ativos dos donos que têm acesso àquele cliente (e com "disponível nos chats da equipe" ligado). A resposta é gerada em segundo plano, com indicador "digitando…", e entra no chat com o selo do agente. Limites: cota diária própria para chamadas de colegas (padrão 30 por agente, configurável, sem consumir o limite do dono) e 20 chamadas por pessoa por hora, conferidos de forma atômica. O log do agente registra quem chamou. O histórico do chat é tratado como conteúdo não confiável pelo modelo.
 - **Ajustes** — é possível pedir ajuste na entrega do agente; o pedido e a nova versão ficam registrados.
 - **Tarefas agendadas** — o PM agenda execuções recorrentes (a cada hora, diária, dias úteis, semanal, mensal, cron avançado) ou únicas, com fuso horário, no estilo das tarefas agendadas do Claude. A cada disparo o agente recebe a instrução salva. O resultado vai sempre para o log do agente e, por escolha do PM, para uma notificação e/ou para o chat interno de um cliente (só equipe Oxford). Intervalo mínimo de 1 hora. Cada agendamento terá um interruptor "permitir ações nas plataformas" (desligado por padrão), que só passa a valer quando as ferramentas de escrita existirem.
 
@@ -338,6 +339,15 @@ Cada agente tem um log auditável com: o que executou, quando, quem acionou, a t
 ### 12.7 Fora do escopo inicial
 
 - Modos de produção (planejamento, aprovação por ação, automático), adiados pela complexidade inicial.
+
+### 12.9 Etapas e decisões (ordem de entrega)
+
+1. **Chat privado e @agente** (sem ferramentas). *Entregue.*
+2. **Documentos, memória, diretrizes e ferramentas por agente.** Cada agente é **vinculado explicitamente aos clientes** em que atua. Documentos (markdown, JSON, CSV) são **por cliente**, com histórico de versões e proteção contra edição concorrente. Cada agente tem uma **memória** própria, carregada a cada execução. As **diretrizes estratégicas** do cliente (o que é CPA bom ou ruim, metas, quando descartar um criativo) são um documento por cliente que **pode ir ao provedor de IA como contexto**: os agentes ajudam o PM a redigi-las gravando **rascunhos**, e **só o PM publica**; os demais agentes leem apenas a versão publicada. As ferramentas de cada agente são escolhidas no formulário.
+3. **Leitura de dados de campanhas** (a série diária por campanha já existe e é reaproveitada).
+4. **Ações de escrita** com log imutável (antes e depois) e desfazer, mais o **agente supervisor** (lê execuções, ações e documentos dos outros, grava relatório e notifica o PM, sem alterar nenhum agente).
+
+Os agentes **não conversam entre si**: colaboram por documentos (o analista grava, o otimizador lê, o supervisor revisa) e pela ordem dos horários dos agendamentos.
 
 ### 12.8 A definir
 

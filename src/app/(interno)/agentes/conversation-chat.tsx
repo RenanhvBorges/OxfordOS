@@ -7,21 +7,36 @@ import { Markdown } from "@/components/markdown";
 import { Button, Card } from "@/components/ui";
 import { colorByKey } from "@/lib/agents/appearance";
 import { MAX_TEST_MESSAGE } from "@/lib/agents/meta";
-import type { TestMessageDTO } from "@/lib/agents/run-service";
-import { clearTestAction, sendTestMessageAction } from "./actions";
+import type { ConvoMessageDTO } from "@/lib/agents/conversation-service";
 
-export function TestChat({
+type ActionResult = { ok: boolean; error?: string };
+
+/**
+ * Conversa 1 a 1 com um agente (aba Testar e chat privado do PM). O que muda entre
+ * as duas são as Server Actions recebidas e os textos.
+ */
+export function ConversationChat({
   agentId,
   agentName,
   seed,
   color,
   messages,
+  send: sendAction,
+  clear: clearAction,
+  intro,
+  emptyText = "Mande uma mensagem para o agente.",
+  heightClass = "h-[70vh]",
 }: {
   agentId: string;
   agentName: string;
   seed: string;
   color: string;
-  messages: TestMessageDTO[];
+  messages: ConvoMessageDTO[];
+  send: (agentId: string, text: string) => Promise<ActionResult>;
+  clear: (agentId: string) => Promise<ActionResult>;
+  intro: string;
+  emptyText?: string;
+  heightClass?: string;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -42,7 +57,7 @@ export function TestChat({
     setSent(text);
     setDraft("");
     startTransition(async () => {
-      const res = await sendTestMessageAction(agentId, text);
+      const res = await sendAction(agentId, text);
       if (!res.ok) setError(res.error ?? "Falha ao executar o agente.");
       setSent(null);
       router.refresh();
@@ -52,19 +67,19 @@ export function TestChat({
   function clear() {
     if (!confirm("Limpar a conversa de teste? O log de execuções é mantido.")) return;
     startTransition(async () => {
-      await clearTestAction(agentId);
+      await clearAction(agentId);
       router.refresh();
     });
   }
 
   return (
-    <Card className="relative flex h-[70vh] flex-col overflow-hidden">
+    <Card className={`relative flex ${heightClass} flex-col overflow-hidden`}>
       <div className="h-1.5 shrink-0" style={{ background: colorByKey(color).main }} aria-hidden="true" />
       <div className="flex items-center justify-between gap-3 border-b border-ink-100 px-4 py-3">
         <div className="flex min-w-0 items-center gap-3">
           <AgentAvatar seed={seed} color={color} size={32} name={agentName} />
           <p className="truncate text-sm text-ink-500">
-            Conversa de teste com <strong className="text-ink-800">{agentName}</strong>. Sem ferramentas nem dados das plataformas.
+            <strong className="text-ink-800">{agentName}</strong> · {intro}
           </p>
         </div>
         <Button size="sm" variant="ghost" onClick={clear} disabled={pending || messages.length === 0}>
@@ -74,7 +89,7 @@ export function TestChat({
 
       <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
         {messages.length === 0 && !sent && (
-          <p className="text-center text-sm text-ink-400">Mande uma mensagem para testar o agente.</p>
+          <p className="text-center text-sm text-ink-400">{emptyText}</p>
         )}
         {messages.map((m) =>
           m.author === "usuario" ? (
@@ -130,7 +145,7 @@ function UserBubble({ text }: { text: string }) {
   );
 }
 
-function AgentBubble({ m, seed, color, name }: { m: TestMessageDTO; seed: string; color: string; name: string }) {
+function AgentBubble({ m, seed, color, name }: { m: ConvoMessageDTO; seed: string; color: string; name: string }) {
   const [copied, setCopied] = useState(false);
   async function copy() {
     try {

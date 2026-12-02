@@ -97,6 +97,7 @@ export function RunLog({ runs }: { runs: RunDTO[] }) {
                   <OriginIcon origin={r.origin} />
                   {ORIGIN[r.origin] ?? r.origin}
                   {r.scheduleName && `: ${r.scheduleName}`}
+                  {r.origin === "chat" && r.triggeredByName && ` · ${r.triggeredByName}`}
                 </span>
                 <span className="min-w-0 flex-1 truncate text-ink-600">{r.input}</span>
                 <span className="text-xs text-ink-400">

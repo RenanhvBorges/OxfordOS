@@ -10,15 +10,27 @@ import { isColorKey, isValidSeed, randomColorKey, randomSeed, resolveAppearance 
  * por `ownerId`, então ninguém vê ou altera o agente de outra pessoa.
  */
 
+/** Chamadas de colegas (não donos) por dia, por agente, quando o dono não definiu outro valor. */
+export const DEFAULT_TEAM_RUNS_PER_DAY = 30;
+
 export interface AgentLimits {
-  /** Execuções por dia; null = sem limite (padrão). */
+  /** Execuções por dia do próprio dono (teste, chat privado, agendamentos); null = sem limite. */
   maxRunsPerDay: number | null;
+  /** Chamadas de colegas nos chats da equipe por dia. Cota à parte: não consome a do dono. */
+  maxTeamRunsPerDay: number;
+}
+
+function posInt(v: unknown): number | null {
+  const n = Number(v);
+  return Number.isInteger(n) && n > 0 ? n : null;
 }
 
 export function parseLimits(raw: unknown): AgentLimits {
   const obj = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-  const n = Number(obj.maxRunsPerDay);
-  return { maxRunsPerDay: Number.isInteger(n) && n > 0 ? n : null };
+  return {
+    maxRunsPerDay: posInt(obj.maxRunsPerDay),
+    maxTeamRunsPerDay: posInt(obj.maxTeamRunsPerDay) ?? DEFAULT_TEAM_RUNS_PER_DAY,
+  };
 }
 
 export interface AgentDTO {
@@ -35,6 +47,8 @@ export interface AgentDTO {
   color: string;
   limits: AgentLimits;
   isActive: boolean;
+  /** Pode ser chamado com @ nos chats da equipe. */
+  teamChat: boolean;
   updatedAt: string;
 }
 
@@ -57,6 +71,7 @@ async function selectAgents(ownerId: string, id?: string): Promise<AgentDTO[]> {
     model: r.agent.model,
     limits: parseLimits(r.agent.limits),
     isActive: r.agent.isActive,
+    teamChat: r.agent.teamChat,
     updatedAt: r.agent.updatedAt.toISOString(),
   }));
 }
@@ -80,7 +95,9 @@ export interface AgentInput {
   providerId: string;
   model: string;
   maxRunsPerDay: string;
+  maxTeamRunsPerDay: string;
   isActive: boolean;
+  teamChat: boolean;
   avatarSeed: string;
   color: string;
 }
@@ -124,6 +141,16 @@ async function validate(ownerId: string, input: AgentInput): Promise<Validated> 
     maxRunsPerDay = n;
   }
 
+  const rawTeam = input.maxTeamRunsPerDay.trim();
+  let maxTeamRunsPerDay = DEFAULT_TEAM_RUNS_PER_DAY;
+  if (rawTeam) {
+    const n = Number(rawTeam);
+    if (!Number.isInteger(n) || n < 1 || n > 10_000) {
+      return { ok: false, error: "Chamadas da equipe por dia: número inteiro de 1 a 10000, ou vazio." };
+    }
+    maxTeamRunsPerDay = n;
+  }
+
   return {
     ok: true,
     values: {
@@ -132,10 +159,11 @@ async function validate(ownerId: string, input: AgentInput): Promise<Validated> 
       personality: personality || null,
       providerId,
       model,
-      limits: { maxRunsPerDay } satisfies AgentLimits,
+      limits: { maxRunsPerDay, maxTeamRunsPerDay } satisfies AgentLimits,
       avatarSeed: input.avatarSeed || randomSeed(),
       color: input.color || randomColorKey(),
       isActive: input.isActive,
+      teamChat: input.teamChat,
     },
   };
 }

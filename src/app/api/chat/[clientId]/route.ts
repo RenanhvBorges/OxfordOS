@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/session";
 import { canAccessClient } from "@/lib/scope";
 import { listMessages, markChatRead } from "@/lib/chat-service";
+import { listTypingAgents } from "@/lib/agents/team-chat-service";
 
 export const dynamic = "force-dynamic";
 
@@ -25,5 +26,7 @@ export async function GET(
   if (req.nextUrl.searchParams.get("visto") === "1") {
     await markChatRead(user.id, clientId);
   }
-  return NextResponse.json({ messages }, { headers: { "Cache-Control": "no-store" } });
+  // Agentes respondendo agora neste chat (indicador "digitando…").
+  const typing = await listTypingAgents(clientId);
+  return NextResponse.json({ messages, typing }, { headers: { "Cache-Control": "no-store" } });
 }

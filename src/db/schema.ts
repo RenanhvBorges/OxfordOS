@@ -952,6 +952,8 @@ export const aiAgents = pgTable(
     // Nulos em agentes antigos: o app deriva os dois a partir do id.
     avatarSeed: text("avatar_seed"),
     color: text("color"),
+    // Pode ser chamado com @ nos chats da equipe dos clientes em que o dono participa.
+    teamChat: boolean("team_chat").notNull().default(true),
     isActive: boolean("is_active").notNull().default(true),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
@@ -959,6 +961,7 @@ export const aiAgents = pgTable(
   (t) => [index("ai_agents_owner_idx").on(t.ownerId)],
 );
 
+// "chat" = chat privado do PM ou chamada @agente no chat da equipe (esta tem `clientId`).
 export const AGENT_RUN_ORIGIN = ["teste", "tarefa", "chat", "agendada"] as const;
 export type AgentRunOrigin = (typeof AGENT_RUN_ORIGIN)[number];
 export const AGENT_RUN_STATUS = ["executando", "concluida", "erro"] as const;
@@ -1018,6 +1021,8 @@ export const agentRuns = pgTable(
     }),
     // Agendamento que originou a execução (origem "agendada").
     scheduleId: uuid("schedule_id").references(() => agentSchedules.id, { onDelete: "set null" }),
+    // Chat do cliente onde o agente foi chamado (alimenta o indicador "digitando…").
+    clientId: uuid("client_id").references(() => clients.id, { onDelete: "set null" }),
     origin: text("origin").notNull(),
     status: text("status").notNull().default("executando"),
     // Snapshot do provedor/modelo usados (o agente pode mudar depois).
@@ -1032,6 +1037,23 @@ export const agentRuns = pgTable(
     finishedAt: timestamp("finished_at"),
   },
   (t) => [index("agent_runs_agent_idx").on(t.agentId, t.startedAt)],
+);
+
+// Chat privado do PM com cada um dos seus agentes (a aba "Testar" é um sandbox à parte).
+// Uma conversa por agente; só o dono vê. author: "usuario" | "agente".
+export const agentChatMessages = pgTable(
+  "agent_chat_messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    agentId: uuid("agent_id")
+      .notNull()
+      .references(() => aiAgents.id, { onDelete: "cascade" }),
+    author: text("author").notNull(),
+    body: text("body").notNull(),
+    runId: uuid("run_id").references(() => agentRuns.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("agent_chat_messages_agent_idx").on(t.agentId, t.createdAt)],
 );
 
 // Conversa da aba "Testar" (sem ferramentas). author: "usuario" | "agente".

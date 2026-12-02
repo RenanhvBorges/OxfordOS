@@ -36,6 +36,7 @@ export function AgentForm({
   const [instructions, setInstructions] = useState(agent?.instructions ?? "");
   const [personality, setPersonality] = useState(agent?.personality ?? "");
   const [isActive, setIsActive] = useState(agent?.isActive ?? true);
+  const [teamChat, setTeamChat] = useState(agent?.teamChat ?? true);
   const [seed, setSeed] = useState(agent?.seed ?? initialAppearance?.seed ?? "novo");
   const [color, setColor] = useState(agent?.color ?? initialAppearance?.color ?? "azul");
   const [providerId, setProviderId] = useState(agent?.providerId ?? providers[0]?.id ?? "");
@@ -80,7 +81,9 @@ export function AgentForm({
       providerId,
       model,
       maxRunsPerDay: String(data.get("maxRunsPerDay") ?? ""),
+      maxTeamRunsPerDay: String(data.get("maxTeamRunsPerDay") ?? ""),
       isActive,
+      teamChat,
       avatarSeed: seed,
       color,
     };
@@ -254,8 +257,35 @@ export function AgentForm({
               defaultValue={agent?.limits.maxRunsPerDay ?? ""}
               placeholder="Sem limite"
             />
+            <p className="mt-1 text-xs text-ink-500">Suas execuções: teste, chat privado e agendamentos.</p>
           </div>
         </div>
+        <div className="max-w-xs">
+          <Label htmlFor="maxTeamRunsPerDay">Chamadas da equipe/dia</Label>
+          <Input
+            id="maxTeamRunsPerDay"
+            name="maxTeamRunsPerDay"
+            type="number"
+            min={1}
+            max={10000}
+            defaultValue={agent?.limits.maxTeamRunsPerDay ?? ""}
+            placeholder="30 (padrão)"
+          />
+          <p className="mt-1 text-xs text-ink-500">
+            Cota à parte para colegas que chamam este agente nos chats da equipe: não consome a sua.
+          </p>
+        </div>
+        <label className="flex items-start gap-2 text-sm text-ink-700">
+          <input type="checkbox" className="mt-0.5" checked={teamChat} onChange={(e) => setTeamChat(e.target.checked)} />
+          <span>
+            Disponível nos chats da equipe
+            <span className="block text-xs text-ink-500">
+              Qualquer colaborador do chat de um cliente em que você participa pode chamar este agente com @.
+              Quem não é você só recebe análise e resposta, e o uso conta na sua chave de IA (cota própria abaixo).
+              Atenção: as instruções do agente podem ser reveladas a quem o chamar.
+            </span>
+          </span>
+        </label>
         <p className="text-xs text-ink-500">
           Ações nas plataformas de anúncio e suas travas entram numa próxima etapa. Por enquanto o
           agente só conversa (aba Testar).
