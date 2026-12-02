@@ -288,6 +288,16 @@ no PRD §12; plano em `docs/PLANO-AGENTES.md`.
 - **Markdown seguro:** as respostas dos agentes (teste, log, chat do cliente) são
   renderizadas com formatação (listas, tabelas, código). Imagens, HTML cru e links
   `javascript:` são bloqueados; links abrem em nova aba sem referenciador.
+- **Chat privado do PM** (`/agentes/chat`, aba *Conversar*): conversa 1 a 1 com cada um
+  dos seus agentes, com seletor de agente e histórico por agente. Só você vê. A aba
+  *Testar* continua sendo um sandbox sem ferramentas.
+- **@agente no chat da equipe:** no chat de um cliente, o dropdown *Chamar agente* lista
+  os agentes ativos dos donos que têm acesso àquele cliente (os seus em *Meus agentes*,
+  os de colegas em *Agentes de Fulano*). A mensagem aparece na hora, o agente responde em
+  segundo plano (indicador *digitando…*) e a resposta entra no chat com o selo do agente.
+  Quem não é o dono só recebe análise e resposta; o uso conta na chave de IA do dono e no
+  limite diário do agente, e cada pessoa pode chamar agentes até 20 vezes por hora. O dono
+  pode desligar *Disponível nos chats da equipe* em cada agente. O log mostra quem chamou.
 - **Modelos de agente prontos** (analista de campanhas, redator de relatórios, revisor
   de copy), prévia das próximas execuções ao agendar, copiar resposta no teste e filtro
   por status no log.

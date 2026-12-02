@@ -5,7 +5,11 @@ import { listMessages, markChatRead } from "@/lib/chat-service";
 import { db } from "@/db";
 import { clients } from "@/db/schema";
 import { eq } from "drizzle-orm";
+import { listCallableAgents, listTypingAgents } from "@/lib/agents/team-chat-service";
 import { ChatPanel } from "./chat-panel";
+
+// O @agente responde em segundo plano (after) e pode levar dezenas de segundos.
+export const maxDuration = 120;
 
 export default async function ChatClientPage({
   params,
@@ -25,7 +29,11 @@ export default async function ChatClientPage({
     .limit(1);
   if (!client) notFound();
 
-  const messages = await listMessages(clientId);
+  const [messages, callableAgents, typing] = await Promise.all([
+    listMessages(clientId),
+    client.isActive ? listCallableAgents(user, clientId) : Promise.resolve([]),
+    listTypingAgents(clientId),
+  ]);
   await markChatRead(user.id, clientId);
 
   return (
@@ -35,6 +43,8 @@ export default async function ChatClientPage({
       clientName={client.name}
       readOnly={!client.isActive}
       initialMessages={messages}
+      callableAgents={callableAgents}
+      initialTyping={typing}
       currentUserId={user.id}
       isAdmin={user.isAdmin}
     />

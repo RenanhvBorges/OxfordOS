@@ -7,6 +7,7 @@ import { Markdown } from "@/components/markdown";
 import { Button } from "@/components/ui";
 import { colorByKey } from "@/lib/agents/appearance";
 import type { ChatMessageDTO } from "@/lib/chat-service";
+import type { CallableAgent } from "@/lib/agents/team-chat-service";
 import { TZ } from "@/lib/dates";
 import { deleteChatMessageAction, sendChatMessageAction } from "../actions";
 
@@ -68,6 +69,13 @@ function initials(name: string) {
     .toUpperCase();
 }
 
+interface TypingAgent {
+  id: string;
+  name: string;
+  seed: string;
+  color: string;
+}
+
 /** Junta o que veio do servidor com mensagens enviadas agora que o servidor ainda não devolveu. */
 function merge(server: ChatMessageDTO[], local: ChatMessageDTO[]): ChatMessageDTO[] {
   const ids = new Set(server.map((m) => m.id));
@@ -76,11 +84,24 @@ function merge(server: ChatMessageDTO[], local: ChatMessageDTO[]): ChatMessageDT
   return [...server, ...extra];
 }
 
+/** Agrupa o dropdown: primeiro os agentes da própria pessoa, depois os de cada colega. */
+function agentGroups(agents: CallableAgent[]): { label: string; agents: CallableAgent[] }[] {
+  const groups = new Map<string, { label: string; agents: CallableAgent[] }>();
+  for (const a of agents) {
+    const key = a.isOwn ? "own" : a.ownerId;
+    if (!groups.has(key)) groups.set(key, { label: a.isOwn ? "Meus agentes" : `Agentes de ${a.ownerName}`, agents: [] });
+    groups.get(key)!.agents.push(a);
+  }
+  return [...groups.entries()].sort(([a], [b]) => (a === "own" ? -1 : b === "own" ? 1 : 0)).map(([, g]) => g);
+}
+
 export function ChatPanel({
   clientId,
   clientName,
   readOnly,
   initialMessages,
+  callableAgents,
+  initialTyping,
   currentUserId,
   isAdmin,
 }: {
@@ -88,10 +109,16 @@ export function ChatPanel({
   clientName: string;
   readOnly: boolean;
   initialMessages: ChatMessageDTO[];
+  /** Agentes que esta pessoa pode chamar neste chat (dropdown "Chamar agente"). */
+  callableAgents: CallableAgent[];
+  initialTyping: TypingAgent[];
   currentUserId: string;
   isAdmin: boolean;
 }) {
   const [messages, setMessages] = useState(initialMessages);
+  const [typing, setTyping] = useState(initialTyping);
+  const [agentId, setAgentId] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [sending, startSending] = useTransition();
@@ -109,7 +136,7 @@ export function ChatPanel({
   useLayoutEffect(() => {
     const el = listRef.current;
     if (el && stickRef.current) el.scrollTop = el.scrollHeight;
-  }, [messages]);
+  }, [messages, typing.length]);
 
   const onScroll = () => {
     const el = listRef.current;
@@ -121,8 +148,9 @@ export function ChatPanel({
     try {
       const res = await fetch(`/api/chat/${clientId}?visto=1`, { cache: "no-store" });
       if (!res.ok) return;
-      const data = (await res.json()) as { messages: ChatMessageDTO[] };
+      const data = (await res.json()) as { messages: ChatMessageDTO[]; typing?: TypingAgent[] };
       setMessages(merge(data.messages, messagesRef.current));
+      setTyping(data.typing ?? []);
     } catch {
       /* sem rede: tenta no próximo ciclo */
     }
@@ -142,13 +170,17 @@ export function ChatPanel({
     const body = draft.trim();
     if (!body || sending) return;
     setError(null);
+    setNotice(null);
     startSending(async () => {
-      const res = await sendChatMessageAction(clientId, body);
+      const res = await sendChatMessageAction(clientId, body, agentId || undefined);
       if (!res.ok) {
         setError(res.error);
         return;
       }
       setDraft("");
+      // Cada chamada de agente é deliberada: o seletor volta para "ninguém" depois de enviar.
+      if (agentId) setAgentId("");
+      if (res.warning) setNotice(res.warning);
       stickRef.current = true;
       setMessages((prev) => (prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]));
     });
@@ -251,6 +283,25 @@ export function ChatPanel({
             </div>
           );
         })}
+        {typing.map((t) => (
+          <div key={t.id} className="mt-2 flex items-center gap-3 px-2 py-0.5" aria-live="polite">
+            <AgentAvatar seed={t.seed} color={t.color} size={32} name={t.name} />
+            <div className="flex items-center gap-2 text-xs text-ink-500">
+              <span className="font-medium text-ink-700">{t.name}</span>
+              <AgentTag color={t.color} />
+              <span>está digitando</span>
+              <span className="flex items-center gap-0.5" aria-hidden="true">
+                {[0, 1, 2].map((i) => (
+                  <span
+                    key={i}
+                    className="h-1 w-1 animate-bounce rounded-full bg-ink-400"
+                    style={{ animationDelay: `${i * 150}ms` }}
+                  />
+                ))}
+              </span>
+            </div>
+          </div>
+        ))}
       </div>
 
       <footer className="border-t border-ink-100 p-3">
@@ -259,6 +310,38 @@ export function ChatPanel({
         ) : (
           <>
             {error && <p className="mb-2 px-1 text-sm text-danger">{error}</p>}
+            {notice && <p className="mb-2 px-1 text-sm text-warning">{notice}</p>}
+            {callableAgents.length > 0 && (
+              <div className="mb-2 flex flex-wrap items-center gap-2 px-1 text-sm">
+                <label htmlFor="chat-agent" className="text-ink-600">
+                  Chamar agente
+                </label>
+                <select
+                  id="chat-agent"
+                  value={agentId}
+                  onChange={(e) => setAgentId(e.target.value)}
+                  className="h-8 max-w-[16rem] rounded-lg border border-ink-200 bg-white px-2 text-sm text-ink-800"
+                >
+                  <option value="">— ninguém —</option>
+                  {agentGroups(callableAgents).map((g) => (
+                    <optgroup key={g.label} label={g.label}>
+                      {g.agents.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+                {agentId && (
+                  <span className="text-xs text-ink-500">
+                    {callableAgents.find((a) => a.id === agentId)?.isOwn
+                      ? "A resposta aparece aqui para toda a equipe."
+                      : "Você não é o dono deste agente: ele só analisa e responde."}
+                  </span>
+                )}
+              </div>
+            )}
             <div className="flex items-end gap-2">
               <textarea
                 value={draft}

@@ -89,5 +89,14 @@ Ferramentas, tarefas, chats, ações nas plataformas.
   `color`), `chat_messages.agent_id` para o selo "Agente", markdown seguro
   (`react-markdown`, sem imagens/HTML), cards com estatísticas, prévia de execuções,
   modelos de agente prontos.
+- **Etapa 1 (chat privado + @agente):** migração 0020 (`agent_chat_messages`,
+  `ai_agents.team_chat`, `agent_runs.client_id`). `/agentes/chat`; dropdown de agente no chat
+  da equipe; `after()` para responder em segundo plano; indicador digitando.
+- **Etapa 2 (a fazer):** documentos por cliente com versões, memória por agente, diretrizes
+  (rascunho dos agentes, publicação só pelo PM), vínculo agente × cliente, seleção de
+  ferramentas e o laço de ferramentas nos dois provedores (limite de passos e de tempo).
+- **Etapa 3 (a fazer):** ferramentas de leitura de campanhas.
+- **Etapa 4 (a fazer):** ações de escrita com log imutável + desfazer; agente supervisor;
+  frequência com vários dias da semana no agendador.
 - **Backlog visual:** chips de tom de voz, regenerar resposta no teste, calendário de execuções.
 - **Próximo:** catálogo de ferramentas (leitura primeiro, depois escrita com log imutável).

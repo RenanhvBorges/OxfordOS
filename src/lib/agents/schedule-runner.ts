@@ -4,19 +4,18 @@ import {
   agentRuns,
   agentSchedules,
   aiAgents,
-  chatMessages,
   clients,
 } from "@/db/schema";
 import { and, asc, eq, lte, sql } from "drizzle-orm";
 import { notifyUsers } from "@/lib/notification-service";
 import { canAccessClient } from "@/lib/scope";
 import { can, loadUserById, type CurrentUser } from "@/lib/session";
-import { MAX_CHAT_BODY } from "@/lib/chat-service";
 import { agentsEnabled } from "./access";
 import { nextCronRun } from "./cron";
 import { stripMarkdown } from "./schedule-format";
 import { resolveProviderKey } from "./provider-service";
 import { buildSystem, executeRun, limitMessage, startRun } from "./run-service";
+import { insertAgentChatMessage } from "./team-chat-service";
 
 /**
  * Executor dos agendamentos. Fica isolado do resto do sistema: uma falha aqui
@@ -150,16 +149,7 @@ async function postToClientChat(
     .where(eq(clients.id, clientId))
     .limit(1);
   if (!client?.isActive) return;
-  const suffix = "\n\n… (resposta completa no log do agente)";
-  const body = text.length > MAX_CHAT_BODY ? text.slice(0, MAX_CHAT_BODY - suffix.length) + suffix : text;
-  await db.insert(chatMessages).values({
-    clientId,
-    userId: null,
-    authorName: agent.name,
-    // Só o executor define agent_id: é o que ativa o selo "Agente" no chat.
-    agentId: agent.id,
-    body,
-  });
+  await insertAgentChatMessage(clientId, agent, text);
 }
 
 /**

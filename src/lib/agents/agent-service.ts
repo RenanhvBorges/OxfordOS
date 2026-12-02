@@ -35,6 +35,8 @@ export interface AgentDTO {
   color: string;
   limits: AgentLimits;
   isActive: boolean;
+  /** Pode ser chamado com @ nos chats da equipe. */
+  teamChat: boolean;
   updatedAt: string;
 }
 
@@ -57,6 +59,7 @@ async function selectAgents(ownerId: string, id?: string): Promise<AgentDTO[]> {
     model: r.agent.model,
     limits: parseLimits(r.agent.limits),
     isActive: r.agent.isActive,
+    teamChat: r.agent.teamChat,
     updatedAt: r.agent.updatedAt.toISOString(),
   }));
 }
@@ -81,6 +84,7 @@ export interface AgentInput {
   model: string;
   maxRunsPerDay: string;
   isActive: boolean;
+  teamChat: boolean;
   avatarSeed: string;
   color: string;
 }
@@ -136,6 +140,7 @@ async function validate(ownerId: string, input: AgentInput): Promise<Validated> 
       avatarSeed: input.avatarSeed || randomSeed(),
       color: input.color || randomColorKey(),
       isActive: input.isActive,
+      teamChat: input.teamChat,
     },
   };
 }
