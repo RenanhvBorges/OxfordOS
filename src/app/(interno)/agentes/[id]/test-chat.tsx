@@ -7,7 +7,7 @@ import { Markdown } from "@/components/markdown";
 import { Button, Card } from "@/components/ui";
 import { colorByKey } from "@/lib/agents/appearance";
 import { MAX_TEST_MESSAGE } from "@/lib/agents/meta";
-import type { TestMessageDTO } from "@/lib/agents/run-service";
+import type { ConvoMessageDTO } from "@/lib/agents/conversation-service";
 import { clearTestAction, sendTestMessageAction } from "./actions";
 
 export function TestChat({
@@ -21,7 +21,7 @@ export function TestChat({
   agentName: string;
   seed: string;
   color: string;
-  messages: TestMessageDTO[];
+  messages: ConvoMessageDTO[];
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -130,7 +130,7 @@ function UserBubble({ text }: { text: string }) {
   );
 }
 
-function AgentBubble({ m, seed, color, name }: { m: TestMessageDTO; seed: string; color: string; name: string }) {
+function AgentBubble({ m, seed, color, name }: { m: ConvoMessageDTO; seed: string; color: string; name: string }) {
   const [copied, setCopied] = useState(false);
   async function copy() {
     try {

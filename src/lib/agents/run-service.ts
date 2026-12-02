@@ -1,66 +1,20 @@
 import "server-only";
 import { db } from "@/db";
-import { agentRuns, agentSchedules, agentTestMessages, aiAgents, type AgentRunStatus } from "@/db/schema";
-import { and, asc, desc, eq, gte, sql } from "drizzle-orm";
+import { agentRuns, agentSchedules, aiAgents, users, type AgentRunStatus } from "@/db/schema";
+import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { getProvider, ProviderError, type ChatTurn } from "./providers";
-import { resolveProviderKey } from "./provider-service";
 import { parseLimits } from "./agent-service";
-import { MAX_TEST_MESSAGE } from "./meta";
 
 /**
- * Execuções do agente (fase 1: só a conversa de teste, sem ferramentas).
- * Toda execução vira uma linha em `agent_runs` — sucesso ou erro — e um erro
- * do provedor nunca derruba a página: volta como mensagem legível.
+ * Núcleo das execuções do agente: reserva (limite diário atômico), chamada ao
+ * provedor e fechamento. Toda execução vira uma linha em `agent_runs` — sucesso
+ * ou erro — e um erro do provedor nunca derruba a página: volta como mensagem
+ * legível. As conversas (teste, chat privado, chat da equipe) ficam em
+ * conversation-service.ts e team-chat-service.ts.
  */
 
-/** Quantas mensagens anteriores da conversa de teste vão como contexto. */
-const HISTORY_WINDOW = 20;
 /** Execução "executando" há mais tempo que isso foi interrompida (ex: timeout). */
 const STALE_MS = 10 * 60 * 1000;
-
-export interface TestMessageDTO {
-  id: string;
-  author: "usuario" | "agente";
-  body: string;
-  createdAt: string;
-  /** Dados da execução que gerou a resposta (só em mensagens do agente). */
-  model: string | null;
-  tokensIn: number | null;
-  tokensOut: number | null;
-  durationMs: number | null;
-}
-
-export async function listTestMessages(ownerId: string, agentId: string): Promise<TestMessageDTO[]> {
-  const rows = await db
-    .select({ m: agentTestMessages, run: agentRuns })
-    .from(agentTestMessages)
-    .innerJoin(aiAgents, eq(aiAgents.id, agentTestMessages.agentId))
-    .leftJoin(agentRuns, eq(agentRuns.id, agentTestMessages.runId))
-    .where(and(eq(agentTestMessages.agentId, agentId), eq(aiAgents.ownerId, ownerId)))
-    .orderBy(asc(agentTestMessages.createdAt));
-  return rows.map(({ m, run }) => ({
-    id: m.id,
-    author: m.author === "agente" ? "agente" : "usuario",
-    body: m.body,
-    createdAt: m.createdAt.toISOString(),
-    model: run?.model ?? null,
-    tokensIn: run?.tokensIn ?? null,
-    tokensOut: run?.tokensOut ?? null,
-    durationMs: run?.finishedAt ? run.finishedAt.getTime() - run.startedAt.getTime() : null,
-  }));
-}
-
-export async function clearTestMessages(ownerId: string, agentId: string): Promise<boolean> {
-  const [agent] = await db
-    .select({ id: aiAgents.id })
-    .from(aiAgents)
-    .where(and(eq(aiAgents.id, agentId), eq(aiAgents.ownerId, ownerId)))
-    .limit(1);
-  if (!agent) return false;
-  // O log de execuções (agent_runs) é preservado; só a conversa é limpa.
-  await db.delete(agentTestMessages).where(eq(agentTestMessages.agentId, agentId));
-  return true;
-}
 
 export type AgentRow = typeof aiAgents.$inferSelect;
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -84,9 +38,11 @@ export function buildSystem(agent: AgentRow, context: string): string {
 export async function startRun(args: {
   agent: AgentRow;
   provider: string;
-  origin: "teste" | "agendada";
+  origin: "teste" | "agendada" | "chat";
   triggeredBy: string | null;
   scheduleId?: string | null;
+  /** Chat da equipe onde o agente foi chamado (para o indicador "digitando…"). */
+  clientId?: string | null;
   input: string;
   inTx?: (tx: Tx) => Promise<void>;
 }): Promise<{ id: string } | null> {
@@ -108,6 +64,7 @@ export async function startRun(args: {
         agentId: args.agent.id,
         triggeredBy: args.triggeredBy,
         scheduleId: args.scheduleId ?? null,
+        clientId: args.clientId ?? null,
         origin: args.origin,
         provider: args.provider,
         model: args.agent.model,
@@ -160,75 +117,12 @@ export async function executeRun(args: {
   }
 }
 
-export async function runTestMessage(
-  ownerId: string,
-  agentId: string,
-  rawMessage: string,
-): Promise<{ ok: true } | { ok: false; error: string }> {
-  const message = rawMessage.trim();
-  if (!message) return { ok: false, error: "Escreva a mensagem." };
-  if (message.length > MAX_TEST_MESSAGE) {
-    return { ok: false, error: `A mensagem pode ter até ${MAX_TEST_MESSAGE} caracteres.` };
-  }
-
-  const [agent] = await db
-    .select()
-    .from(aiAgents)
-    .where(and(eq(aiAgents.id, agentId), eq(aiAgents.ownerId, ownerId)))
-    .limit(1);
-  if (!agent) return { ok: false, error: "Agente não encontrado." };
-  if (!agent.isActive) return { ok: false, error: "O agente está pausado. Ative-o para testar." };
-  if (!agent.providerId) return { ok: false, error: "Escolha uma chave de IA para o agente." };
-
-  const key = await resolveProviderKey(ownerId, agent.providerId);
-  if (!key) return { ok: false, error: "A chave de IA do agente não foi encontrada ou está ilegível." };
-
-  // Histórico antes de gravar a mensagem nova.
-  const previous = await db
-    .select()
-    .from(agentTestMessages)
-    .where(eq(agentTestMessages.agentId, agentId))
-    .orderBy(desc(agentTestMessages.createdAt))
-    .limit(HISTORY_WINDOW);
-  const history: ChatTurn[] = previous.reverse().map((m) => ({
-    role: m.author === "agente" ? "assistant" : "user",
-    content: m.body,
-  }));
-  // A conversa precisa começar pelo usuário.
-  while (history.length && history[0].role !== "user") history.shift();
-
-  const run = await startRun({
-    agent,
-    provider: key.provider,
-    origin: "teste",
-    triggeredBy: ownerId,
-    input: message,
-    // A mensagem nunca fica gravada sem a execução correspondente.
-    inTx: async (tx) => {
-      await tx.insert(agentTestMessages).values({ agentId, author: "usuario", body: message });
-    },
-  });
-  if (!run) return { ok: false, error: limitMessage(agent) };
-
-  const res = await executeRun({
-    runId: run.id,
-    agent,
-    key,
-    system: buildSystem(
-      agent,
-      "Nesta conversa de teste você não tem acesso a ferramentas nem a dados das plataformas.",
-    ),
-    messages: [...history, { role: "user", content: message }],
-  });
-  if (!res.ok) return res;
-  await db.insert(agentTestMessages).values({ agentId, author: "agente", body: res.text, runId: run.id });
-  return { ok: true };
-}
-
 export interface RunDTO {
   id: string;
   origin: string;
   scheduleName: string | null;
+  /** Quem acionou (chat da equipe pode ser um colega do dono); null = agendador/sistema. */
+  triggeredByName: string | null;
   status: AgentRunStatus | "interrompida";
   provider: string | null;
   model: string | null;
@@ -244,20 +138,22 @@ export interface RunDTO {
 
 export async function listRuns(ownerId: string, agentId: string, limit = 50): Promise<RunDTO[]> {
   const rows = await db
-    .select({ r: agentRuns, scheduleName: agentSchedules.name })
+    .select({ r: agentRuns, scheduleName: agentSchedules.name, triggeredByName: users.name })
     .from(agentRuns)
     .innerJoin(aiAgents, eq(aiAgents.id, agentRuns.agentId))
     .leftJoin(agentSchedules, eq(agentSchedules.id, agentRuns.scheduleId))
+    .leftJoin(users, eq(users.id, agentRuns.triggeredBy))
     .where(and(eq(agentRuns.agentId, agentId), eq(aiAgents.ownerId, ownerId)))
     .orderBy(desc(agentRuns.startedAt))
     .limit(limit);
   const now = Date.now();
-  return rows.map(({ r, scheduleName }) => {
+  return rows.map(({ r, scheduleName, triggeredByName }) => {
     const stale = r.status === "executando" && now - r.startedAt.getTime() > STALE_MS;
     return {
       id: r.id,
       origin: r.origin,
       scheduleName,
+      triggeredByName,
       status: stale ? "interrompida" : (r.status as AgentRunStatus),
       provider: r.provider,
       model: r.model,

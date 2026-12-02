@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { agentsUserOrError } from "@/lib/agents/access";
-import { clearTestMessages, runTestMessage } from "@/lib/agents/run-service";
+import { clearTestMessages, runTestMessage } from "@/lib/agents/conversation-service";
 import {
   createSchedule,
   deleteSchedule,
