@@ -52,7 +52,6 @@ export const TOOL_CATALOG: ToolCatalogEntry[] = [
     description: "Métricas por campanha e por dia (Meta e Google Ads).",
     group: "campanhas",
     writes: false,
-    comingSoon: true,
   },
   {
     key: "agentes_supervisionar",
@@ -68,7 +67,6 @@ export const TOOL_CATALOG: ToolCatalogEntry[] = [
     description: "Pausar, ajustar orçamento etc., com log imutável e desfazer.",
     group: "acoes",
     writes: true,
-    comingSoon: true,
   },
 ];
 

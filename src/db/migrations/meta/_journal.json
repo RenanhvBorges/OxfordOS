@@ -162,6 +162,13 @@
       "when": 1796262976037,
       "tag": "0022_tarefas_agentes",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796264006089,
+      "tag": "0023_acoes_agentes",
+      "breakpoints": true
     }
   ]
 }

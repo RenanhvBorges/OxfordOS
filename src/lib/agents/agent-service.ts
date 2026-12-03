@@ -4,6 +4,7 @@ import { agentClients, agentRuns, clients, agentSchedules, aiAgents, aiProviders
 import { and, desc, eq, gte, inArray, isNotNull, min, sql } from "drizzle-orm";
 import { MAX_INSTRUCTIONS } from "./meta";
 import { isSelectableTool } from "./tools/catalog";
+import { ACTION_LIMIT_BOUNDS, DEFAULT_ACTION_LIMITS, isActionKey, type ActionLimits } from "./actions/catalog";
 import type { CurrentUser } from "@/lib/session";
 import { visibleClientIdsFor } from "@/lib/scope";
 import { isColorKey, isValidSeed, randomColorKey, randomSeed, resolveAppearance } from "./appearance";
@@ -21,6 +22,25 @@ export interface AgentLimits {
   maxRunsPerDay: number | null;
   /** Chamadas de colegas nos chats da equipe por dia. Cota à parte: não consome a do dono. */
   maxTeamRunsPerDay: number;
+  /** Travas das ações nas plataformas (simulação, limites por execução/dia, variação de orçamento). */
+  actions: ActionLimits;
+}
+
+function boundedInt(v: unknown, b: { min: number; max: number }, fallback: number): number {
+  const n = Number(v);
+  return Number.isInteger(n) && n >= b.min && n <= b.max ? n : fallback;
+}
+
+function parseActionLimits(raw: unknown): ActionLimits {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const d = DEFAULT_ACTION_LIMITS;
+  return {
+    // Só desliga a simulação se estiver explicitamente false.
+    simulate: o.simulate !== false,
+    maxActionsPerRun: boundedInt(o.maxActionsPerRun, ACTION_LIMIT_BOUNDS.maxActionsPerRun, d.maxActionsPerRun),
+    maxActionsPerDay: boundedInt(o.maxActionsPerDay, ACTION_LIMIT_BOUNDS.maxActionsPerDay, d.maxActionsPerDay),
+    maxBudgetChangePct: boundedInt(o.maxBudgetChangePct, ACTION_LIMIT_BOUNDS.maxBudgetChangePct, d.maxBudgetChangePct),
+  };
 }
 
 function posInt(v: unknown): number | null {
@@ -33,6 +53,7 @@ export function parseLimits(raw: unknown): AgentLimits {
   return {
     maxRunsPerDay: posInt(obj.maxRunsPerDay),
     maxTeamRunsPerDay: posInt(obj.maxTeamRunsPerDay) ?? DEFAULT_TEAM_RUNS_PER_DAY,
+    actions: parseActionLimits(obj.actions),
   };
 }
 
@@ -54,6 +75,8 @@ export interface AgentDTO {
   teamChat: boolean;
   /** Chaves do catálogo de ferramentas habilitadas. */
   tools: string[];
+  /** Ações de escrita habilitadas (pausar, ativar, orcamento). */
+  allowedActions: string[];
   /** Clientes vinculados (o agente só atua neles). */
   clientIds: string[];
   updatedAt: string;
@@ -86,6 +109,7 @@ async function selectAgents(ownerId: string, id?: string): Promise<AgentDTO[]> {
     isActive: r.agent.isActive,
     teamChat: r.agent.teamChat,
     tools: r.agent.tools ?? [],
+    allowedActions: r.agent.allowedActions ?? [],
     clientIds: links.filter((l) => l.agentId === r.agent.id).map((l) => l.clientId),
     updatedAt: r.agent.updatedAt.toISOString(),
   }));
@@ -117,6 +141,11 @@ export interface AgentInput {
   color: string;
   tools: string[];
   clientIds: string[];
+  allowedActions: string[];
+  simulate: boolean;
+  maxActionsPerRun: string;
+  maxActionsPerDay: string;
+  maxBudgetChangePct: string;
 }
 
 type Validated =
@@ -173,6 +202,21 @@ async function validate(owner: CurrentUser, input: AgentInput, currentClientIds:
   if (tools.length > 20 || tools.some((k) => typeof k !== "string" || !isSelectableTool(k))) {
     return { ok: false, error: "Ferramenta inválida." };
   }
+  const allowedActions = [...new Set(input.allowedActions)];
+  if (allowedActions.some((k) => !isActionKey(k))) return { ok: false, error: "Ação inválida." };
+  const actions: ActionLimits = { ...DEFAULT_ACTION_LIMITS, simulate: input.simulate !== false };
+  for (const [field, label] of [
+    ["maxActionsPerRun", "Ações por execução"],
+    ["maxActionsPerDay", "Ações por dia"],
+    ["maxBudgetChangePct", "Variação máxima do orçamento (%)"],
+  ] as const) {
+    const raw = input[field].trim();
+    if (!raw) continue;
+    const b = ACTION_LIMIT_BOUNDS[field];
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < b.min || n > b.max) return { ok: false, error: `${label}: inteiro de ${b.min} a ${b.max}.` };
+    actions[field] = n;
+  }
   const clientIds = [...new Set(input.clientIds)];
   if (clientIds.length > 200 || clientIds.some((c) => typeof c !== "string")) {
     return { ok: false, error: "Clientes inválidos." };
@@ -196,7 +240,8 @@ async function validate(owner: CurrentUser, input: AgentInput, currentClientIds:
       personality: personality || null,
       providerId,
       model,
-      limits: { maxRunsPerDay, maxTeamRunsPerDay } satisfies AgentLimits,
+      allowedActions,
+      limits: { maxRunsPerDay, maxTeamRunsPerDay, actions } satisfies AgentLimits,
       avatarSeed: input.avatarSeed || randomSeed(),
       color: input.color || randomColorKey(),
       isActive: input.isActive,

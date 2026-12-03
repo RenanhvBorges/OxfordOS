@@ -109,11 +109,18 @@ export async function executeSchedule(
     system: buildSystem(
       agent,
       `Esta é a execução agendada "${schedule.name}", sem ninguém acompanhando em tempo real. ` +
-        "Você não tem acesso a dados das plataformas de anúncio; só às ferramentas listadas, se houver. " +
+        "Use apenas as ferramentas listadas (dados de campanhas e ações só existem se constarem entre elas). " +
         "Entregue o resultado final completo.",
     ),
     messages: [{ role: "user", content: schedule.prompt }],
-    tooling: await buildToolset({ agent, runId: run.id, callerIsOwner: true, activeClientId: null }).catch((e) => {
+    tooling: await buildToolset({
+      agent,
+      runId: run.id,
+      callerIsOwner: true,
+      activeClientId: null,
+      allowActions: schedule.allowActions,
+      triggeredBy: { userId: null, name: `Agendamento "${schedule.name}"`, origin: "agendada" },
+    }).catch((e) => {
       console.error("[agentes] ferramentas indisponíveis", e);
       return null;
     }),

@@ -240,6 +240,7 @@ function ScheduleForm({
       enabled: data.get("enabled") === "on",
       notifyOwner: data.get("notifyOwner") === "on",
       chatClientId: String(data.get("chatClientId") ?? ""),
+      allowActions: data.get("allowActions") === "on",
     };
     setMsg(null);
     startTransition(async () => {
@@ -360,8 +361,8 @@ function ScheduleForm({
           <label className="flex items-center gap-2">
             <input type="checkbox" name="notifyOwner" defaultChecked={schedule?.notifyOwner ?? true} /> Notificar-me
           </label>
-          <label className="flex items-center gap-2 text-ink-400" title="Disponível quando as ferramentas dos agentes chegarem">
-            <input type="checkbox" disabled /> Permitir ações nas plataformas (em breve)
+          <label className="flex items-center gap-2" title="Só vale se o agente tiver ações habilitadas. Sem ninguém acompanhando: use com a simulação ligada até validar.">
+            <input type="checkbox" name="allowActions" defaultChecked={schedule?.allowActions ?? false} /> Permitir ações nas plataformas
           </label>
         </div>
         {preview && (

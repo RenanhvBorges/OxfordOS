@@ -259,6 +259,13 @@ no PRD §12; plano em `docs/PLANO-AGENTES.md`.
 
 - **Ligar:** defina `AGENTS_ENABLED=true` na Vercel. Sem isso o módulo fica desligado
   (menu oculto, telas e ações recusam) e o resto do sistema não muda.
+- **Ações nas plataformas (Meta/Google):** interruptor separado `AGENTS_ACTIONS_ENABLED=true`
+  (padrão desligado). Catálogo v1: pausar, ativar e alterar orçamento diário. Cada agente
+  nasce em **modo simulação** (registra no log, não envia nada), com limites por execução,
+  por dia e variação máxima de orçamento. Log imutável (gatilhos no banco) na aba **Ações**,
+  com **Desfazer** só para o dono. Ações só rodam no chat privado ou em agendamentos com
+  "permitir ações". Escrita real nas plataformas ainda **não foi testada contra contas reais**:
+  valide em simulação e depois numa conta de teste.
 - **Chaves de IA:** cada usuário cadastra a própria chave (Anthropic ou OpenAI) em
   *Agentes → Chaves de IA*. A chave é testada antes de salvar, guardada cifrada
   (`ENCRYPTION_KEY`) e exibida só com os 4 últimos caracteres. O custo vai para a

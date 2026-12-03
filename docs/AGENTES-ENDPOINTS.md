@@ -1,8 +1,9 @@
 # Agentes de IA — referência de endpoints das plataformas
 
 Base para o catálogo de ações dos agentes (PRD §12). Fonte: MCPs de Meta Ads e
-Google Ads usados pela Oxford (mesmas credenciais). Documento de referência:
-nada aqui está implementado ainda.
+Google Ads usados pela Oxford (mesmas credenciais). Implementado na v1 (`src/lib/agents/actions/`): pausar, ativar e orçamento diário.
+O restante é referência. Formato REST do mutate do Google e escopo `ads_management` da Meta
+ainda NÃO foram validados em conta real.
 
 ## Meta Ads (Marketing API / Graph API)
 

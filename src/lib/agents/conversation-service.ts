@@ -139,7 +139,16 @@ export async function sendConversationMessage(
 
   // A aba Testar é um sandbox sem ferramentas; o chat privado usa as ferramentas do agente.
   const tooling =
-    kind === "chat" ? await buildToolset({ agent, runId: run.id, callerIsOwner: true, activeClientId: null }) : null;
+    kind === "chat"
+      ? await buildToolset({
+          agent,
+          runId: run.id,
+          callerIsOwner: true,
+          activeClientId: null,
+          allowActions: true,
+          triggeredBy: { userId: ownerId, name: null, origin: "chat" },
+        })
+      : null;
   const res = await executeRun({
     runId: run.id,
     agent,

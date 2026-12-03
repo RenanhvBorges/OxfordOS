@@ -37,3 +37,11 @@ export async function requireAgentsUser(): Promise<CurrentUser> {
   if (!user || !canUseAgents(user)) notFound();
   return user;
 }
+
+/**
+ * Interruptor das AÇÕES de escrita dos agentes nas plataformas de anúncio (PRD §12.3).
+ * Separado de AGENTS_ENABLED e desligado por padrão: subir o código não liga escrita sozinho.
+ */
+export function actionsEnabled(): boolean {
+  return agentsEnabled() && process.env.AGENTS_ACTIONS_ENABLED === "true";
+}
