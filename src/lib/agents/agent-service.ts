@@ -204,7 +204,7 @@ async function validate(owner: CurrentUser, input: AgentInput, currentClientIds:
   }
   const allowedActions = [...new Set(input.allowedActions)];
   if (allowedActions.some((k) => !isActionKey(k))) return { ok: false, error: "Ação inválida." };
-  const actions: ActionLimits = { ...DEFAULT_ACTION_LIMITS, simulate: input.simulate };
+  const actions: ActionLimits = { ...DEFAULT_ACTION_LIMITS, simulate: input.simulate !== false };
   for (const [field, label] of [
     ["maxActionsPerRun", "Ações por execução"],
     ["maxActionsPerDay", "Ações por dia"],

@@ -149,7 +149,7 @@ export async function runAgentAction(ctx: ActionContext, p: ActionParams): Promi
     };
 
     // Limites por execução e por dia (simuladas contam, para a simulação ser fiel).
-    const counted = and(eq(agentActionLog.agentId, agent.id), inArray(agentActionLog.status, ["executada", "simulada"]), ne(agentActionLog.origin, "desfazer"));
+    const counted = and(eq(agentActionLog.agentId, agent.id), inArray(agentActionLog.status, ["pendente", "simulada"]), ne(agentActionLog.origin, "desfazer"));
     const [{ perRun }] = await tx.select({ perRun: sql<number>`count(*)::int` }).from(agentActionLog).where(and(counted, eq(agentActionLog.runId, ctx.runId)));
     if (perRun >= limits.maxActionsPerRun) return refuse(`limite de ${limits.maxActionsPerRun} ações por execução atingido.`);
     const [{ perDay }] = await tx
@@ -195,7 +195,7 @@ export async function runAgentAction(ctx: ActionContext, p: ActionParams): Promi
             eq(agentActionLog.accountId, adapter.accountId),
             eq(agentActionLog.objectId, p.objectId),
             eq(agentActionLog.action, "orcamento"),
-            inArray(agentActionLog.status, ["executada", "simulada"]),
+            inArray(agentActionLog.status, ["pendente", "simulada"]),
             ne(agentActionLog.origin, "desfazer"),
             gte(agentActionLog.createdAt, new Date(Date.now() - DAY_MS)),
           ),
@@ -216,12 +216,15 @@ export async function runAgentAction(ctx: ActionContext, p: ActionParams): Promi
       return { ok: true, output: `SIMULAÇÃO (nada foi enviado à plataforma): ${label}: ${what}. Registro ${id}. O PM desligou a simulação? Só ele pode, na configuração do agente.` };
     }
 
+    // Intenção commitada ANTES de escrever (conexão própria): se a função cair ou o commit falhar depois
+    // do envio, o log ainda mostra a tentativa, e ela já conta nas travas.
+    await db.insert(agentActionLog).values({ ...base, status: "pendente", objectName: before.name, before: stateJson(before), after: projected });
     try {
       if (wantStatus) await adapter.setStatus(before, wantStatus);
       else await adapter.setDailyBudget(before, newBudget as number);
     } catch (e) {
       const msg = e instanceof AdsApiError ? e.message : "Falha ao enviar a alteração.";
-      if (!(e instanceof AdsApiError)) console.error("[agentes] falha ao escrever na plataforma", e);
+      if (!(e instanceof AdsApiError)) console.error("[agentes] falha ao escrever na plataforma:", e instanceof Error ? e.name : "?");
       await log("erro", { objectName: before.name, before: stateJson(before), error: msg });
       return fail(`Não foi possível executar: ${msg}`);
     }
@@ -262,6 +265,8 @@ export async function undoAgentAction(userId: string, logId: string): Promise<{ 
     const [row] = await tx.select().from(agentActionLog).where(eq(agentActionLog.id, logId)).limit(1);
     // Só o dono do agente; quem perdeu o acesso ao cliente também perde o desfazer.
     if (!row || row.ownerUserId !== user.id) return { ok: false, error: "Registro não encontrado." };
+    // Mesma trava de objeto do executor: o desfazer não corre junto com uma ação do agente no mesmo objeto.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`obj:${row.platform}:${row.accountId}:${row.objectId}`}))`);
     if (!(await canAccessClient(user, row.clientId))) return { ok: false, error: "Você não tem acesso a este cliente." };
     if (row.status !== "executada" || row.origin === "desfazer") return { ok: false, error: "Só ações executadas podem ser desfeitas." };
     const [done] = await tx

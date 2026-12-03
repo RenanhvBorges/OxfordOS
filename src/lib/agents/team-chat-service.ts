@@ -227,7 +227,7 @@ export async function startAgentCall(
           (callerIsOwner
             ? ""
             : "Quem chamou NÃO é o dono deste agente: você apenas analisa e responde, sem executar ações. ") +
-          "Você não tem acesso a dados das plataformas de anúncio; só às ferramentas listadas, se houver.",
+          "Use apenas as ferramentas listadas (dados de campanhas só existem se constarem entre elas).",
       );
       // Nunca falha a chamada por causa das ferramentas: sem elas, responde só com texto.
       const tooling = await buildToolset({ agent, runId: run.id, callerIsOwner, activeClientId: clientId }).catch((e) => {

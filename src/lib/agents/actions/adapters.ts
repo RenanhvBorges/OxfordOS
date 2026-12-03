@@ -83,6 +83,9 @@ interface MetaErr {
   error_user_msg?: string;
 }
 function metaMessage(status: number, e: MetaErr | undefined): string {
+  return metaMessageRaw(status, e).slice(0, 300);
+}
+function metaMessageRaw(status: number, e: MetaErr | undefined): string {
   if (e?.code === 190) return "Token da Meta inválido ou expirado — gere um novo em Administração → Integrações.";
   if (e?.code === 10 || e?.code === 200 || (e?.code && e.code >= 200 && e.code < 300)) {
     return `Sem permissão para alterar nesta conta (o token precisa do escopo ads_management e acesso à conta). ${e?.error_user_msg || e?.message || ""}`.trim();
@@ -150,6 +153,7 @@ export function metaAdapter(accountExternalId: string, token: string): Adapter {
     platform: "meta_ads",
     accountId: account,
     async list(type, { parentId, limit }) {
+      if (parentId && !/^\d{1,25}$/.test(parentId)) throw new AdsApiError("pai_id inválido (só dígitos).");
       const cur = await currency();
       const base = parentId ? `${parentId}/${EDGE[type]}` : `${account}/${EDGE[type]}`;
       const fields = ["id", "name", "status", "effective_status", "campaign_id", "adset_id"];

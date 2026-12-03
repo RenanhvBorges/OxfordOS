@@ -1355,7 +1355,7 @@ export const metricSnapshotsRelations = relations(
 // Etapa 4: ações dos agentes nas plataformas de anúncio (log imutável, PRD §12.3)
 // ---------------------------------------------------------------------------
 
-export const AGENT_ACTION_STATUS = ["executada", "simulada", "recusada", "erro"] as const;
+export const AGENT_ACTION_STATUS = ["pendente", "executada", "simulada", "recusada", "erro"] as const;
 export type AgentActionStatus = (typeof AGENT_ACTION_STATUS)[number];
 
 /**

@@ -9,6 +9,7 @@ import { undoActionAction } from "./actions";
 const fmt = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", timeZone: TZ });
 
 const STATUS: Record<string, { label: string; color: "green" | "red" | "amber" | "slate" }> = {
+  pendente: { label: "Tentativa enviada", color: "slate" },
   executada: { label: "Executada", color: "green" },
   simulada: { label: "Simulada", color: "slate" },
   recusada: { label: "Recusada", color: "amber" },
