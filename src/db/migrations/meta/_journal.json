@@ -68,8 +68,106 @@
     {
       "idx": 9,
       "version": "7",
-      "when": 1791252273344,
-      "tag": "0009_client_members",
+      "when": 1790975062743,
+      "tag": "0009_operacoes_foco_kpis",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1790988466575,
+      "tag": "0010_multi_contas_anuncios",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1791252973672,
+      "tag": "0011_client_members",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1791291788913,
+      "tag": "0012_chamados",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1791292039647,
+      "tag": "0013_link_acesso_permanente",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1791292824611,
+      "tag": "0014_chat_interno",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1791374623483,
+      "tag": "0015_onboarding",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1791392981663,
+      "tag": "0016_metricas_personalizadas",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796161360986,
+      "tag": "0017_agentes",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796165311932,
+      "tag": "0018_agendamentos",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796167481743,
+      "tag": "0019_identidade_agentes",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796173713225,
+      "tag": "0020_chat_agentes",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796205308554,
+      "tag": "0021_documentos_memoria",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796262976037,
+      "tag": "0022_tarefas_agentes",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796264006089,
+      "tag": "0023_acoes_agentes",
       "breakpoints": true
     }
   ]

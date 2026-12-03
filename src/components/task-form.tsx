@@ -20,6 +20,8 @@ export interface TaskDefaults {
   description?: string | null;
   objective?: string | null;
   assigneeId?: string | null;
+  /** Responsável agente de IA (exclusivo com assigneeId). */
+  assigneeAgentId?: string | null;
   clientId?: string | null;
   area?: string;
   platform?: string | null;
@@ -71,6 +73,7 @@ export function TaskForm({
   defaults,
   clients,
   users,
+  agents = [],
   canReassign = true,
 }: {
   mode: "create" | "edit";
@@ -78,6 +81,8 @@ export function TaskForm({
   defaults?: TaskDefaults;
   clients: TaskFormOption[];
   users: TaskFormOption[];
+  /** Agentes de IA que podem ser responsáveis (os do próprio usuário e o atual da tarefa). */
+  agents?: TaskFormOption[];
   /** Edição: só superiores trocam o responsável (o campo fica travado). */
   canReassign?: boolean;
 }) {
@@ -144,17 +149,34 @@ export function TaskForm({
           {/* Travado: select desabilitado não é enviado, e o servidor mantém o responsável. */}
           <select
             name="assigneeId"
-            defaultValue={d.assigneeId ?? ""}
+            defaultValue={d.assigneeAgentId ? `agent:${d.assigneeAgentId}` : (d.assigneeId ?? "")}
             className={fieldCls}
             disabled={!canReassign}
           >
             <option value="">— A definir —</option>
-            {users.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.name}
-              </option>
-            ))}
+            <optgroup label="Pessoas">
+              {users.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.name}
+                </option>
+              ))}
+            </optgroup>
+            {agents.length > 0 && (
+              <optgroup label="Agentes de IA">
+                {agents.map((a) => (
+                  <option key={a.id} value={`agent:${a.id}`}>
+                    {a.name} (agente)
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
+          {agents.length > 0 && (
+            <p className="text-xs text-ink-400">
+              Agente de IA responsável executa a tarefa sozinho na data de início (precisa de cliente vinculado a ele) e
+              a conclui ao terminar.
+            </p>
+          )}
           {!canReassign && (
             <p className="text-xs text-ink-400">
               Só o PM ou um administrador pode passar esta tarefa para outra

@@ -5,6 +5,7 @@ import {
   taskLinks,
   taskActivity,
   clients,
+  aiAgents,
   users,
   type TaskStatus,
 } from "@/db/schema";
@@ -15,6 +16,7 @@ import {
   desc,
   asc,
   inArray,
+  notInArray,
   isNull,
   isNotNull,
   lt,
@@ -26,6 +28,7 @@ import {
 } from "drizzle-orm";
 import { NONE, type TaskFilters } from "./task-filters";
 import { allowedTransitions, STATUS_META } from "./tasks";
+import { onTaskStatusChanged, pendingPrerequisites } from "./onboarding-service";
 import { alias } from "drizzle-orm/pg-core";
 
 // ---------------------------------------------------------------------------
@@ -44,7 +47,9 @@ const taskListColumns = {
   clientId: tasks.clientId,
   clientName: clients.name,
   assigneeId: tasks.assigneeId,
-  assigneeName: assigneeAlias.name,
+  assigneeAgentId: tasks.assigneeAgentId,
+  // Pessoa ou, se o responsável é um agente de IA, o nome dele marcado como agente.
+  assigneeName: sql<string | null>`coalesce(${assigneeAlias.name}, ${aiAgents.name} || ' (agente)')`,
   requiresClientApproval: tasks.requiresClientApproval,
   recurrence: tasks.recurrence,
   parentTaskId: tasks.parentTaskId,
@@ -56,7 +61,8 @@ function baseTaskQuery() {
     .select(taskListColumns)
     .from(tasks)
     .leftJoin(clients, eq(tasks.clientId, clients.id))
-    .leftJoin(assigneeAlias, eq(tasks.assigneeId, assigneeAlias.id));
+    .leftJoin(assigneeAlias, eq(tasks.assigneeId, assigneeAlias.id))
+    .leftJoin(aiAgents, eq(tasks.assigneeAgentId, aiAgents.id));
 }
 
 export type TaskListItem = Awaited<ReturnType<typeof listMyTasks>>[number];
@@ -83,7 +89,11 @@ function filterConditions(f: TaskFilters | undefined): SQL[] {
   } else if (f.situacao === "concluidas") {
     conds.push(eq(tasks.status, "concluida"));
   } else if (f.situacao === "atrasadas") {
-    conds.push(ne(tasks.status, "concluida"), isNotNull(tasks.dueDate), lt(tasks.dueDate, now));
+    conds.push(
+      notInArray(tasks.status, ["concluida", "aguardando_cliente"]),
+      isNotNull(tasks.dueDate),
+      lt(tasks.dueDate, now),
+    );
   }
 
   if (f.responsavel === NONE) conds.push(isNull(tasks.assigneeId));
@@ -158,6 +168,7 @@ export async function listTasksForGantt(
     .from(tasks)
     .leftJoin(clients, eq(tasks.clientId, clients.id))
     .leftJoin(assigneeAlias, eq(tasks.assigneeId, assigneeAlias.id))
+    .leftJoin(aiAgents, eq(tasks.assigneeAgentId, aiAgents.id))
     .where(
       and(
         isNull(tasks.parentTaskId),
@@ -184,6 +195,7 @@ export async function areaOpenCounts(scope?: SQL) {
       "em_aprovacao_cliente",
       "reprovada",
       "bloqueada",
+      "aguardando_cliente",
     ])))
     .groupBy(tasks.area);
   return new Map(rows.map((r) => [r.area, r.count]));
@@ -244,6 +256,8 @@ export interface TaskInput {
   description?: string | null;
   objective?: string | null;
   assigneeId?: string | null;
+  /** Agente de IA responsável (exclusivo com assigneeId). */
+  assigneeAgentId?: string | null;
   clientId?: string | null;
   area: string;
   platform?: string | null;
@@ -267,7 +281,7 @@ export async function createTask(input: TaskInput, createdBy: string) {
 
 export async function updateTask(
   taskId: string,
-  input: Partial<Omit<TaskInput, "parentTaskId">>,
+  input: Partial<Omit<TaskInput, "parentTaskId">> & { agentStartedAt?: Date | null },
   userId: string,
 ) {
   await db
@@ -285,6 +299,7 @@ export async function changeTaskStatus(
   taskId: string,
   next: TaskStatus,
   userId: string,
+  opts: { skipPrerequisites?: boolean } = {},
 ): Promise<{ ok: boolean; error?: string }> {
   const [task] = await db
     .select()
@@ -301,17 +316,57 @@ export async function changeTaskStatus(
     return { ok: false, error: "Transição de status inválida." };
   }
 
+  // Etapa de onboarding: só começa depois das etapas de que depende.
+  if (current === "a_fazer" && next !== "bloqueada" && !opts.skipPrerequisites) {
+    const pending = await pendingPrerequisites(taskId);
+    if (pending.length > 0) {
+      return {
+        ok: false,
+        error: `Esta etapa depende de: ${pending.join("; ")}. Conclua essas etapas antes.`,
+      };
+    }
+  }
+
+  // "Aguardando cliente" pausa o prazo: ao sair, o prazo anda o tempo parado.
+  const now = new Date();
+  let dueDate = task.dueDate;
+  let pausedMs = 0;
+  if (current === "aguardando_cliente" && task.waitingSince && task.dueDate) {
+    pausedMs = Math.max(0, now.getTime() - task.waitingSince.getTime());
+    dueDate = new Date(task.dueDate.getTime() + pausedMs);
+  }
+
   await db
     .update(tasks)
     .set({
       status: next,
-      completedAt: next === "concluida" ? new Date() : null,
-      updatedAt: new Date(),
+      completedAt: next === "concluida" ? now : null,
+      waitingSince: next === "aguardando_cliente" ? now : null,
+      dueDate,
+      updatedAt: now,
     })
     .where(eq(tasks.id, taskId));
 
   await logTaskActivity(taskId, userId, "mudou_status", `→ ${STATUS_META[next].label}`);
+  if (pausedMs >= 60_000) {
+    await logTaskActivity(
+      taskId,
+      userId,
+      "editou",
+      `Prazo estendido em ${formatPause(pausedMs)} (tempo aguardando o cliente)`,
+    );
+  }
+  await onTaskStatusChanged(taskId, next);
   return { ok: true };
+}
+
+function formatPause(ms: number): string {
+  const min = Math.round(ms / 60_000);
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `${h}h${min % 60 ? ` ${min % 60}min` : ""}`;
+  const d = Math.floor(h / 24);
+  return `${d} dia${d > 1 ? "s" : ""}${h % 24 ? ` ${h % 24}h` : ""}`;
 }
 
 export async function addTaskLink(

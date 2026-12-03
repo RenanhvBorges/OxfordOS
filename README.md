@@ -56,6 +56,30 @@ Atualização **manual**: botão "Sincronizar" na página do cliente ou
 `npm run ads:sync`). Os dashboards mostram a última coleta com a hora.
 `ADS_MODE=sample` liga dados de exemplo (só para demonstração).
 
+### Vendas da Shopify × campanhas
+
+Somente leitura (escopo `read_orders`). Configuração:
+
+1. No Partner Dashboard da Shopify, no app do OxfordOS, cadastre a **URL de
+   redirecionamento** `https://<domínio>/api/integracoes/shopify/callback`, o
+   escopo `read_orders` e, nos webhooks de conformidade
+   (`customers/data_request`, `customers/redact`, `shop/redact`), a URL
+   `https://<domínio>/api/integracoes/shopify/webhooks`. A tela
+   *Administração → Integrações → Shopify* mostra esses valores.
+2. Na mesma tela, cole o **Client ID** e o **Client Secret** do app (ficam
+   cifrados no banco; o `ENCRYPTION_KEY` continua obrigatório).
+3. Em *Clientes → cliente → Integrações*, informe o domínio da loja
+   (`loja.myshopify.com`) e autorize o app. A 1ª coleta roda na hora; depois
+   use "Sincronizar" (a coleta da Shopify também entra no "Sincronizar todos").
+
+Para cruzar vendas com campanhas, os anúncios precisam enviar o
+`utm_campaign` com o **ID da campanha** (Meta: `{{campaign.id}}`; Google:
+`{campaignid}`) e, de preferência, `utm_source` (`facebook`/`google`). Também
+casa pelo nome da campanha. Vendas sem UTM entram só nos totais da loja.
+Contam apenas pedidos pagos (sem teste, cancelados, pendentes e reembolsados),
+com valor líquido de reembolsos. Sem `read_all_orders`, a Shopify devolve só
+~60 dias de pedidos. `SHOPIFY_API_VERSION` troca a versão da Admin API.
+
 Tarefas recorrentes são geradas automaticamente em segundo plano quando a
 equipe usa o sistema (no máximo a cada 30 min) — não há agendador externo.
 
@@ -67,6 +91,47 @@ da integração Neon (`DATABASE_URL_UNPOOLED`/`DATABASE_URL`). Se uma migração
 falhar, o build falha e a versão anterior continua no ar. Sem banco
 configurado (build local), o passo é pulado. `npm run build:app` builda sem
 migrar.
+
+## Escopo atual: setor de Operações
+
+O desenvolvimento está focado no setor de Operações. Os cargos de outros
+setores (CFO, CMO, CSO, Closer, SDR) estão **desativados** (`roles.is_active`):
+não concedem acesso e não aparecem nas telas de Admin; as atribuições já feitas
+não são apagadas. Para reativar, mude `active` do cargo em `src/lib/rbac.ts` e
+rode `npm run db:seed`. CEO e COO seguem ativos (são os administradores).
+
+### Dashboard do cliente (PM)
+
+- **KPIs personalizáveis** (permissão `clientes.definir_kpis`): em
+  *Clientes → cliente → Performance*, "Personalizar KPIs e gráficos" define quais
+  KPIs aparecem nos cartões (e em que ordem) e quais gráficos aparecem.
+  O **portal do cliente espelha esse dashboard** (mesmos KPIs, gráficos e aba
+  Geral), então PM e cliente olham sempre os mesmos números; as mudanças
+  aparecem para o cliente assim que o PM salva. Mensagens de erro das
+  integrações nunca vão para o navegador do cliente. Catálogo em
+  `src/lib/ads/kpis.ts`.
+- **Aba "Geral"** (com 2+ plataformas na mesma moeda):
+  soma Meta + Google nos cartões e na tabela de campanhas (cada campanha com o
+  logo da sua plataforma). KPIs derivados (ROAS, CPA, CTR…) são recalculados
+  sobre os totais somados.
+- **Várias contas por plataforma:** um cliente pode ter mais de uma conta de
+  anúncios Meta e/ou Google (cada uma é uma integração; reconectar o mesmo ID só
+  atualiza a credencial). Os números das contas da mesma plataforma são somados
+  (totais, campanhas e série diária); um período só entra se todas as contas
+  têm dado dele e na mesma moeda.
+- **Gráficos** (até 12 por cliente): cada um com o seu **KPI**, **tipo** (linha,
+  barras ou rosca) e **visão** — *Comparar plataformas* (padrão: uma série
+  por plataforma; barras empilhadas quando o KPI se soma) ou uma plataforma. A rosca divide por **campanha** (5 maiores + "Outras") ou por
+  **plataforma**, e só aceita KPIs que se somam. Cada cartão tem tooltip,
+  teclado e tabela equivalente, e dá para trocar KPI/tipo/visão na hora (o que
+  fica salvo é definido pelo PM no painel). O período segue o filtro do
+  dashboard. Lógica em `src/lib/ads/chart-data.ts` e `combine.ts`.
+- A série diária vem da própria coleta: após atualizar o sistema, clique em
+  "Sincronizar" para gerar os gráficos de dados já coletados.
+- **Excluir cliente** (permissão `clientes.excluir`, PM só os seus): apaga o
+  cliente com tarefas, contatos, entregáveis e integrações, pedindo para digitar
+  o nome. Clientes com decisões de aprovação registradas **não podem ser
+  excluídos** (o log é imutável) — só desativados.
 
 ## Ambientes
 
@@ -116,6 +181,149 @@ Acesse http://localhost:3000 e entre com o admin criado no passo 4.
 | `npm run db:demo` | Semeia dados de demonstração (usuários, cliente, tarefas) |
 | `npm run ads:sync` | Coleta métricas de todas as integrações (equivale ao botão "Sincronizar todos") |
 
+## Chamados do portal e avisos
+
+O cliente abre **chamados** em `/portal/chamados` (assunto, tipo e descrição) e
+acompanha a conversa. Cada chamado cai para o **PM do cliente** (sem PM, para os
+administradores) em `/chamados`, com **prazo de 24 horas úteis** para responder.
+
+- **Horas úteis:** segunda a sexta, 9h–18h (Brasília); fora disso o relógio
+  para. Feriados não são considerados (ajuste em `src/lib/business-hours.ts`).
+- **Avisos ao PM** (sino em *Notificações*, contador no menu e aviso na tela):
+  chamado novo, nova mensagem do cliente e prazo — faltando **12h**, **3h** e
+  **15min** úteis e quando o **prazo encerra**.
+- Se o cliente responde depois de uma resposta, o chamado reabre com novo prazo
+  de 24h úteis. Só o PM do cliente (ou administrador/COO) responde e encerra.
+- **Quando os avisos saem:** a cada minuto enquanto alguém estiver com o
+  OxfordOS aberto. Para sair também com o sistema fechado, configure na Vercel
+  `CRON_SECRET` (um texto aleatório longo) e, no GitHub (*Settings → Secrets*),
+  `APP_URL` e `CRON_SECRET` — o workflow `avisos-chamados.yml` chama
+  `/api/cron/sla` a cada 5 minutos (o GitHub pode atrasar alguns minutos).
+
+## Eventos de conversão e métricas personalizadas
+
+- **Todos os eventos:** a coleta guarda cada evento de conversão com quantidade
+  e valor. Na Meta, todos os `action_type` (cliques no link, visitas à página de
+  destino, carrinho, checkout, compra…). No Google, cada ação de conversão da
+  conta (primárias e secundárias, via `all_conversions`).
+- **Eventos padronizados** (`std.*`: compras, carrinho, checkout, visitas à página
+  de destino, leads…) somam Meta + Google na aba Geral. No Google, se a
+  categoria tem ação primária, contam só as primárias (evita somar a mesma
+  compra da tag do Google e do GA4); sem primária, contam todas.
+- **Escolher no dashboard:** "Personalizar KPIs e gráficos" → aba "Eventos de
+  conversão" → quantidade, valor ou custo por evento. O portal espelha.
+- **Métricas personalizadas:** fórmulas com `+ - * /`, números e variáveis entre
+  chaves — ex: Connect Rate = `{ev:std.landing_page_view} / {clicks}` (vem
+  pronta). Criadas por quem define KPIs (ou admin) e valem para todos os
+  clientes; cada cliente escolhe se exibe.
+- Snapshots antigos não têm eventos (aparecem como "—") até a próxima
+  sincronização.
+
+## Onboarding de clientes
+
+- **Modelo (Administração → Onboarding):** o admin mantém a lista de etapas —
+  fase, responsável por cargo (CS, PM ou Gestor de Tráfego), área, prazo em
+  D0 + N dias úteis, dependências ("só começa depois de"), visibilidade no
+  portal e instruções para o cliente. Vem com um modelo padrão de 25 etapas.
+- **Iniciar:** na página do cliente → "Onboarding" → escolher o D0. Cada etapa
+  vira uma tarefa (aparece em Tarefas e no Cronograma), com o responsável tirado
+  da Equipe do cliente (PM do cliente, Gestor de Tráfego e CS elencados). O
+  modelo é copiado: mudá-lo depois não altera onboardings em andamento. Podem
+  iniciar: admin, Head/CEO/COO, PM e CS com acesso ao cliente. Só o admin exclui
+  um onboarding (apaga as tarefas geradas).
+- **Dependências:** uma etapa não sai de "A fazer" enquanto as anteriores não
+  forem concluídas (admin pode furar a fila). Ao concluir uma etapa, quem foi
+  liberado é avisado no sino; ao concluir todas, o PM é avisado.
+- **Aguardando cliente:** status novo de tarefa. Não conta como atraso e, ao
+  sair dele, o prazo anda o mesmo tempo que ficou parado.
+- **Painel (menu Onboarding):** % concluído, fase atual, atrasos e etapas
+  travadas no cliente, por cliente.
+- **Portal:** aba "Onboarding" (só leitura) com o progresso, as etapas
+  visíveis e "O que precisamos de você" (pendências do cliente já liberadas).
+
+## Chat interno
+
+Cada cliente tem um chat em grupo para a equipe (`/chat`, ou o botão *Chat da
+equipe* na página do cliente). Participa quem tem acesso ao cliente — mesma
+regra do resto do sistema: PM e Gestor de Tráfego só dos clientes em que estão
+elencados; Head, CEO e COO de todos. Mensagens aparecem em até ~4 segundos
+(sem conexão em tempo real: a hospedagem é serverless), com contador de não
+lidas por cliente e no menu. Cada pessoa apaga as suas mensagens; administradores
+apagam qualquer uma (some para todos, fica o marcador "Mensagem apagada").
+Cliente inativo: chat somente leitura. O cliente do portal **não** vê este chat.
+
+## Agentes de IA
+
+Agentes pessoais do PM (permissão `agentes.gerenciar`), em `/agentes`. Especificação
+no PRD §12; plano em `docs/PLANO-AGENTES.md`.
+
+- **Ligar:** defina `AGENTS_ENABLED=true` na Vercel. Sem isso o módulo fica desligado
+  (menu oculto, telas e ações recusam) e o resto do sistema não muda.
+- **Ações nas plataformas (Meta/Google):** interruptor separado `AGENTS_ACTIONS_ENABLED=true`
+  (padrão desligado). Catálogo v1: pausar, ativar e alterar orçamento diário. Cada agente
+  nasce em **modo simulação** (registra no log, não envia nada), com limites por execução,
+  por dia e variação máxima de orçamento. Log imutável (gatilhos no banco) na aba **Ações**,
+  com **Desfazer** só para o dono. Ações só rodam no chat privado ou em agendamentos com
+  "permitir ações". Escrita real nas plataformas ainda **não foi testada contra contas reais**:
+  valide em simulação e depois numa conta de teste.
+- **Chaves de IA:** cada usuário cadastra a própria chave (Anthropic ou OpenAI) em
+  *Agentes → Chaves de IA*. A chave é testada antes de salvar, guardada cifrada
+  (`ENCRYPTION_KEY`) e exibida só com os 4 últimos caracteres. O custo vai para a
+  conta dona da chave.
+- **Agente:** nome, instruções, personalidade, chave, **modelo escolhido em lista**
+  (carregada da API do provedor com a sua chave; se a API falhar, aparece uma lista
+  de modelos comuns com aviso) e limite opcional de execuções por dia. Abas
+  **Testar** (conversa sem ferramentas), **Agendamentos** e **Log** (cada execução
+  com entrada, saída, tokens, duração e erro).
+- **Agendamentos** (estilo tarefas agendadas do Claude): a cada disparo o agente
+  recebe a instrução salva e o resultado vai para o log, para uma notificação e,
+  opcionalmente, para o chat interno de um cliente (só a equipe Oxford vê).
+  Frequências: a cada hora, todo dia, dias úteis, toda semana, todo mês, uma vez ou
+  cron avançado (5 campos), com fuso horário, pausar/ativar e **Executar agora**.
+  Intervalo mínimo de 1 hora. Execuções perdidas (sistema fora do ar) não são
+  recuperadas: o próximo horário é calculado a partir de agora.
+- **Como o horário dispara:** o workflow `agentes-agendados.yml` chama
+  `/api/cron/agentes` a cada 5 minutos, com os mesmos secrets dos avisos de chamados
+  (`APP_URL` e `CRON_SECRET`). O GitHub pode atrasar alguns minutos. Sem esses
+  secrets, os agendamentos não disparam sozinhos (o **Executar agora** continua
+  funcionando).
+- **Identidade visual:** cada agente tem uma **cor** (paleta curada, contraste ≥ 4,5:1) e
+  um **avatar SVG gerado** a partir de uma semente salva no agente (não muda sozinho;
+  "Sortear aparência" gera outro). Mensagens de agente no chat do cliente aparecem com
+  **selo "Agente"**, avatar e borda na cor dele; o selo só vale para mensagens gravadas
+  pelo executor (`agent_id`), nunca para texto digitado por uma pessoa.
+- **Markdown seguro:** as respostas dos agentes (teste, log, chat do cliente) são
+  renderizadas com formatação (listas, tabelas, código). Imagens, HTML cru e links
+  `javascript:` são bloqueados; links abrem em nova aba sem referenciador.
+- **Chat privado do PM** (`/agentes/chat`, aba *Conversar*): conversa 1 a 1 com cada um
+  dos seus agentes, com seletor de agente e histórico por agente. Só você vê. A aba
+  *Testar* continua sendo um sandbox sem ferramentas.
+- **@agente no chat da equipe:** no chat de um cliente, o dropdown *Chamar agente* lista
+  os agentes ativos dos donos que têm acesso àquele cliente (os seus em *Meus agentes*,
+  os de colegas em *Agentes de Fulano*). A mensagem aparece na hora, o agente responde em
+  segundo plano (indicador *digitando…*) e a resposta entra no chat com o selo do agente.
+  Quem não é o dono só recebe análise e resposta. O uso conta na chave de IA do dono, mas
+  com **cota própria**: *Chamadas da equipe/dia* (padrão 30 por agente, configurável), que
+  não consome o limite do dono, e no máximo 20 chamadas por pessoa por hora. Os limites são
+  conferidos de forma atômica (chamadas simultâneas não os ultrapassam) e, se um estoura,
+  nenhuma mensagem fica no chat. O dono pode desligar *Disponível nos chats da equipe* em
+  cada agente (as instruções do agente podem ser reveladas a quem o chamar). O log mostra
+  quem chamou. O histórico do chat vai ao modelo como conteúdo não confiável.
+- **Modelos de agente prontos** (analista de campanhas, redator de relatórios, revisor
+  de copy), prévia das próximas execuções ao agendar, copiar resposta no teste e filtro
+  por status no log.
+- Ainda **não** há ferramentas dos agentes (acesso a dados de campanhas) nem ações
+  nas plataformas de anúncio (próxima etapa). Nenhuma integração atual (Meta,
+  Google, Shopify) foi alterada.
+
+## Link de acesso ao portal (permanente)
+
+O link de acesso de cada contato (*Cliente → Contatos do portal → Copiar link de
+acesso*) **não expira** e pode ser aberto quantas vezes for preciso. Quem tem o
+link entra no portal daquele cliente: compartilhe só com o contato. Se vazar, use
+**Revogar acesso** — o link antigo para de funcionar e o próximo gerado é outro.
+Desativar ou excluir o contato também bloqueia o link.
+
 ## Acesso por cliente
 
 - **PM** e **Gestor de Tráfego** só enxergam os clientes em que estão
@@ -124,6 +332,15 @@ Acesse http://localhost:3000 e entre com o admin criado no passo 4.
   para tarefas, cronograma, filas, performance e integrações.
 - **Head**, **CEO** e **COO** (e Admin) veem todos os clientes.
 - Os demais cargos mantêm o escopo anterior (fila da área / tarefas próprias).
+
+## Deploy na Vercel (plano Hobby)
+
+No plano Hobby com repositório privado, a Vercel só publica commits cujo
+autor seja o dono da conta Vercel; senão o deploy fica `BLOCKED` ("commit
+author did not have contributing access"). Merges feitos pelo botão do GitHub
+usam o seu usuário como autor e podem ser barrados. Para destravar: conecte a
+conta GitHub certa em *Vercel → Account Settings → Authentication*, ou faça o
+upgrade para o Pro.
 
 ## Convites e acesso — sem e-mail
 

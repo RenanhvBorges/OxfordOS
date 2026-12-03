@@ -42,6 +42,7 @@ export default async function ClientesPage() {
       pms={pms}
       canCreate={can(user, "clientes.criar")}
       canEdit={can(user, "clientes.editar")}
+      canDelete={can(user, "clientes.excluir")}
     />
   );
 }

@@ -3,11 +3,15 @@
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { Button, Input, Label, Card, Badge } from "@/components/ui";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import {
   createClientAction,
   updateClientAction,
   setClientActiveAction,
+  getClientDeletionSummaryAction,
+  deleteClientAction,
 } from "./actions";
+import type { ClientDeletionSummary } from "@/lib/client-service";
 
 interface PM {
   id: string;
@@ -31,11 +35,13 @@ export function ClientesClient({
   pms,
   canCreate,
   canEdit,
+  canDelete,
 }: {
   clients: Client[];
   pms: PM[];
   canCreate: boolean;
   canEdit: boolean;
+  canDelete: boolean;
 }) {
   const [creating, setCreating] = useState(false);
 
@@ -76,6 +82,7 @@ export function ClientesClient({
                 client={c}
                 pms={pms}
                 canEdit={canEdit}
+                canDelete={canDelete}
               />
             ))}
           </ul>
@@ -198,12 +205,18 @@ function ClientRow({
   client,
   pms,
   canEdit,
+  canDelete,
 }: {
   client: Client;
   pms: PM[];
   canEdit: boolean;
+  canDelete: boolean;
 }) {
   const [editing, setEditing] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [summary, setSummary] = useState<ClientDeletionSummary | null>(null);
+  const [typedName, setTypedName] = useState("");
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -216,6 +229,30 @@ function ClientRow({
       if (res.ok) setEditing(false);
     });
   }
+
+  function openDelete() {
+    setDeleting(true);
+    setSummary(null);
+    setTypedName("");
+    setDeleteError(null);
+    getClientDeletionSummaryAction(client.id).then((res) => {
+      if (res.ok && res.summary) setSummary(res.summary);
+      else setDeleteError(res.error ?? "Não foi possível carregar o resumo.");
+    });
+  }
+
+  function confirmDelete() {
+    setDeleteError(null);
+    startTransition(async () => {
+      const res = await deleteClientAction(client.id, typedName);
+      if (!res.ok) setDeleteError(res.error ?? "Falha ao excluir.");
+      else setDeleting(false);
+    });
+  }
+
+  const blocked = (summary?.decisions ?? 0) > 0;
+  const nameMatches =
+    typedName.trim().toLowerCase() === client.name.trim().toLowerCase();
 
   function toggleActive() {
     startTransition(async () => {
@@ -263,9 +300,67 @@ function ClientRow({
             >
               {client.isActive ? "Desativar" : "Reativar"}
             </Button>
+            {canDelete && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-danger hover:bg-danger-bg hover:text-danger"
+                onClick={openDelete}
+                disabled={pending}
+              >
+                Excluir
+              </Button>
+            )}
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={deleting}
+        title={`Excluir ${client.name}?`}
+        confirmLabel="Excluir definitivamente"
+        confirmVariant="danger"
+        pending={pending}
+        pendingLabel="Excluindo…"
+        confirmDisabled={!summary || !nameMatches}
+        hideConfirm={blocked}
+        onConfirm={confirmDelete}
+        onCancel={() => setDeleting(false)}
+      >
+        {!summary && !deleteError && <p>Verificando o que está ligado a este cliente…</p>}
+        {summary && blocked && (
+          <p className="rounded-lg bg-warning-bg px-3 py-2 text-warning">
+            Este cliente tem {summary.decisions} decisão(ões) de aprovação
+            registrada(s). Esse histórico é imutável (auditoria), então o cliente
+            não pode ser excluído — use <strong>Desativar</strong>.
+          </p>
+        )}
+        {summary && !blocked && (
+          <>
+            <p>
+              Isto apaga <strong>para sempre</strong>, junto com o cliente:
+            </p>
+            <ul className="list-disc space-y-0.5 pl-5">
+              <li>{summary.tasks} tarefa(s) e subtarefa(s)</li>
+              <li>{summary.deliverables} entregável(is) em rascunho/pendente(s)</li>
+              <li>{summary.contacts} contato(s) do portal</li>
+              <li>{summary.integrations} integração(ões) de anúncios e suas métricas</li>
+            </ul>
+            <p>Para apenas pausar o cliente, use “Desativar”.</p>
+            <label htmlFor={`del-${client.id}`} className="block font-medium text-ink-700">
+              Digite <strong>{client.name}</strong> para confirmar
+            </label>
+            <Input
+              id={`del-${client.id}`}
+              value={typedName}
+              onChange={(e) => setTypedName(e.target.value)}
+              autoComplete="off"
+              autoFocus
+            />
+          </>
+        )}
+        {deleteError && <p className="text-danger">{deleteError}</p>}
+      </ConfirmDialog>
 
       {editing && canEdit && (
         <form

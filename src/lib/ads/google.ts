@@ -1,5 +1,13 @@
-import type { AdsProvider, FetchParams, CampaignMetrics, AdAccount, Period } from "./types";
-import { sumCampaigns, AdsApiError } from "./types";
+import type {
+  AdsProvider,
+  FetchParams,
+  CampaignMetrics,
+  AdAccount,
+  Period,
+  DailyPoint,
+} from "./types";
+import { sumCampaigns, fillDailyGaps, AdsApiError } from "./types";
+import { GOOGLE_CATEGORY_STD } from "./events";
 
 /**
  * Google Ads API — métricas por campanha via GAQL (searchStream), leitura.
@@ -88,6 +96,16 @@ const DURING: Record<Period, string> = {
   last_month: "LAST_MONTH",
 };
 
+/** Cláusula de data do GAQL: período pré-definido ou intervalo personalizado. */
+function dateClause(period: FetchParams["period"]): string {
+  if (typeof period === "string") return `segments.date DURING ${DURING[period]}`;
+  // Datas entram direto no GAQL: só aceita o formato exato yyyy-MM-dd.
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(period.since) || !/^\d{4}-\d{2}-\d{2}$/.test(period.until)) {
+    throw new AdsApiError("Intervalo de datas inválido.");
+  }
+  return `segments.date BETWEEN '${period.since}' AND '${period.until}'`;
+}
+
 interface GoogleErrorDetail {
   errors?: { errorCode?: Record<string, string>; message?: string }[];
 }
@@ -125,13 +143,86 @@ interface GoogleRow {
     manager?: boolean;
   };
   campaign?: { id?: string; name?: string };
+  segments?: {
+    date?: string;
+    conversionAction?: string;
+    conversionActionName?: string;
+    conversionActionCategory?: string;
+  };
   metrics?: {
     costMicros?: string;
     impressions?: string;
     clicks?: string;
     conversions?: number;
     conversionsValue?: number;
+    allConversions?: number;
+    allConversionsValue?: number;
   };
+}
+
+export interface EventMaps {
+  events: Record<string, number>;
+  eventValues: Record<string, number>;
+}
+
+/**
+ * Agrega as linhas por ação de conversão (campanha × dia × ação) em eventos:
+ *   - "gads.<id>": cada ação de conversão, com TODAS as conversões dela
+ *     (all_conversions) — inclui as secundárias, como carrinho e visitas.
+ *   - "std.<evento>": por categoria da ação. Se alguma ação da categoria é
+ *     primária (entra na coluna "Conversões"), contam só as primárias — evita
+ *     somar a mesma compra vinda da tag do Google e do GA4. Sem nenhuma
+ *     primária, contam todas as ações da categoria.
+ */
+export function aggregateConversionRows(rows: GoogleRow[]) {
+  const actionId = (r: GoogleRow) => r.segments?.conversionAction?.split("/").pop() ?? "";
+  const stdOf = (r: GoogleRow) =>
+    GOOGLE_CATEGORY_STD[r.segments?.conversionActionCategory ?? ""] as string | undefined;
+
+  // Ações primárias no período (tiveram "conversions" > 0) e eventos padronizados que têm alguma.
+  const primaryActions = new Set<string>();
+  for (const r of rows) if (Number(r.metrics?.conversions || 0) > 0) primaryActions.add(actionId(r));
+  const stdWithPrimary = new Set<string>();
+  for (const r of rows) {
+    const std = stdOf(r);
+    if (std && primaryActions.has(actionId(r))) stdWithPrimary.add(std);
+  }
+
+  const byCampaign = new Map<string, EventMaps>();
+  const byDate = new Map<string, EventMaps>();
+  const labels: Record<string, string> = {};
+  const add = (map: Map<string, EventMaps>, k: string, key: string, n: number, v: number) => {
+    if (!k) return;
+    const cur = map.get(k) ?? { events: {}, eventValues: {} };
+    cur.events[key] = (cur.events[key] ?? 0) + n;
+    cur.eventValues[key] = (cur.eventValues[key] ?? 0) + v;
+    map.set(k, cur);
+  };
+
+  for (const r of rows) {
+    const id = actionId(r);
+    if (!id) continue;
+    const raw = `gads.${id}`;
+    labels[raw] = r.segments?.conversionActionName || `Conversão ${id}`;
+    const all = Number(r.metrics?.allConversions || 0);
+    const allValue = Number(r.metrics?.allConversionsValue || 0);
+    const campaign = r.campaign?.id ?? "";
+    const date = r.segments?.date ?? "";
+    for (const [map, k] of [[byCampaign, campaign], [byDate, date]] as const) {
+      add(map, k, raw, all, allValue);
+    }
+
+    const std = stdOf(r);
+    if (!std) continue;
+    const onlyPrimary = stdWithPrimary.has(std);
+    if (onlyPrimary && !primaryActions.has(id)) continue;
+    const n = onlyPrimary ? Number(r.metrics?.conversions || 0) : all;
+    const v = onlyPrimary ? Number(r.metrics?.conversionsValue || 0) : allValue;
+    for (const [map, k] of [[byCampaign, campaign], [byDate, date]] as const) {
+      add(map, k, `std.${std}`, n, v);
+    }
+  }
+  return { byCampaign, byDate, labels };
 }
 
 async function search(
@@ -182,7 +273,7 @@ export const googleAdsProvider: AdsProvider = {
               metrics.cost_micros, metrics.impressions, metrics.clicks,
               metrics.conversions, metrics.conversions_value
        FROM campaign
-       WHERE segments.date DURING ${DURING[period]}`,
+       WHERE ${dateClause(period)}`,
       accessToken,
       cred.loginCustomerId,
     );
@@ -198,6 +289,37 @@ export const googleAdsProvider: AdsProvider = {
       currency = info[0]?.customer?.currencyCode || "BRL";
     }
 
+    // Eventos por ação de conversão (consulta separada: segmentar por ação
+    // não aceita custo/impressões). Falha aqui não derruba a coleta.
+    let conv: ReturnType<typeof aggregateConversionRows> | null = null;
+    let eventsError: string | undefined;
+    try {
+      conv = aggregateConversionRows(
+        await search(
+          customerId,
+          `SELECT campaign.id, segments.date, segments.conversion_action,
+                  segments.conversion_action_name, segments.conversion_action_category,
+                  metrics.conversions, metrics.conversions_value,
+                  metrics.all_conversions, metrics.all_conversions_value
+           FROM campaign
+           WHERE ${dateClause(period)}`,
+          accessToken,
+          cred.loginCustomerId,
+        ),
+      );
+    } catch (err) {
+      eventsError = err instanceof Error ? err.message : String(err);
+    }
+    const eventFields = (ev: EventMaps | undefined) =>
+      conv
+        ? {
+            events: ev?.events ?? {},
+            eventValues: ev?.eventValues ?? {},
+            purchases: ev?.events["std.purchase"] ?? 0,
+            leads: ev?.events["std.lead"] ?? 0,
+          }
+        : {};
+
     const campaigns: CampaignMetrics[] = rows
       .map((r) => ({
         campaignId: r.campaign?.id || "",
@@ -207,11 +329,51 @@ export const googleAdsProvider: AdsProvider = {
         clicks: Number(r.metrics?.clicks || 0),
         conversions: Number(r.metrics?.conversions || 0),
         revenue: Number(r.metrics?.conversionsValue || 0),
+        ...eventFields(conv?.byCampaign.get(r.campaign?.id ?? "")),
       }))
       // Campanhas sem nenhuma entrega no período só poluem a tabela.
       .filter((c) => c.spend > 0 || c.impressions > 0 || c.conversions > 0);
 
-    return { ...sumCampaigns(campaigns, currency), source: "live" };
+    // Série diária do mesmo período (base dos gráficos). Falha aqui não
+    // derruba a coleta: os totais e as campanhas continuam valendo.
+    let daily: DailyPoint[] | undefined;
+    let dailyError: string | undefined;
+    try {
+      const dayRows = await search(
+        customerId,
+        `SELECT segments.date, metrics.cost_micros, metrics.impressions,
+                metrics.clicks, metrics.conversions, metrics.conversions_value
+         FROM customer
+         WHERE ${dateClause(period)}
+         ORDER BY segments.date`,
+        accessToken,
+        cred.loginCustomerId,
+      );
+      daily = fillDailyGaps(
+        dayRows
+          .filter((r) => r.segments?.date)
+          .map((r) => ({
+            date: r.segments!.date!,
+            spend: Number(r.metrics?.costMicros || 0) / 1_000_000,
+            impressions: Number(r.metrics?.impressions || 0),
+            clicks: Number(r.metrics?.clicks || 0),
+            conversions: Number(r.metrics?.conversions || 0),
+            revenue: Number(r.metrics?.conversionsValue || 0),
+            ...eventFields(conv?.byDate.get(r.segments!.date!)),
+          })),
+      );
+    } catch (err) {
+      dailyError = err instanceof Error ? err.message : String(err);
+    }
+
+    return {
+      ...sumCampaigns(campaigns, currency),
+      daily,
+      dailyError,
+      eventLabels: conv?.labels,
+      eventsError,
+      source: "live",
+    };
   },
 };
 

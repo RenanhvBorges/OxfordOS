@@ -10,7 +10,7 @@ import {
   clients,
   clientMembers,
 } from "@/db/schema";
-import { eq, desc, isNull, asc, and } from "drizzle-orm";
+import { and, eq, desc, isNull, asc, inArray } from "drizzle-orm";
 
 // Consultas compartilhadas do Modo Interno (server-side).
 
@@ -28,7 +28,8 @@ export async function listCollaborators() {
       roleName: roles.name,
     })
     .from(userRoles)
-    .innerJoin(roles, eq(userRoles.roleId, roles.id));
+    .innerJoin(roles, eq(userRoles.roleId, roles.id))
+    .where(eq(roles.isActive, true));
 
   const rolesByUser = new Map<string, { key: string; name: string }[]>();
   for (const r of allUserRoles) {
@@ -51,8 +52,23 @@ export async function listPendingInvitations() {
     .orderBy(desc(invitations.createdAt));
 }
 
+/** Cargos habilitados (os de outros setores ficam fora das telas de Admin). */
 export async function listRoles() {
-  return db.select().from(roles).orderBy(asc(roles.name));
+  return db
+    .select()
+    .from(roles)
+    .where(eq(roles.isActive, true))
+    .orderBy(asc(roles.name));
+}
+
+/** Descarta ids de cargos desativados/inexistentes (entrada vinda do cliente). */
+export async function onlyActiveRoleIds(roleIds: string[]): Promise<string[]> {
+  if (roleIds.length === 0) return [];
+  const rows = await db
+    .select({ id: roles.id })
+    .from(roles)
+    .where(and(inArray(roles.id, roleIds), eq(roles.isActive, true)));
+  return rows.map((r) => r.id);
 }
 
 export async function listPermissions() {
@@ -104,22 +120,42 @@ export async function getRoleWithPermissions(roleId: string) {
 }
 
 /** Equipe de tráfego elencada em um cliente. */
+/** Cargos que entram na Equipe do cliente (além do PM). */
+export const TEAM_ROLE_KEYS = ["gestor_trafego", "cs"] as const;
+
+/** Equipe do cliente (além do PM), com os cargos de equipe de cada um. */
 export async function listClientMembers(clientId: string) {
-  return db
-    .select({ id: users.id, name: users.name })
+  const rows = await db
+    .select({ id: users.id, name: users.name, roleKey: roles.key })
     .from(clientMembers)
     .innerJoin(users, eq(clientMembers.userId, users.id))
+    .leftJoin(userRoles, eq(userRoles.userId, users.id))
+    .leftJoin(roles, eq(userRoles.roleId, roles.id))
     .where(eq(clientMembers.clientId, clientId))
     .orderBy(asc(users.name));
+  return groupRoles(rows);
 }
 
-/** Gestores de Tráfego ativos (candidatos à equipe de um cliente). */
-export async function listTrafficManagers() {
-  return db
-    .selectDistinct({ id: users.id, name: users.name })
+/** Gestores de Tráfego e CS ativos (candidatos à equipe de um cliente). */
+export async function listTeamCandidates() {
+  const rows = await db
+    .select({ id: users.id, name: users.name, roleKey: roles.key })
     .from(users)
     .innerJoin(userRoles, eq(userRoles.userId, users.id))
     .innerJoin(roles, eq(userRoles.roleId, roles.id))
-    .where(and(eq(users.isActive, true), eq(roles.key, "gestor_trafego")))
+    .where(and(eq(users.isActive, true), inArray(roles.key, [...TEAM_ROLE_KEYS])))
     .orderBy(asc(users.name));
+  return groupRoles(rows);
+}
+
+function groupRoles(rows: { id: string; name: string; roleKey: string | null }[]) {
+  const byId = new Map<string, { id: string; name: string; roleKeys: string[] }>();
+  for (const r of rows) {
+    const cur = byId.get(r.id) ?? { id: r.id, name: r.name, roleKeys: [] };
+    if (r.roleKey && (TEAM_ROLE_KEYS as readonly string[]).includes(r.roleKey)) {
+      cur.roleKeys.push(r.roleKey);
+    }
+    byId.set(r.id, cur);
+  }
+  return [...byId.values()];
 }

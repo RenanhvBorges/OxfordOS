@@ -9,7 +9,7 @@ import {
   roles,
   permissions,
 } from "@/db/schema";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 
 export interface CurrentUser {
   id: string;
@@ -29,14 +29,22 @@ export interface CurrentUser {
 export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   const session = await auth.api.getSession({ headers: await headers() });
   if (!session?.user) return null;
+  return loadUserById(session.user.id);
+});
 
+/**
+ * Carrega um usuário e suas permissões efetivas pelo id, sem depender de
+ * sessão. Usado por processos em segundo plano (ex: agendamentos dos agentes)
+ * que precisam aplicar o escopo de um usuário. Mesma regra do getCurrentUser.
+ */
+export async function loadUserById(userId: string): Promise<CurrentUser | null> {
   // Busca o registro do usuário no banco. Os campos customizados (is_admin,
   // is_active) não vêm no session.user do Better Auth, e ler do banco também
   // garante que uma desativação recente tenha efeito imediato.
   const [u] = await db
     .select()
     .from(users)
-    .where(eq(users.id, session.user.id))
+    .where(eq(users.id, userId))
     .limit(1);
   if (!u) return null;
 
@@ -45,7 +53,7 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
     .select({ id: roles.id, key: roles.key })
     .from(userRoles)
     .innerJoin(roles, eq(userRoles.roleId, roles.id))
-    .where(eq(userRoles.userId, u.id));
+    .where(and(eq(userRoles.userId, u.id), eq(roles.isActive, true)));
 
   const roleIds = roleRows.map((r) => r.id);
 
@@ -69,7 +77,7 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
     roleKeys: roleRows.map((r) => r.key),
     permissions: new Set(permKeys),
   };
-});
+}
 
 /** Admin tem acesso total; caso contrário, checa a permissão específica. */
 export function can(user: CurrentUser | null, permission: string): boolean {

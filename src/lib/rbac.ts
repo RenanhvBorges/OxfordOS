@@ -29,6 +29,10 @@ export const PERMISSIONS = {
   "clientes.editar": "Editar dados de clientes",
   "clientes.gerenciar_integracoes":
     "Ver e editar credenciais de API das plataformas do cliente",
+  "clientes.excluir":
+    "Excluir clientes definitivamente (com tarefas, entregáveis e integrações)",
+  "clientes.definir_kpis":
+    "Definir os KPIs e gráficos do dashboard interno do cliente",
 
   // Módulo Entregáveis / Aprovações
   "entregaveis.criar": "Criar entregável para aprovação do cliente",
@@ -49,6 +53,9 @@ export const PERMISSIONS = {
   // Módulo Gestão (dashboards gerenciais agregados)
   "gestao.ver_setor": "Ver dashboard gerencial do próprio macro-setor",
   "gestao.ver_empresa": "Ver dashboard gerencial de toda a empresa",
+
+  // Módulo Agentes de IA (PRD §12)
+  "agentes.gerenciar": "Criar e usar agentes de IA próprios (chaves de provedor, prompt, log)",
 } as const;
 
 export type PermissionKey = keyof typeof PERMISSIONS;
@@ -80,6 +87,12 @@ export interface RoleDef {
   description: string;
   /** Permissões padrão além do BASELINE. Admins (is_admin) ignoram isto. */
   permissions: PermissionKey[];
+  /**
+   * Cargo habilitado no sistema (padrão: sim). Foco atual: setor de
+   * Operações — cargos de outros setores ficam desativados (sem acesso e
+   * ocultos nas telas de Admin) até esses setores entrarem no app.
+   */
+  active?: boolean;
 }
 
 export const ROLES: RoleDef[] = [
@@ -113,6 +126,7 @@ export const ROLES: RoleDef[] = [
     sector: "financeiro",
     description: "Dashboard gerencial do próprio macro-setor.",
     permissions: ["gestao.ver_setor"],
+    active: false,
   },
   {
     key: "cmo",
@@ -121,6 +135,7 @@ export const ROLES: RoleDef[] = [
     description:
       "Marketing da própria Oxford. Dashboard gerencial do próprio setor.",
     permissions: ["gestao.ver_setor"],
+    active: false,
   },
   {
     key: "cso",
@@ -128,6 +143,7 @@ export const ROLES: RoleDef[] = [
     sector: "comercial",
     description: "Dashboard gerencial do próprio macro-setor.",
     permissions: ["gestao.ver_setor"],
+    active: false,
   },
 
   // ----- HEADS (supervisores técnicos de área) -----
@@ -180,12 +196,15 @@ export const ROLES: RoleDef[] = [
       "clientes.criar",
       "clientes.editar",
       "clientes.gerenciar_integracoes",
+      "clientes.excluir",
+      "clientes.definir_kpis",
       "entregaveis.criar",
       "entregaveis.enviar_cliente",
       "entregaveis.aprovar_interno",
       "entregaveis.ver_log",
       "performance.ver_carteira",
       "performance.ver_cliente",
+      "agentes.gerenciar",
     ],
   },
 
@@ -241,6 +260,7 @@ export const ROLES: RoleDef[] = [
     sector: "comercial",
     description: "Fora do fluxo operacional no MVP (pipeline no Active Campaign).",
     permissions: [],
+    active: false,
   },
   {
     key: "sdr",
@@ -248,6 +268,7 @@ export const ROLES: RoleDef[] = [
     sector: "comercial",
     description: "Fora do fluxo operacional no MVP (pipeline no Active Campaign).",
     permissions: [],
+    active: false,
   },
 ];
 

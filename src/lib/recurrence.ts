@@ -53,6 +53,7 @@ export async function materializeRecurrences(
           description: tpl.description,
           objective: tpl.objective,
           assigneeId: tpl.assigneeId,
+          assigneeAgentId: tpl.assigneeAgentId,
           createdBy: tpl.createdBy,
           clientId: tpl.clientId,
           area: tpl.area,

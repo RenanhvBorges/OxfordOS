@@ -7,6 +7,8 @@ import { cn } from "@/lib/utils";
 export interface NavItem {
   href: string;
   label: string;
+  /** Contador (ex: não lidas). Some quando 0. */
+  badge?: number;
 }
 
 export function SideNav({
@@ -43,7 +45,14 @@ export function SideNav({
               cls,
             )}
           >
-            {item.label}
+            <span className="flex items-center justify-between gap-2">
+              {item.label}
+              {item.badge ? (
+                <span className="rounded-full bg-accent-500 px-1.5 text-[11px] font-semibold leading-5 text-white">
+                  {item.badge > 99 ? "99+" : item.badge}
+                </span>
+              ) : null}
+            </span>
           </Link>
         );
       })}

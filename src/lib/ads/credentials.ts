@@ -10,7 +10,13 @@ import { decrypt, encrypt } from "../crypto";
  *  3. variável de ambiente (META_ACCESS_TOKEN / GOOGLE_ADS_REFRESH_TOKEN).
  */
 
-export async function getPlatformCredential(platform: AdPlatform) {
+/**
+ * Chaves da tabela platform_credentials: as plataformas de anúncio mais as
+ * credenciais do app da Shopify (Client ID + Secret, cadastradas na tela).
+ */
+export type CredentialKey = AdPlatform | "shopify_app";
+
+export async function getPlatformCredential(platform: CredentialKey) {
   const [row] = await db
     .select()
     .from(platformCredentials)
@@ -20,7 +26,7 @@ export async function getPlatformCredential(platform: AdPlatform) {
 }
 
 export async function savePlatformCredential(params: {
-  platform: AdPlatform;
+  platform: CredentialKey;
   credential: string;
   accountLabel: string | null;
   updatedBy: string;
@@ -38,7 +44,7 @@ export async function savePlatformCredential(params: {
     .onConflictDoUpdate({ target: platformCredentials.platform, set: values });
 }
 
-export async function deletePlatformCredential(platform: AdPlatform) {
+export async function deletePlatformCredential(platform: CredentialKey) {
   await db.delete(platformCredentials).where(eq(platformCredentials.platform, platform));
 }
 
