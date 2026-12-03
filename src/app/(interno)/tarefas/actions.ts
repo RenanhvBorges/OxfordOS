@@ -5,8 +5,8 @@ import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { materializeRecurrences } from "@/lib/recurrence";
 import { db } from "@/db";
-import { aiAgents, tasks, users } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { agentClients, aiAgents, tasks, users } from "@/db/schema";
+import { and, eq } from "drizzle-orm";
 import { getCurrentUser, can } from "@/lib/session";
 import { runAgentTask } from "@/lib/agents/task-runner";
 import { checkAgentAssignee, parseAssigneeValue } from "@/lib/agents/task-assign";
@@ -176,6 +176,49 @@ export async function updateTaskAction(
       if ((input.clientId ?? null) !== (task.clientId ?? null)) {
         const chk = await checkAgentAssignee(user, input.assigneeAgentId, input.clientId ?? null);
         if (!chk.ok) return chk;
+      }
+    }
+  }
+
+  if (task.assigneeAgentId) {
+    // Agente pendente (ainda não executou): o texto da tarefa vira o prompt dele, que roda com as
+    // ferramentas do dono. Só o dono do agente pode mudar o conteúdo nesse intervalo.
+    const contentChanged =
+      (input.title ?? "") !== task.title ||
+      (input.description ?? null) !== (task.description ?? null) ||
+      (input.objective ?? null) !== (task.objective ?? null) ||
+      (input.briefing ?? null) !== (task.briefing ?? null);
+    if (contentChanged && !task.agentStartedAt) {
+      const [ag] = await db
+        .select({ ownerId: aiAgents.ownerId })
+        .from(aiAgents)
+        .where(eq(aiAgents.id, task.assigneeAgentId))
+        .limit(1);
+      if (ag && ag.ownerId !== user.id) {
+        return {
+          ok: false,
+          error: "Esta tarefa está atribuída a um agente que ainda não a executou: só o dono do agente pode alterar título, descrição, objetivo e briefing.",
+        };
+      }
+    }
+    // Trocou o cliente sem mexer no responsável: o vínculo do agente com o novo cliente precisa valer.
+    if (changes.assigneeAgentId === undefined && (input.clientId ?? null) !== (task.clientId ?? null)) {
+      const [ag] = await db
+        .select({ ownerId: aiAgents.ownerId })
+        .from(aiAgents)
+        .where(eq(aiAgents.id, task.assigneeAgentId))
+        .limit(1);
+      if (ag) {
+        const [link] = input.clientId
+          ? await db
+              .select({ c: agentClients.clientId })
+              .from(agentClients)
+              .where(and(eq(agentClients.agentId, task.assigneeAgentId), eq(agentClients.clientId, input.clientId)))
+              .limit(1)
+          : [];
+        if (!link) {
+          return { ok: false, error: "O agente responsável não está vinculado ao novo cliente." };
+        }
       }
     }
   }
