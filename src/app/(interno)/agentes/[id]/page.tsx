@@ -15,6 +15,9 @@ import { ConversationChat } from "../conversation-chat";
 import { clearTestAction, sendTestMessageAction } from "./actions";
 import { getMemory } from "@/lib/agents/memory-service";
 import { MemoryPanel } from "./memory-panel";
+import { listActionLog } from "@/lib/agents/actions/log-service";
+import { actionsEnabled } from "@/lib/agents/access";
+import { ActionsLog } from "./actions-log";
 import { RunLog } from "./run-log";
 import { SchedulesPanel } from "./schedules-panel";
 
@@ -26,6 +29,7 @@ const TABS = [
   { key: "memoria", label: "Memória" },
   { key: "testar", label: "Testar" },
   { key: "agendamentos", label: "Agendamentos" },
+  { key: "acoes", label: "Ações" },
   { key: "log", label: "Log" },
 ] as const;
 type Tab = (typeof TABS)[number]["key"];
@@ -86,6 +90,9 @@ export default async function AgentePage({
           schedules={await listSchedules(user.id, agent.id)}
           clients={(await listVisibleClients(user)).filter((c) => c.isActive).map((c) => ({ id: c.id, name: c.name }))}
         />
+      )}
+      {tab === "acoes" && (
+        <ActionsLog agentId={agent.id} rows={await listActionLog(user.id, agent.id)} enabled={actionsEnabled()} />
       )}
       {tab === "log" && <RunLog runs={await listRuns(user.id, agent.id)} />}
     </div>

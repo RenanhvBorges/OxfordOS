@@ -45,6 +45,8 @@ export interface ScheduleInput {
   enabled: boolean;
   notifyOwner: boolean;
   chatClientId: string;
+  /** Permite ações nas plataformas nesta execução agendada (só vale se o agente e o servidor também permitirem). */
+  allowActions: boolean;
 }
 
 type Row = typeof agentSchedules.$inferSelect;
@@ -139,9 +141,8 @@ async function validate(user: CurrentUser, input: ScheduleInput): Promise<Valida
       nextRunAt: input.enabled ? nextRunAt : null,
       notifyOwner: input.notifyOwner,
       chatClientId,
-      // Sempre falso até as ferramentas existirem: uma requisição forjada não pode
-      // gravar uma permissão que só passaria a valer depois (PRD §12.3).
-      allowActions: false,
+      // Decisão do dono; o registro de ferramentas ainda exige ação habilitada no agente e o interruptor do servidor.
+      allowActions: input.allowActions === true,
     },
   };
 }

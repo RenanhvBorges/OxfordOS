@@ -15,6 +15,7 @@ import { checkCron, isValidTimezone, localToUtc, nextCronRuns } from "@/lib/agen
 import { formatInTz } from "@/lib/agents/schedule-format";
 import { getAgent } from "@/lib/agents/agent-service";
 import { saveMemory } from "@/lib/agents/memory-service";
+import { undoAgentAction } from "@/lib/agents/actions/executor";
 
 export type TestActionResult = { ok: boolean; error?: string };
 
@@ -115,4 +116,14 @@ export async function saveMemoryAction(agentId: string, content: string): Promis
   if (!res.ok) return res;
   revalidatePath(`/agentes/${agentId}`);
   return { ok: true, message: "Memória salva." };
+}
+
+/** Desfaz uma ação do agente (só o dono, pela interface; o agente nunca desfaz). */
+export async function undoActionAction(agentId: string, logId: string): Promise<ScheduleActionResult> {
+  const auth = await agentsUserOrError();
+  if (!auth.ok) return auth;
+  if (typeof logId !== "string" || !/^[0-9a-f-]{36}$/i.test(logId)) return { ok: false, error: "Registro inválido." };
+  const res = await undoAgentAction(auth.user.id, logId);
+  revalidatePath(`/agentes/${agentId}`);
+  return res.ok ? { ok: true, message: res.message } : { ok: false, error: res.error };
 }

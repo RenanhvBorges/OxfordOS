@@ -6,6 +6,7 @@ import { Button, Card, Input, Label } from "@/components/ui";
 import { AgentAvatar } from "@/components/agent-avatar";
 import { AGENT_COLORS, colorByKey, randomColorKey, randomSeed } from "@/lib/agents/appearance";
 import { GROUP_LABEL, TOOL_CATALOG } from "@/lib/agents/tools/catalog";
+import { ACTION_CATALOG, DEFAULT_ACTION_LIMITS } from "@/lib/agents/actions/catalog";
 import { AGENT_TEMPLATES } from "@/lib/agents/templates";
 import { DEFAULT_MODEL, MAX_INSTRUCTIONS } from "@/lib/agents/meta";
 import type { AgentDTO } from "@/lib/agents/agent-service";
@@ -43,6 +44,8 @@ export function AgentForm({
   const [teamChat, setTeamChat] = useState(agent?.teamChat ?? true);
   const [tools, setTools] = useState<string[]>(agent?.tools ?? []);
   const [clientIds, setClientIds] = useState<string[]>(agent?.clientIds ?? []);
+  const [allowedActions, setAllowedActions] = useState<string[]>(agent?.allowedActions ?? []);
+  const [simulate, setSimulate] = useState(agent?.limits.actions.simulate ?? true);
   const [seed, setSeed] = useState(agent?.seed ?? initialAppearance?.seed ?? "novo");
   const [color, setColor] = useState(agent?.color ?? initialAppearance?.color ?? "azul");
   const [providerId, setProviderId] = useState(agent?.providerId ?? providers[0]?.id ?? "");
@@ -94,7 +97,15 @@ export function AgentForm({
       color,
       tools,
       clientIds,
+      allowedActions,
+      simulate,
+      maxActionsPerRun: String(data.get("maxActionsPerRun") ?? ""),
+      maxActionsPerDay: String(data.get("maxActionsPerDay") ?? ""),
+      maxBudgetChangePct: String(data.get("maxBudgetChangePct") ?? ""),
     };
+    if (!simulate && allowedActions.length && !(agent && !agent.limits.actions.simulate)) {
+      if (!confirm("Simulação DESLIGADA: este agente vai alterar campanhas de verdade nas plataformas (dentro dos limites). Confirmar?")) return;
+    }
     setMsg(null);
     startTransition(async () => {
       const res = agent ? await updateAgentAction(agent.id, input) : await createAgentAction(input);
@@ -330,6 +341,56 @@ export function AgentForm({
             chamam no chat da equipe só dão acesso de leitura, e só ao cliente daquele chat.
           </p>
         </fieldset>
+
+        {tools.includes("acoes_plataformas") && (
+          <fieldset className="rounded-lg border border-warning/40 p-3">
+            <legend className="px-1 text-sm font-medium text-ink-800">Ações nas plataformas (Meta e Google Ads)</legend>
+            <div className="grid gap-2">
+              {ACTION_CATALOG.map((a) => (
+                <label key={a.key} className="flex items-start gap-2 text-sm text-ink-700">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={allowedActions.includes(a.key)}
+                    onChange={() => toggle(allowedActions, setAllowedActions, a.key)}
+                  />
+                  <span>
+                    {a.label}
+                    <span className="block text-xs text-ink-500">{a.description}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+            <label className="mt-3 flex items-start gap-2 text-sm text-ink-700">
+              <input type="checkbox" className="mt-0.5" checked={simulate} onChange={(e) => setSimulate(e.target.checked)} />
+              <span>
+                Modo simulação (recomendado até validar)
+                <span className="block text-xs text-ink-500">
+                  O agente &quot;age&quot; e o log registra, mas nada é enviado à plataforma.
+                </span>
+              </span>
+            </label>
+            <div className="mt-3 grid gap-3 md:grid-cols-3">
+              <div>
+                <Label htmlFor="maxActionsPerRun">Ações por execução</Label>
+                <Input id="maxActionsPerRun" name="maxActionsPerRun" type="number" min={1} max={50} defaultValue={agent?.limits.actions.maxActionsPerRun ?? ""} placeholder={`${DEFAULT_ACTION_LIMITS.maxActionsPerRun} (padrão)`} />
+              </div>
+              <div>
+                <Label htmlFor="maxActionsPerDay">Ações por dia</Label>
+                <Input id="maxActionsPerDay" name="maxActionsPerDay" type="number" min={1} max={500} defaultValue={agent?.limits.actions.maxActionsPerDay ?? ""} placeholder={`${DEFAULT_ACTION_LIMITS.maxActionsPerDay} (padrão)`} />
+              </div>
+              <div>
+                <Label htmlFor="maxBudgetChangePct">Variação máx. do orçamento (%)</Label>
+                <Input id="maxBudgetChangePct" name="maxBudgetChangePct" type="number" min={1} max={100} defaultValue={agent?.limits.actions.maxBudgetChangePct ?? ""} placeholder={`${DEFAULT_ACTION_LIMITS.maxBudgetChangePct} (padrão)`} />
+              </div>
+            </div>
+            <p className="mt-2 text-xs text-ink-500">
+              Ações só rodam no seu chat privado ou em agendamentos com &quot;permitir ações&quot; ligado, e só se o
+              interruptor geral (AGENTS_ACTIONS_ENABLED) estiver ativo no servidor. Um objeto só tem o orçamento
+              alterado uma vez a cada 24h.
+            </p>
+          </fieldset>
+        )}
 
         <fieldset className="rounded-lg border border-ink-100 p-3">
           <legend className="px-1 text-sm font-medium text-ink-800">Clientes em que o agente atua</legend>
