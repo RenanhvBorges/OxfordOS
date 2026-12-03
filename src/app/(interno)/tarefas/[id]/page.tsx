@@ -14,17 +14,21 @@ import { getStepForTask } from "@/lib/onboarding-service";
 import { phaseLabel } from "@/lib/onboarding-meta";
 import { listDeliverablesForTask } from "@/lib/deliverable-service";
 import { db } from "@/db";
-import { deliverableLinks } from "@/db/schema";
-import { inArray } from "drizzle-orm";
+import { aiAgents, deliverableLinks } from "@/db/schema";
+import { eq, inArray } from "drizzle-orm";
 import { listActiveUsers, listClients } from "@/lib/queries";
 import { Badge } from "@/components/ui";
 import { toLocalInput, TZ } from "@/lib/dates";
 import { STATUS_META, AREA_META, RECURRENCE_META, isOverdue } from "@/lib/tasks";
 import type { TaskStatus, TaskArea, Recurrence } from "@/db/schema";
+import { listAssignableAgents } from "@/lib/agents/task-assign";
 import { TaskDetailClient } from "./task-detail-client";
 import type { TaskCardData } from "@/components/task-card";
 import type { TaskDefaults } from "@/components/task-form";
 
+
+// "Executar agora" do agente roda dentro da action desta página e pode levar dezenas de segundos.
+export const maxDuration = 120;
 
 export default async function TaskPage({
   params,
@@ -59,6 +63,28 @@ export default async function TaskPage({
     getStepForTask(id),
   ]);
 
+  // Agentes do seletor: os do usuário + o responsável atual (mesmo sendo de outra pessoa).
+  const assignable = await listAssignableAgents(user);
+  const [currentAgent] = full.assigneeAgentId
+    ? await db
+        .select({ id: aiAgents.id, name: aiAgents.name, ownerId: aiAgents.ownerId })
+        .from(aiAgents)
+        .where(eq(aiAgents.id, full.assigneeAgentId))
+        .limit(1)
+    : [];
+  const agents = [...assignable];
+  if (currentAgent && !agents.some((a) => a.id === currentAgent.id)) {
+    agents.push({ id: currentAgent.id, name: currentAgent.name });
+  }
+  const agentInfo = currentAgent
+    ? {
+        name: currentAgent.name,
+        startedAt: full.agentStartedAt ? full.agentStartedAt.toISOString() : null,
+        canRerun:
+          currentAgent.ownerId === user.id && (status === "a_fazer" || status === "em_execucao"),
+      }
+    : null;
+
   // Seletor de cliente: só os visíveis (+ o cliente atual da tarefa).
   const clients = allClients.filter(
     (c) => visibleIds === "all" || visibleIds.includes(c.id) || c.id === full.clientId,
@@ -85,6 +111,7 @@ export default async function TaskPage({
     description: full.description,
     objective: full.objective,
     assigneeId: full.assigneeId,
+    assigneeAgentId: full.assigneeAgentId,
     clientId: full.clientId,
     area: full.area,
     platform: full.platform,
@@ -213,6 +240,8 @@ export default async function TaskPage({
         }))}
         clients={clients.map((c) => ({ id: c.id, name: c.name }))}
         users={users.map((u) => ({ id: u.id, name: u.name }))}
+        agents={agents}
+        agentInfo={agentInfo}
         canMutate={canMutate}
         canReassign={canReassign}
         canDelete={canDelete}

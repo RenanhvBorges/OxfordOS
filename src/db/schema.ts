@@ -327,6 +327,12 @@ export const tasks = pgTable(
     createdBy: uuid("created_by").references(() => users.id, {
       onDelete: "set null",
     }),
+    // Responsável pode ser um agente de IA (nunca junto com uma pessoa). O agente executa
+    // a tarefa na data de início; `agentStartedAt` marca que a execução já foi reivindicada.
+    assigneeAgentId: uuid("assignee_agent_id").references(() => aiAgents.id, {
+      onDelete: "set null",
+    }),
+    agentStartedAt: timestamp("agent_started_at"),
 
     // Where — onde (cliente/projeto + área + plataforma)
     clientId: uuid("client_id").references(() => clients.id, {
@@ -365,6 +371,7 @@ export const tasks = pgTable(
   },
   (t) => [
     index("tasks_assignee_idx").on(t.assigneeId),
+    index("tasks_assignee_agent_idx").on(t.assigneeAgentId),
     index("tasks_client_idx").on(t.clientId),
     index("tasks_status_idx").on(t.status),
     index("tasks_parent_idx").on(t.parentTaskId),

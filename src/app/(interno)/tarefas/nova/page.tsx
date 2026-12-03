@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { getCurrentUser, can } from "@/lib/session";
 import { listActiveUsers } from "@/lib/queries";
 import { listVisibleClients } from "@/lib/scope";
+import { listAssignableAgents } from "@/lib/agents/task-assign";
 import { TaskForm } from "@/components/task-form";
 
 export default async function NovaTarefaPage({
@@ -14,9 +15,10 @@ export default async function NovaTarefaPage({
   if (!can(user, "tarefas.criar")) redirect("/");
 
   const { clientId, area } = await searchParams;
-  const [clients, users] = await Promise.all([
+  const [clients, users, agents] = await Promise.all([
     listVisibleClients(user),
     listActiveUsers(),
+    listAssignableAgents(user),
   ]);
 
   return (
@@ -36,6 +38,7 @@ export default async function NovaTarefaPage({
         defaults={{ assigneeId: user.id, clientId: clientId ?? null, area }}
         clients={clients.map((c) => ({ id: c.id, name: c.name }))}
         users={users.map((u) => ({ id: u.id, name: u.name }))}
+        agents={agents}
       />
     </div>
   );

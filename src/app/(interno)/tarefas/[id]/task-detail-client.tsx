@@ -14,6 +14,7 @@ import {
   removeLinkAction,
   createTaskAction,
   deleteTaskAction,
+  rerunAgentTaskAction,
 } from "../actions";
 import { raiseSosAction } from "../sos-actions";
 import {
@@ -21,6 +22,7 @@ import {
   sendDeliverableAction,
 } from "../deliverable-actions";
 import { TZ } from "@/lib/dates";
+import { Markdown } from "@/components/markdown";
 
 interface LinkRow {
   id: string;
@@ -53,6 +55,8 @@ interface ActivityRow {
 }
 
 const ACTION_LABELS: Record<string, string> = {
+  agente_executou: "executou a tarefa e entregou",
+  agente_falhou: "não conseguiu executar a tarefa",
   criou: "criou a tarefa",
   editou: "editou a tarefa",
   mudou_status: "mudou o status",
@@ -79,6 +83,8 @@ export function TaskDetailClient({
   activity,
   clients,
   users,
+  agents,
+  agentInfo,
   canMutate,
   canReassign,
   canDelete,
@@ -98,6 +104,8 @@ export function TaskDetailClient({
   activity: ActivityRow[];
   clients: TaskFormOption[];
   users: TaskFormOption[];
+  agents: TaskFormOption[];
+  agentInfo: { name: string; startedAt: string | null; canRerun: boolean } | null;
   canMutate: boolean;
   canReassign: boolean;
   canDelete: boolean;
@@ -124,6 +132,7 @@ export function TaskDetailClient({
           defaults={defaults}
           clients={clients}
           users={users}
+          agents={agents}
           canReassign={canReassign}
         />
       </div>
@@ -178,6 +187,8 @@ export function TaskDetailClient({
 
       {/* Coluna lateral */}
       <div className="space-y-6">
+        {agentInfo && <AgentPanel taskId={taskId} info={agentInfo} />}
+
         <StatusControl
           taskId={taskId}
           status={status}
@@ -194,10 +205,15 @@ export function TaskDetailClient({
               {activity.map((a) => (
                 <li key={a.id} className="text-sm">
                   <p className="text-ink-700">
-                    <span className="font-medium">{a.userName ?? "Alguém"}</span>{" "}
+                    <span className="font-medium">
+                      {a.userName ?? (a.action.startsWith("agente_") ? "Agente de IA" : "Alguém")}
+                    </span>{" "}
                     {ACTION_LABELS[a.action] ?? a.action}
-                    {a.detail ? ` — ${a.detail}` : ""}
+                    {a.detail && a.action !== "agente_executou" ? ` — ${a.detail}` : ""}
                   </p>
+                  {a.detail && a.action === "agente_executou" && (
+                    <Markdown className="mt-1 text-ink-700">{a.detail}</Markdown>
+                  )}
                   <p className="text-xs text-ink-400">
                     {new Intl.DateTimeFormat("pt-BR", {
     timeZone: TZ,
@@ -216,6 +232,51 @@ export function TaskDetailClient({
         {canDelete && <DangerZone taskId={taskId} />}
       </div>
     </div>
+  );
+}
+
+function AgentPanel({
+  taskId,
+  info,
+}: {
+  taskId: string;
+  info: { name: string; startedAt: string | null; canRerun: boolean };
+}) {
+  const [pending, startTransition] = useTransition();
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  return (
+    <Card className="space-y-2 p-6">
+      <h2 className="text-sm font-semibold text-ink-700">Agente responsável</h2>
+      <p className="text-sm text-ink-800">{info.name}</p>
+      <p className="text-xs text-ink-500">
+        {info.startedAt
+          ? `Execução iniciada em ${new Intl.DateTimeFormat("pt-BR", {
+              timeZone: TZ,
+              day: "2-digit",
+              month: "short",
+              hour: "2-digit",
+              minute: "2-digit",
+            }).format(new Date(info.startedAt))}.`
+          : "Executa na data de início da tarefa (a verificação roda a cada poucos minutos)."}
+      </p>
+      {info.canRerun && (
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={pending}
+          onClick={() => {
+            setMsg(null);
+            startTransition(async () => {
+              const res = await rerunAgentTaskAction(taskId);
+              setMsg({ ok: res.ok, text: res.ok ? (res.message ?? "Executado.") : (res.error ?? "Erro.") });
+            });
+          }}
+        >
+          {pending ? "Executando…" : info.startedAt ? "Executar de novo" : "Executar agora"}
+        </Button>
+      )}
+      {msg && <p className={`text-xs ${msg.ok ? "text-success" : "text-danger"}`}>{msg.text}</p>}
+    </Card>
   );
 }
 
