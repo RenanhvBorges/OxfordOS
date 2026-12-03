@@ -54,7 +54,7 @@ const STALE_RUN_MS = 10 * 60 * 1000;
 export async function startRun(args: {
   agent: AgentRow;
   provider: string;
-  origin: "teste" | "agendada" | "chat";
+  origin: "teste" | "agendada" | "chat" | "tarefa";
   triggeredBy: string | null;
   scheduleId?: string | null;
   /** Chat da equipe onde o agente foi chamado (para o indicador "digitando…"). */

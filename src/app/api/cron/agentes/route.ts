@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { timingSafeEqual } from "crypto";
 import { processDueSchedules } from "@/lib/agents/schedule-runner";
+import { processDueAgentTasks } from "@/lib/agents/task-runner";
 
 export const dynamic = "force-dynamic";
 // Cada chamada roda até 3 agendamentos em paralelo; o provedor pode levar dezenas de segundos.
@@ -17,7 +18,7 @@ function authorized(req: NextRequest): boolean {
 }
 
 /**
- * Dispara os agendamentos vencidos dos agentes de IA. Um agendador externo
+ * Dispara os agendamentos vencidos dos agentes de IA e as tarefas cujo responsável é um agente e a data de início chegou. Um agendador externo
  * (GitHub Actions, ver .github/workflows/agentes-agendados.yml) chama isto com
  * `Authorization: Bearer $CRON_SECRET`, o mesmo segredo dos avisos de chamados.
  */
@@ -29,7 +30,16 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
   }
   try {
-    return NextResponse.json({ ok: true, ...(await processDueSchedules()) });
+    // Independentes: uma falha em tarefas não impede os agendamentos (e vice-versa).
+    const [schedules, agentTasks] = await Promise.allSettled([processDueSchedules(), processDueAgentTasks()]);
+    if (schedules.status === "rejected") console.error("[agentes] agendador falhou", schedules.reason);
+    if (agentTasks.status === "rejected") console.error("[agentes] tarefas de agente falharam", agentTasks.reason);
+    if (schedules.status === "rejected" && agentTasks.status === "rejected") throw new Error("ambos falharam");
+    return NextResponse.json({
+      ok: true,
+      ...(schedules.status === "fulfilled" ? schedules.value : { ran: 0 }),
+      tasks: agentTasks.status === "fulfilled" ? agentTasks.value.ran : 0,
+    });
   } catch (err) {
     console.error("[agentes] agendador falhou", err);
     return NextResponse.json({ error: "Falha ao processar agendamentos." }, { status: 500 });

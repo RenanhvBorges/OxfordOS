@@ -5,6 +5,7 @@ import {
   taskLinks,
   taskActivity,
   clients,
+  aiAgents,
   users,
   type TaskStatus,
 } from "@/db/schema";
@@ -46,7 +47,9 @@ const taskListColumns = {
   clientId: tasks.clientId,
   clientName: clients.name,
   assigneeId: tasks.assigneeId,
-  assigneeName: assigneeAlias.name,
+  assigneeAgentId: tasks.assigneeAgentId,
+  // Pessoa ou, se o responsável é um agente de IA, o nome dele marcado como agente.
+  assigneeName: sql<string | null>`coalesce(${assigneeAlias.name}, ${aiAgents.name} || ' (agente)')`,
   requiresClientApproval: tasks.requiresClientApproval,
   recurrence: tasks.recurrence,
   parentTaskId: tasks.parentTaskId,
@@ -58,7 +61,8 @@ function baseTaskQuery() {
     .select(taskListColumns)
     .from(tasks)
     .leftJoin(clients, eq(tasks.clientId, clients.id))
-    .leftJoin(assigneeAlias, eq(tasks.assigneeId, assigneeAlias.id));
+    .leftJoin(assigneeAlias, eq(tasks.assigneeId, assigneeAlias.id))
+    .leftJoin(aiAgents, eq(tasks.assigneeAgentId, aiAgents.id));
 }
 
 export type TaskListItem = Awaited<ReturnType<typeof listMyTasks>>[number];
@@ -164,6 +168,7 @@ export async function listTasksForGantt(
     .from(tasks)
     .leftJoin(clients, eq(tasks.clientId, clients.id))
     .leftJoin(assigneeAlias, eq(tasks.assigneeId, assigneeAlias.id))
+    .leftJoin(aiAgents, eq(tasks.assigneeAgentId, aiAgents.id))
     .where(
       and(
         isNull(tasks.parentTaskId),
@@ -251,6 +256,8 @@ export interface TaskInput {
   description?: string | null;
   objective?: string | null;
   assigneeId?: string | null;
+  /** Agente de IA responsável (exclusivo com assigneeId). */
+  assigneeAgentId?: string | null;
   clientId?: string | null;
   area: string;
   platform?: string | null;
@@ -274,7 +281,7 @@ export async function createTask(input: TaskInput, createdBy: string) {
 
 export async function updateTask(
   taskId: string,
-  input: Partial<Omit<TaskInput, "parentTaskId">>,
+  input: Partial<Omit<TaskInput, "parentTaskId">> & { agentStartedAt?: Date | null },
   userId: string,
 ) {
   await db
