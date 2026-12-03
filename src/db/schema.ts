@@ -1350,3 +1350,57 @@ export const metricSnapshotsRelations = relations(
     }),
   }),
 );
+
+// ---------------------------------------------------------------------------
+// Etapa 4: ações dos agentes nas plataformas de anúncio (log imutável, PRD §12.3)
+// ---------------------------------------------------------------------------
+
+export const AGENT_ACTION_STATUS = ["executada", "simulada", "recusada", "erro"] as const;
+export type AgentActionStatus = (typeof AGENT_ACTION_STATUS)[number];
+
+/**
+ * Só acrescenta: gatilhos no banco (migração 0023) bloqueiam UPDATE, DELETE e TRUNCATE.
+ * Por isso NÃO há chaves estrangeiras: excluir um agente, execução ou cliente não pode
+ * alterar nem apagar o log. Os nomes ficam copiados para continuarem legíveis.
+ * Desfazer = nova linha com `undoOfId` apontando para a original.
+ */
+export const agentActionLog = pgTable(
+  "agent_action_log",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    agentId: uuid("agent_id").notNull(),
+    agentName: text("agent_name").notNull(),
+    runId: uuid("run_id"),
+    // "chat" (privado), "agendada", ou "desfazer" (feito pelo PM na interface).
+    origin: text("origin").notNull(),
+    // Dono do agente (quem pode desfazer, mesmo se o agente for excluído depois).
+    ownerUserId: uuid("owner_user_id").notNull(),
+    triggeredByUserId: uuid("triggered_by_user_id"),
+    triggeredByName: text("triggered_by_name"),
+    clientId: uuid("client_id").notNull(),
+    clientName: text("client_name").notNull(),
+    platform: text("platform").notNull(),
+    accountId: text("account_id").notNull(),
+    // campaign | adset | ad | budget (Google: orçamento da campanha)
+    objectType: text("object_type").notNull(),
+    objectId: text("object_id").notNull(),
+    objectName: text("object_name"),
+    // pausar | ativar | orcamento
+    action: text("action").notNull(),
+    before: jsonb("before"),
+    after: jsonb("after"),
+    // Justificativa dada pelo agente (obrigatória para agir).
+    reason: text("reason"),
+    status: text("status").notNull(),
+    error: text("error"),
+    // Linha original que esta ação desfaz (só em origem "desfazer").
+    undoOfId: uuid("undo_of_id"),
+  },
+  (t) => [
+    index("agent_action_log_agent_idx").on(t.agentId, t.createdAt),
+    index("agent_action_log_client_idx").on(t.clientId, t.createdAt),
+    index("agent_action_log_undo_idx").on(t.undoOfId),
+    index("agent_action_log_object_idx").on(t.platform, t.accountId, t.objectId, t.createdAt),
+  ],
+);
