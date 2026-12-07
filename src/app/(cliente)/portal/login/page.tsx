@@ -1,7 +1,8 @@
 import { Card } from "@/components/ui";
+import { getAgencyName } from "@/lib/agency";
 
 // Sem login self-service: o acesso ao portal é sempre por um link gerado
-// pelo time da Oxford (aba Clientes → "Copiar link de acesso") e entregue
+// pelo time da agência (aba Clientes → "Copiar link de acesso") e entregue
 // manualmente (WhatsApp etc). Não há formulário de e-mail aqui — nada é
 // enviado pelo app, e um formulário desses não teria como provar que quem
 // digitou o e-mail é o dono da caixa.
@@ -11,6 +12,7 @@ export default async function PortalLoginPage({
   searchParams: Promise<{ erro?: string }>;
 }) {
   const { erro } = await searchParams;
+  const agencyName = await getAgencyName();
 
   return (
     <div className="mx-auto max-w-sm py-8">
@@ -29,9 +31,9 @@ export default async function PortalLoginPage({
 
       <Card className="p-6">
         <p className="text-sm text-ink-600">
-          O acesso é feito por um link enviado pelo seu time responsável na
-          Oxford. Se você ainda não recebeu ou o link expirou, peça um novo
-          diretamente ao seu contato na Oxford.
+          O acesso é feito por um link enviado pelo seu time responsável na{" "}
+          {agencyName}. Se você ainda não recebeu ou o link expirou, peça um
+          novo diretamente ao seu contato na {agencyName}.
         </p>
       </Card>
     </div>

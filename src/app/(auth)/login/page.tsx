@@ -4,11 +4,13 @@ import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { signIn } from "@/lib/auth-client";
 import { Button, Input, Label, Card } from "@/components/ui";
+import { safeInternalPath } from "@/lib/validation";
 
 function LoginForm() {
   const router = useRouter();
   const params = useSearchParams();
-  const next = params.get("next") || "/";
+  // Só caminhos internos: "?next=https://golpe.com" não pode tirar o usuário do app.
+  const next = safeInternalPath(params.get("next"));
   const justActivated = params.get("ativado") === "1";
 
   const [email, setEmail] = useState("");
@@ -23,7 +25,11 @@ function LoginForm() {
     try {
       const { error } = await signIn.email({ email, password });
       if (error) {
-        setError("E-mail ou senha inválidos.");
+        setError(
+          error.status === 429
+            ? "Muitas tentativas. Aguarde alguns minutos e tente de novo."
+            : "E-mail ou senha inválidos.",
+        );
         return;
       }
       router.push(next);
@@ -56,7 +62,7 @@ function LoginForm() {
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            placeholder="voce@oxford.com"
+            placeholder="voce@suaagencia.com"
           />
         </div>
         <div>

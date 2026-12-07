@@ -288,8 +288,8 @@ export function IntegrationsPanel({
               Avançado: credencial própria desta conta
             </summary>
             <p className="my-2">
-              Só use se a conta não estiver no Business Manager / MCC da Oxford.
-              Em branco, usa a conexão da Oxford (ou mantém a já salva).
+              Só use se a conta não estiver no Business Manager / MCC da agência.
+              Em branco, usa a conexão da agência (ou mantém a já salva).
             </p>
             <Input
               name="credential"

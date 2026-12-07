@@ -22,6 +22,9 @@ export async function raiseSosAction(
   const user = await getCurrentUser();
   if (!user) return { ok: false, error: "Não autenticado." };
   if (!theme.trim()) return { ok: false, error: "Informe o tema do travamento." };
+  if (theme.length > 200 || description.length > 10_000) {
+    return { ok: false, error: "Texto longo demais." };
+  }
 
   const [task] = await db.select().from(tasks).where(eq(tasks.id, taskId)).limit(1);
   if (!task) return { ok: false, error: "Tarefa não encontrada." };

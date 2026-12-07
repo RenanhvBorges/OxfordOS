@@ -4,11 +4,21 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { users, userRoles, invitations } from "@/db/schema";
 import { requireAdmin } from "@/lib/session";
-import { createInvitation, syncAdminFlag } from "@/lib/invitations";
+import {
+  createInvitation,
+  regenerateInvitationLink,
+  syncAdminFlag,
+} from "@/lib/invitations";
 import { onlyActiveRoleIds } from "@/lib/queries";
 import { and, eq, isNull, ne } from "drizzle-orm";
 
-export type ActionResult = { ok: boolean; error?: string; message?: string };
+export type ActionResult = {
+  ok: boolean;
+  error?: string;
+  message?: string;
+  /** Link de convite (só existe na resposta: o banco guarda o hash). */
+  url?: string;
+};
 
 export async function inviteCollaboratorAction(
   formData: FormData,
@@ -23,6 +33,9 @@ export async function inviteCollaboratorAction(
   if (!name || !email) {
     return { ok: false, error: "Nome e e-mail são obrigatórios." };
   }
+  if (name.length > 120 || email.length > 254 || !email.includes("@")) {
+    return { ok: false, error: "Nome ou e-mail inválido." };
+  }
 
   // Não convidar quem já é colaborador.
   const existing = await db
@@ -34,7 +47,7 @@ export async function inviteCollaboratorAction(
     return { ok: false, error: "Já existe um colaborador com este e-mail." };
   }
 
-  await createInvitation({
+  const { url } = await createInvitation({
     name,
     email,
     roleIds,
@@ -42,7 +55,22 @@ export async function inviteCollaboratorAction(
   });
 
   revalidatePath("/admin/usuarios");
-  return { ok: true, message: `Convite enviado para ${email}.` };
+  return {
+    ok: true,
+    url,
+    message: `Convite criado para ${email}. Link copiado: envie para a pessoa (vale 7 dias).`,
+  };
+}
+
+/** Gera um novo link para um convite pendente (o anterior deixa de valer). */
+export async function regenerateInviteLinkAction(
+  invitationId: string,
+): Promise<ActionResult> {
+  await requireAdmin();
+  const url = await regenerateInvitationLink(invitationId);
+  if (!url) return { ok: false, error: "Convite não encontrado ou já aceito." };
+  revalidatePath("/admin/usuarios");
+  return { ok: true, url, message: "Novo link copiado. O link anterior não vale mais." };
 }
 
 export async function setUserActiveAction(

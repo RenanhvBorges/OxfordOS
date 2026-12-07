@@ -41,7 +41,9 @@ export async function saveIntegrationAction(
   if (!rawAccountId || externalAccountId.replace(/\D/g, "") === "") {
     return { ok: false, error: "Informe o ID da conta de anúncios." };
   }
+  if (rawAccountId.length > 50) return { ok: false, error: "ID da conta inválido." };
   const rawCredential = String(formData.get("credential") ?? "").trim();
+  if (rawCredential.length > 4000) return { ok: false, error: "Credencial longa demais." };
 
   // Cifra a credencial só se veio uma nova (mantém a anterior se em branco).
   const credentialCipher = rawCredential ? encrypt(rawCredential) : undefined;
@@ -108,6 +110,13 @@ export async function syncIntegrationAction(
   if (!(await canAccessClient(user, clientId))) {
     return { ok: false, error: "Você não tem acesso a este cliente." };
   }
+  // A integração precisa ser deste cliente (o acesso foi checado nele).
+  const [integration] = await db
+    .select({ id: clientIntegrations.id })
+    .from(clientIntegrations)
+    .where(and(eq(clientIntegrations.id, integrationId), eq(clientIntegrations.clientId, clientId)))
+    .limit(1);
+  if (!integration) return { ok: false, error: "Integração não encontrada." };
   const res = await syncIntegration(integrationId);
   revalidatePath(`/clientes/${clientId}`);
   if (!res.ok) return { ok: false, error: res.error ?? "Sync sem dados." };
@@ -149,7 +158,7 @@ export async function listAdAccountsAction(platform: string): Promise<AccountsRe
   if (!credential) {
     return {
       ok: false,
-      error: "Plataforma ainda não conectada pela Oxford (Administração → Integrações). Digite o ID manualmente.",
+      error: "Plataforma ainda não conectada pela agência (Administração → Integrações). Digite o ID manualmente.",
     };
   }
   try {

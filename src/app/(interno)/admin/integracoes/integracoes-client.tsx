@@ -156,7 +156,7 @@ export function IntegracoesClient({
         )}
         <ol className="mb-4 list-decimal space-y-1 pl-5 text-sm text-ink-600">
           <li>
-            No Business Manager da Oxford: Configurações do negócio → Usuários
+            No Business Manager da agência: Configurações do negócio → Usuários
             → <strong>Usuários do sistema</strong> → Adicionar (função Admin).
           </li>
           <li>
@@ -164,7 +164,7 @@ export function IntegracoesClient({
             (ou a todas).
           </li>
           <li>
-            “Gerar novo token” → escolha o app da Oxford, validade{" "}
+            “Gerar novo token” → escolha o app da agência, validade{" "}
             <strong>Nunca</strong> e a permissão <strong>ads_read</strong>.
           </li>
           <li>Cole o token abaixo.</li>
@@ -240,7 +240,7 @@ export function IntegracoesClient({
           <>
             <p className="mb-3 text-sm text-ink-600">
               Entre com a conta Google que administra o <strong>MCC</strong> da
-              Oxford. As contas dos clientes precisam estar vinculadas a esse
+              agência. As contas dos clientes precisam estar vinculadas a esse
               MCC. O cliente OAuth no Google Cloud deve ter o redirecionamento{" "}
               <code className="break-all">{googleCallbackUrl}</code>.
             </p>

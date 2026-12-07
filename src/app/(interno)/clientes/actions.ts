@@ -20,6 +20,7 @@ import {
 import { sanitizeKpiKeys, sanitizeCharts, MAX_KPIS, MAX_CHARTS } from "@/lib/ads/kpis";
 import { generateClientAccessLink } from "@/lib/client-auth";
 import { eq, and, isNull, count } from "drizzle-orm";
+import { LIMITS, firstTooLong } from "@/lib/validation";
 
 export type ClientActionResult = {
   ok: boolean;
@@ -39,6 +40,18 @@ function parseClientForm(formData: FormData) {
   };
 }
 
+function clientFormError(data: ReturnType<typeof parseClientForm>): string | null {
+  if (!data.name) return "O nome do cliente é obrigatório.";
+  const tooLong = firstTooLong({
+    Nome: { value: data.name, max: LIMITS.name },
+    Empresa: { value: data.company, max: LIMITS.short },
+    Contato: { value: data.contactName, max: LIMITS.name },
+    "E-mail": { value: data.contactEmail, max: LIMITS.email },
+    Telefone: { value: data.contactPhone, max: 40 },
+  });
+  return tooLong ? `O campo "${tooLong}" está longo demais.` : null;
+}
+
 /** Permissão + escopo: PM/Gestor de Tráfego só mexem nos clientes elencados. */
 async function requireClientAccess(clientId: string, permission: string) {
   const user = await requirePermission(permission);
@@ -53,9 +66,8 @@ export async function createClientAction(
 ): Promise<ClientActionResult> {
   await requirePermission("clientes.criar");
   const data = parseClientForm(formData);
-  if (!data.name) {
-    return { ok: false, error: "O nome do cliente é obrigatório." };
-  }
+  const invalid = clientFormError(data);
+  if (invalid) return { ok: false, error: invalid };
 
   await db.insert(clients).values(data);
   revalidatePath("/clientes");
@@ -68,9 +80,8 @@ export async function updateClientAction(
 ): Promise<ClientActionResult> {
   await requireClientAccess(clientId, "clientes.editar");
   const data = parseClientForm(formData);
-  if (!data.name) {
-    return { ok: false, error: "O nome do cliente é obrigatório." };
-  }
+  const invalid = clientFormError(data);
+  if (invalid) return { ok: false, error: invalid };
 
   await db
     .update(clients)
@@ -104,6 +115,9 @@ export async function addClientContactAction(
   const email = String(formData.get("email") ?? "").trim().toLowerCase();
   if (!name || !email) {
     return { ok: false, error: "Nome e e-mail são obrigatórios." };
+  }
+  if (name.length > LIMITS.name || email.length > LIMITS.email || !email.includes("@")) {
+    return { ok: false, error: "Nome ou e-mail inválido." };
   }
 
   const existing = await db

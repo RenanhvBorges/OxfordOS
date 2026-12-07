@@ -21,6 +21,10 @@ async function main() {
     );
     process.exit(1);
   }
+  if (password.length < 10) {
+    console.error("❌ A senha precisa de pelo menos 10 caracteres.");
+    process.exit(1);
+  }
 
   const created = await createCredentialUser({
     name,
