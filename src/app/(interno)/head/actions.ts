@@ -7,7 +7,8 @@ import { resolveSos, createAudit } from "@/lib/head-service";
 import { db } from "@/db";
 import { sosRequests, tasks } from "@/db/schema";
 import { eq } from "drizzle-orm";
-import type { QualityRating } from "@/db/schema";
+import { QUALITY_RATING, type QualityRating } from "@/db/schema";
+import { LIMITS } from "@/lib/validation";
 
 export type HeadActionResult = { ok: boolean; error?: string };
 
@@ -28,6 +29,7 @@ export async function resolveSosAction(
   if (!user) return { ok: false, error: "Não autenticado." };
   if (!resolution.trim())
     return { ok: false, error: "Descreva como foi resolvido." };
+  if (resolution.length > LIMITS.long) return { ok: false, error: "Texto longo demais." };
 
   const [sos] = await db
     .select()
@@ -52,6 +54,10 @@ export async function createAuditAction(
 ): Promise<HeadActionResult> {
   const user = await getCurrentUser();
   if (!user) return { ok: false, error: "Não autenticado." };
+  if (!(QUALITY_RATING as readonly string[]).includes(rating)) {
+    return { ok: false, error: "Avaliação inválida." };
+  }
+  if (notes.length > LIMITS.long) return { ok: false, error: "Observações longas demais." };
 
   const [task] = await db.select().from(tasks).where(eq(tasks.id, taskId)).limit(1);
   if (!task) return { ok: false, error: "Tarefa não encontrada." };

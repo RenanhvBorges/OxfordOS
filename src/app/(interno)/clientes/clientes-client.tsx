@@ -52,7 +52,7 @@ export function ClientesClient({
           <p className="eyebrow text-xs text-ink-400">Carteira</p>
           <h1 className="mt-1 font-display text-4xl text-ink-950">Clientes</h1>
           <p className="mt-1 text-sm text-ink-500">
-            Cada cliente corresponde a um projeto único da Oxford.
+            Cada cliente corresponde a um projeto único da agência.
           </p>
         </div>
         {canCreate && (

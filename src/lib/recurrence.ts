@@ -2,6 +2,7 @@ import { db } from "@/db";
 import { tasks, taskActivity, type Recurrence } from "@/db/schema";
 import { and, eq, isNull, ne, max } from "drizzle-orm";
 import { nextDue } from "./tasks";
+import { RECURRENCE } from "@/db/schema";
 
 /**
  * Motor de recorrência (decisão D6).
@@ -32,6 +33,9 @@ export async function materializeRecurrences(
 
   for (const tpl of templates) {
     if (!tpl.dueDate) continue; // sem âncora de prazo, não há como agendar
+    // Recorrência desconhecida (dado antigo/forjado) não avança a data: pula
+    // a série em vez de girar para sempre.
+    if (!(RECURRENCE as readonly string[]).includes(tpl.recurrence)) continue;
 
     // Último prazo já existente na série (modelo + ocorrências).
     const [{ latest }] = await db
@@ -45,6 +49,8 @@ export async function materializeRecurrences(
     while (generatedForSeries < capPerSeries) {
       const due = nextDue(cursor, tpl.recurrence as Recurrence);
       if (due > horizon) break;
+      // Defesa extra: se a data não avançou, para (evita laço infinito).
+      if (due.getTime() <= cursor.getTime()) break;
 
       const [instance] = await db
         .insert(tasks)

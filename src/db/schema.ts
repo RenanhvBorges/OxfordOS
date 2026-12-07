@@ -9,6 +9,8 @@ import {
   index,
   jsonb,
   integer,
+  bigint,
+  check,
 } from "drizzle-orm/pg-core";
 import { relations, sql } from "drizzle-orm";
 
@@ -81,6 +83,36 @@ export const verifications = pgTable("verifications", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
+
+// Contadores do rate limit do Better Auth (storage "database"). Fica no banco
+// porque, na Vercel, cada instância serverless tem a própria memória: um
+// limite em memória não segura força bruta distribuída entre instâncias.
+export const rateLimits = pgTable("rate_limits", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  key: text("key").notNull().unique(),
+  count: integer("count").notNull(),
+  lastRequest: bigint("last_request", { mode: "number" }).notNull(),
+});
+
+// ---------------------------------------------------------------------------
+// Agência (cada agência tem a própria hospedagem e o próprio banco)
+// ---------------------------------------------------------------------------
+
+/**
+ * Dados da agência dona desta instância. Linha única (id = 1): o modelo é
+ * "um deploy + um banco por agência", então não há coluna de tenant nas
+ * demais tabelas. Preenchida pelo `npm run agency:setup` e editável pelo
+ * Admin em Administração → Agência.
+ */
+export const agencySettings = pgTable(
+  "agency_settings",
+  {
+    id: integer("id").primaryKey().default(1),
+    name: text("name").notNull(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [check("agency_settings_singleton", sql`${t.id} = 1`)],
+);
 
 // Convites de colaboradores emitidos pelo Admin (seção 6.1 do PRD).
 export const invitations = pgTable(

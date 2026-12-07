@@ -36,7 +36,6 @@ export default async function UsuariosPage() {
         id: i.id,
         name: i.name,
         email: i.email,
-        token: i.token,
         expiresAt: i.expiresAt.toISOString(),
       }))}
       roles={roles.map((r) => ({ id: r.id, key: r.key, name: r.name }))}

@@ -1,4 +1,5 @@
 import Image from "next/image";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { materializeRecurrencesIfDue } from "@/lib/recurrence";
@@ -108,7 +109,15 @@ export default async function InternoLayout({
           {user.isAdmin && (
             <Badge className="mb-2 bg-white/15 text-white">Admin</Badge>
           )}
-          <LogoutButton />
+          <div className="flex gap-1">
+            <Link
+              href="/conta"
+              className="inline-flex h-8 items-center rounded-lg px-3 text-sm font-medium text-white/70 transition-colors hover:bg-white/10 hover:text-white"
+            >
+              Minha conta
+            </Link>
+            <LogoutButton />
+          </div>
         </div>
       </aside>
 

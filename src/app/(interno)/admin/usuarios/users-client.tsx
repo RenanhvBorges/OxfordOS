@@ -5,6 +5,7 @@ import { Button, Input, Label, Card, Badge } from "@/components/ui";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import {
   inviteCollaboratorAction,
+  regenerateInviteLinkAction,
   setUserActiveAction,
   updateUserRolesAction,
   deleteInvitationAction,
@@ -30,8 +31,17 @@ interface PendingInvite {
   id: string;
   name: string;
   email: string;
-  token: string;
   expiresAt: string;
+}
+
+/** Copia para a área de transferência; devolve false se o navegador negar. */
+async function copyToClipboard(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function UsuariosClient({
@@ -46,9 +56,7 @@ export function UsuariosClient({
   return (
     <div className="space-y-8">
       <InviteForm roles={roles} />
-      {pendingInvites.length > 0 && (
-        <PendingInvites invites={pendingInvites} />
-      )}
+      <PendingInvites invites={pendingInvites} />
       <CollaboratorList collaborators={collaborators} roles={roles} />
     </div>
   );
@@ -70,6 +78,7 @@ function Feedback({ msg }: { msg: { ok: boolean; text: string } | null }) {
 function InviteForm({ roles }: { roles: RoleOpt[] }) {
   const [pending, startTransition] = useTransition();
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [link, setLink] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
   function toggle(id: string) {
@@ -88,6 +97,8 @@ function InviteForm({ roles }: { roles: RoleOpt[] }) {
     startTransition(async () => {
       const res = await inviteCollaboratorAction(form);
       setMsg({ ok: res.ok, text: res.error ?? res.message ?? "" });
+      setLink(res.url ?? null);
+      if (res.url) await copyToClipboard(res.url);
       if (res.ok) {
         el.reset();
         setSelected(new Set());
@@ -111,7 +122,7 @@ function InviteForm({ roles }: { roles: RoleOpt[] }) {
               name="email"
               type="email"
               required
-              placeholder="colaborador@oxford.com"
+              placeholder="colaborador@suaagencia.com"
             />
           </div>
         </div>
@@ -135,49 +146,81 @@ function InviteForm({ roles }: { roles: RoleOpt[] }) {
           </div>
         </div>
         <Feedback msg={msg} />
+        {link && <LinkBox url={link} />}
         <Button type="submit" disabled={pending}>
-          {pending ? "Enviando…" : "Enviar convite"}
+          {pending ? "Criando…" : "Criar convite"}
         </Button>
       </form>
     </Card>
   );
 }
 
+/** Mostra o link recém-gerado (caso a cópia automática seja bloqueada). */
+function LinkBox({ url }: { url: string }) {
+  return (
+    <input
+      readOnly
+      value={url}
+      onFocus={(e) => e.currentTarget.select()}
+      aria-label="Link do convite"
+      className="w-full rounded-md border border-ink-200 bg-ink-50 px-3 py-2 font-mono text-xs text-ink-700"
+    />
+  );
+}
+
 function PendingInvites({ invites }: { invites: PendingInvite[] }) {
-  const origin = typeof window !== "undefined" ? window.location.origin : "";
   const [pending, startTransition] = useTransition();
   const [toDelete, setToDelete] = useState<PendingInvite | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [link, setLink] = useState<string | null>(null);
+
+  function regenerate(id: string) {
+    startTransition(async () => {
+      const res = await regenerateInviteLinkAction(id);
+      setMsg({ ok: res.ok, text: res.error ?? res.message ?? "" });
+      setLink(res.url ?? null);
+      if (res.url) await copyToClipboard(res.url);
+    });
+  }
 
   function confirmDelete() {
     if (!toDelete) return;
     startTransition(async () => {
       const res = await deleteInvitationAction(toDelete.id);
       setMsg({ ok: res.ok, text: res.error ?? res.message ?? "" });
+      setLink(null);
       setToDelete(null);
     });
   }
+
+  // Sem convites e sem mensagem a mostrar: não ocupa espaço. (O cartão fica
+  // montado após excluir o último convite para exibir a confirmação.)
+  if (invites.length === 0 && !msg) return null;
+
   return (
     <Card className="p-6">
-      <h2 className="mb-4 text-base font-semibold">
+      <h2 className="mb-1 text-base font-semibold">
         Convites pendentes ({invites.length})
       </h2>
+      <p className="mb-4 text-xs text-ink-500">
+        Por segurança, o link só aparece quando é gerado. Perdeu o link? Gere um
+        novo — o anterior para de funcionar.
+      </p>
       <ul className="divide-y divide-ink-100">
         {invites.map((inv) => (
-          <li key={inv.id} className="flex items-center justify-between py-2">
+          <li key={inv.id} className="flex items-center justify-between gap-2 py-2">
             <div className="min-w-0">
               <p className="truncate text-sm font-medium">{inv.name}</p>
               <p className="truncate text-xs text-ink-500">{inv.email}</p>
             </div>
             <div className="flex shrink-0 gap-1">
               <button
-                onClick={() =>
-                  navigator.clipboard.writeText(`${origin}/convite/${inv.token}`)
-                }
-                className="rounded-md px-2 py-1 text-xs text-brand-600 hover:bg-brand-50"
-                title="Copiar link do convite"
+                onClick={() => regenerate(inv.id)}
+                disabled={pending}
+                className="rounded-md px-2 py-1 text-xs text-brand-600 hover:bg-brand-50 disabled:opacity-50"
+                title="Gera e copia um novo link (o anterior para de funcionar)"
               >
-                Copiar link
+                Gerar novo link
               </button>
               <button
                 onClick={() => setToDelete(inv)}
@@ -191,8 +234,9 @@ function PendingInvites({ invites }: { invites: PendingInvite[] }) {
           </li>
         ))}
       </ul>
-      <div className="mt-2">
+      <div className="mt-3 space-y-2">
         <Feedback msg={msg} />
+        {link && <LinkBox url={link} />}
       </div>
       <ConfirmDialog
         open={toDelete !== null}

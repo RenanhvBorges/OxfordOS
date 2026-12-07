@@ -28,4 +28,9 @@ const client =
 if (process.env.NODE_ENV !== "production") globalForDb.client = client;
 
 export const db = drizzle(client, { schema });
+
+/** `db` ou uma transação aberta com `db.transaction` (mesma API de queries). */
+export type DbExecutor =
+  | typeof db
+  | Parameters<Parameters<typeof db.transaction>[0]>[0];
 export { schema };
