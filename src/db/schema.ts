@@ -97,8 +97,8 @@ export const organizations = pgTable("organizations", {
 });
 
 /**
- * Filiação usuário ↔ organização. Admin e ativo passam a ser por
- * organização (hoje ficam em users.is_admin / users.is_active, globais).
+ * Filiação usuário ↔ organização. Desde a 2f é a FONTE DE VERDADE de admin e
+ * ativo, por organização (`lib/org-members.ts`).
  */
 export const organizationMembers = pgTable(
   "organization_members",
@@ -129,9 +129,10 @@ export const users = pgTable("users", {
   email: text("email").notNull().unique(),
   emailVerified: boolean("email_verified").notNull().default(false),
   image: text("image"),
-  // Admin do sistema (CEO, fundadores, COO). Independente de cargo (decisão D8).
+  // LEGADO (2f): cópia de organization_members, só para o código anterior
+  // seguir correto num rollback. Não ler: admin/ativo são da filiação (o lint
+  // barra). As colunas saem na Fase 7 (ADR-0003, passo 8).
   isAdmin: boolean("is_admin").notNull().default(false),
-  // Colaborador desativado perde acesso mas é preservado para auditoria.
   isActive: boolean("is_active").notNull().default(true),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
@@ -231,8 +232,9 @@ export const roles = pgTable(
   {
     organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
-    // Chave estável usada em código/seed (ex: "pm", "gestor_trafego").
-    key: text("key").notNull().unique(),
+    // Chave estável usada em código/seed (ex: "pm", "gestor_trafego"), única
+    // dentro da organização: cada agência tem o seu "pm".
+    key: text("key").notNull(),
     name: text("name").notNull(),
     description: text("description"),
     sector: text("sector").notNull(),
@@ -243,9 +245,6 @@ export const roles = pgTable(
     isActive: boolean("is_active").notNull().default(true),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
-  // Expandir (2b): chave única por organização. A unicidade global de `key`
-  // continua até o sub-PR 2e (contrair), para o código em produção durante o
-  // deploy seguir funcionando.
   (t) => [tenantPolicy(), uniqueIndex("roles_org_key_idx").on(t.organizationId, t.key)],
 );
 
@@ -1011,7 +1010,7 @@ export const platformCredentials = pgTable(
   "platform_credentials",
   {
     organizationId: organizationIdColumn(),
-    platform: text("platform").primaryKey(),
+    platform: text("platform").notNull(),
     credentialCipher: text("credential_cipher").notNull(),
     // Identificação legível da conta conectada (ex: nome do usuário/MCC).
     accountLabel: text("account_label"),
@@ -1020,9 +1019,8 @@ export const platformCredentials = pgTable(
     }),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
-  // Expandir (2b): uma credencial por plataforma POR organização. A chave
-  // primária só em `platform` sai no sub-PR 2e (contrair).
-  (t) => [tenantPolicy(), uniqueIndex("platform_credentials_org_platform_idx").on(t.organizationId, t.platform)],
+  // Uma credencial por plataforma POR organização.
+  (t) => [tenantPolicy(), primaryKey({ columns: [t.organizationId, t.platform] })],
 );
 
 /**

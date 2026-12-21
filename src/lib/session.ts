@@ -1,25 +1,25 @@
 import { cache } from "react";
 import { headers } from "next/headers";
 import { auth } from "./auth";
-import { systemDb } from "./db/system";
 import { withTenant } from "./db/tenant";
 import {
-  users,
   userRoles,
   rolePermissions,
   roles,
   permissions,
 } from "@/db/schema";
 import { and, eq, inArray } from "drizzle-orm";
-import { resolveMembership } from "./org-members";
+import { findMember, type Member } from "./org-members";
+import { log } from "./log";
 
 export interface CurrentUser {
   id: string;
   name: string;
   email: string;
+  /** Admin e ativo NA organização abaixo (filiação em organization_members). */
   isAdmin: boolean;
   isActive: boolean;
-  /** Organização (agência) do usuário (filiação em organization_members). */
+  /** Organização (agência) do usuário. */
   organizationId: string;
   roleKeys: string[];
   /** União das permissões de todos os cargos (seção 7 do PRD). */
@@ -40,20 +40,26 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
  * Carrega um usuário e suas permissões efetivas pelo id, sem depender de
  * sessão. Usado por processos em segundo plano (ex: agendamentos dos agentes)
  * que precisam aplicar o escopo de um usuário. Mesma regra do getCurrentUser.
+ *
+ * Rotina de uma organização passa `organizationId`: valem o admin, o ativo e
+ * os cargos do usuário NAQUELA organização (null se ele não for membro dela).
  */
-export async function loadUserById(userId: string): Promise<CurrentUser | null> {
-  // Busca o registro do usuário no banco. Os campos customizados (is_admin,
-  // is_active) não vêm no session.user do Better Auth, e ler do banco também
+export async function loadUserById(
+  userId: string,
+  organizationId?: string,
+): Promise<CurrentUser | null> {
+  // Admin e ativo não vêm no session.user do Better Auth; ler do banco também
   // garante que uma desativação recente tenha efeito imediato.
-  // `users` é global (Better Auth): leitura de sistema.
-  const [u] = await systemDb
-    .select()
-    .from(users)
-    .where(eq(users.id, userId))
-    .limit(1);
-  if (!u) return null;
+  const member = await findMember(userId, organizationId);
+  if (!member) {
+    log.warn("usuário sem filiação na organização: sem acesso", { userId });
+    return null;
+  }
+  return withPermissions(member);
+}
 
-  const organizationId = await resolveMembership(u);
+async function withPermissions(member: Member): Promise<CurrentUser> {
+  const { organizationId } = member;
 
   // Cargos e permissões são da organização do usuário: filtro explícito
   // (além do RLS da 2c), para um vínculo de outra organização nunca contar.
@@ -64,7 +70,7 @@ export async function loadUserById(userId: string): Promise<CurrentUser | null> 
       .innerJoin(roles, eq(userRoles.roleId, roles.id))
       .where(
         and(
-          eq(userRoles.userId, u.id),
+          eq(userRoles.userId, member.id),
           eq(userRoles.organizationId, organizationId),
           eq(roles.organizationId, organizationId),
           eq(roles.isActive, true),
@@ -92,12 +98,7 @@ export async function loadUserById(userId: string): Promise<CurrentUser | null> 
   });
 
   return {
-    id: u.id,
-    name: u.name,
-    email: u.email,
-    isAdmin: u.isAdmin,
-    isActive: u.isActive,
-    organizationId,
+    ...member,
     roleKeys: roleRows.map((r) => r.key),
     permissions: new Set(permKeys),
   };

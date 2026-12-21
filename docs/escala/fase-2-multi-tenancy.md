@@ -10,7 +10,7 @@
 | 2c — RLS | `ENABLE` (sem `FORCE`, ver 2c) + políticas, papel `oxfordos_app`, buscas de sistema, testes de isolamento A×B | Não (app ainda conecta como dono) |
 | 2d — troca de conexão | app lê `APP_DATABASE_URL` (papel `oxfordos_app`); migrações seguem no dono; conferência do papel na partida. O dono ativa o login e cria a variável | Só quando a variável existir; rollback = apagá-la e refazer o deploy |
 | 2e — contrair | default de `organization_id` passa a ser a org da transação (sem contexto, falha fechada); scripts gravam a Oxford explícita; upsert de credencial no índice por org | Só para insert sem organização marcada (o app não tem nenhum, pelos testes) |
-| 2f — contrair (próximo) | apagar únicos globais (`roles.key`, chave primária de `platform_credentials.platform`); filiação como fonte de verdade de admin/ativo | A definir |
+| 2f — contrair (último da Fase 2) | apagar únicos globais (`roles.key`, chave primária de `platform_credentials.platform`); filiação como fonte de verdade de admin/ativo; mudanças de equipe com trava; aceite de convite atômico; fontes servidas do repositório | Não para a Oxford |
 
 ## 2a — o que as migrações fazem
 
@@ -32,13 +32,13 @@ As três rodam **na mesma transação** (o migrador do Drizzle agrupa as pendent
 - **`src/lib/db/tenant.ts` — `withTenant(orgId, tx => …)`**: abre transação e marca `app.org_id` com `set_config(..., true)` (só vale na transação; exigência do pooler do Neon). Sem RLS ainda, não muda nada. Regra: transação curta, nunca chamar API externa dentro.
 - **`src/lib/db/system.ts` — `systemDb`**: acesso sem organização, só para autenticação, resolução de token, filiação, catálogo global e laços de cron.
 - **`CurrentUser.organizationId`** (`lib/session.ts`): vem de `organization_members`. Hoje sempre Oxford. Escolha entre várias orgs fica para o cadastro de agências.
-- **Filiação em espelho** (`lib/org-members.ts`): `users.is_admin/is_active` seguem como fonte de verdade; criar usuário grava a filiação na mesma transação; mudar admin/ativo copia para a filiação; no login, filiação ausente é recriada e divergente é corrigida. Por isso não houve migração de ressincronização.
+- **Filiação em espelho** (`lib/org-members.ts`): `users.is_admin/is_active` seguem como fonte de verdade; criar usuário grava a filiação na mesma transação; mudar admin/ativo copia para a filiação; no login, filiação ausente é recriada e divergente é corrigida. Por isso não houve migração de ressincronização. **Substituído na 2f**: a filiação é a fonte e nada é recriado no login.
 - **Lint** (`eslint.config.mjs`): qualquer import de `@/db` (nomeado, namespace, relativo `../db`, `@/db/index` ou `import()` dinâmico) é erro fora de `src/lib/db/` e `src/db/`, exceto nos arquivos de `eslint.db-legado.mjs` (53 na 2b1; vazia desde a 2b6). `systemDb` só nos arquivos de `DB_SISTEMA` (lista em `eslint.config.mjs`: filiação, autenticação, portal, convites e loja Shopify por domínio). Cada lote da refatoração removeu arquivos do legado; a lista ficou vazia na 2b6. O lint é ajuda, não garantia: quem isola de verdade é o RLS (2c).
-- **`0027_unicos_por_org.sql`** (gerada): índices únicos `(organization_id, key)` em `roles` e `(organization_id, platform)` em `platform_credentials`. Os únicos globais antigos **continuam** até a 2e, para o código no ar durante o deploy não quebrar (`ON CONFLICT (platform)` precisa deles). Tabelas pequenas: lock curto. Ela não repete o `lock_timeout` da 0025 (migração gerada não é editada à mão): indo ao ar junto com a 0024–0026 herda os limites; sozinha, o risco é só esperar um lock nessas duas tabelas minúsculas.
+- **`0027_unicos_por_org.sql`** (gerada): índices únicos `(organization_id, key)` em `roles` e `(organization_id, platform)` em `platform_credentials`. Os únicos globais antigos **continuam** até a 2f, para o código no ar durante o deploy não quebrar (`ON CONFLICT (platform)` precisa deles). Tabelas pequenas: lock curto. Ela não repete o `lock_timeout` da 0025 (migração gerada não é editada à mão): indo ao ar junto com a 0024–0026 herda os limites; sozinha, o risco é só esperar um lock nessas duas tabelas minúsculas.
 
 ## 2b2 — tarefas e clientes
 
-- **`src/lib/tenant-context.ts`**: `tenantDb(tx => …)` usa a organização do contexto — `runAsOrg(orgId, fn)` (rotinas sem requisição) ou o usuário logado. Sem organização: erro nos testes (`TENANT_STRICT=true`); em produção, até a 2c, aviso `operação sem organização no contexto` + Oxford, para a Oxford não parar por um caminho ainda não migrado (mesma garantia que o DEFAULT da coluna já dá). **Meta: zero desses avisos nos logs antes da 2c.**
+- **`src/lib/tenant-context.ts`**: `tenantDb(tx => …)` usa a organização do contexto — `runAsOrg(orgId, fn)` (rotinas sem requisição) ou o usuário logado. Sem organização: erro nos testes (`TENANT_STRICT=true`); em produção, enquanto a Oxford for a única organização (desde a 2f), aviso `operação sem organização no contexto` + Oxford, para a Oxford não parar por um caminho ainda não migrado (mesma garantia que o DEFAULT da coluna já dá). **Meta: zero desses avisos nos logs antes da 2c.**
 - Funções que recebem o usuário usam `withTenant(user.organizationId, …)` (explícito; ex.: `lib/scope.ts`, chamado também pelos agentes).
 - `withTenant` aninhado: erro nos testes, aviso em produção (prenderia duas conexões do pool).
 - Refatorados (saíram da lista de legado): `lib/scope.ts`, `lib/queries.ts`, `lib/task-service.ts`, `lib/client-service.ts`, `lib/recurrence.ts` e as telas/ações de `tarefas/` e `clientes/`. Faltam 42 arquivos.
@@ -319,16 +319,61 @@ Migrações `0030_limites_de_trava` (custom: `SET LOCAL lock_timeout = '3s'` e `
 - Se for preciso voltar o default constante, só com **migração nova** (`SET DEFAULT '<id da Oxford>'`), nunca editando a 0031 (ADR-0003, tabela de rollback). Não deve ser necessário.
 - Depois do deploy, observe os logs (Vercel/Sentry) por `23502` ou `42501`: seria um insert fora de `withTenant`/`runAsOrg` num caminho que os testes não cobrem. É a falha fechada desejada (antes gravaria na Oxford em silêncio); corrija o caminho para informar a org, sem voltar o default.
 
-### Fica para a 2f (próximo contrair)
+### Ficou para a 2f (feito, ver abaixo)
 - Apagar os únicos globais `roles.key` e a chave primária `platform_credentials(platform)`, trocando-a por `(organization_id, platform)`. Precisa de outra etapa porque o código no ar durante o deploy ainda usa o alvo antigo (expandir → migrar → contrair). Sem isso, uma 2ª agência não consegue ter cargos com as mesmas chaves.
 - Filiação como fonte de verdade de admin/ativo por organização (`organization_members`), em vez de `users.is_admin/is_active`. No mesmo passo: aceite de convite numa transação só e "último admin" com `FOR UPDATE`.
 - Tirar o fallback de `currentOrgId` (`lib/tenant-context.ts`) que, sem contexto e fora do modo estrito, usa a Oxford com aviso no log: desde a 2e é o único caminho que ainda cai na Oxford por omissão. Antes, conferir nos logs de produção que o aviso "operação sem organização no contexto" não aparece.
 
+## 2f — contrair: filiação como fonte e fim dos únicos globais
+
+Migrações `0032_filiacao_e_chave_credencial` (custom) e `0033_contrai_unicos_globais` (gerada do `schema.ts`). Encerra o contrair da Fase 2.
+
+- **0032**, nesta ordem:
+  1. Limites de trava (`lock_timeout` 3s, `statement_timeout` 60s), que valem também para a 0033: as pendentes rodam numa só transação.
+  2. Cria na Oxford a filiação que faltar e copia `is_admin`/`is_active` de `users` onde estiver diferente. Até a 2e, `users` era a fonte: quem estava desativado continua desativado.
+  3. Apaga a chave primária antiga de `platform_credentials`. O drizzle-kit não gera esse `DROP`: deixa comentado na 0033 e pede para fazer à mão.
+- **0033**: apaga `roles_key_unique` e o índice `platform_credentials_org_platform_idx`; cria a chave primária `(organization_id, platform)`. Agora duas agências podem ter o cargo `ceo` e a própria conexão da Meta.
+- **Filiação é a fonte de verdade** (`lib/org-members.ts`): admin e ativo valem **por organização**, lidos de `organization_members` numa consulta só (antes eram duas).
+  - Sem filiação não há acesso, e nenhuma é criada. Antes ela era recriada na Oxford, o que com várias agências daria acesso à errada.
+  - Rotinas de agentes conferem o dono na organização do agente, não em "alguma" organização.
+  - `users.is_admin/is_active` viram **cópia legada só para o rollback**, sempre a mais restritiva: `true` só se valer em todas as organizações da pessoa. O lint barra a leitura de `users.isAdmin`/`users.isActive` (ajuda, não garantia: não vê alias nem SQL cru). As colunas saem na Fase 7.
+- **Mudanças de equipe com trava** (`lockTeam`): ativar, desativar, trocar cargos e excluir acontecem numa transação que trava a linha da organização. Sem isso, dois admins que se rebaixam ao mesmo tempo passariam os dois pela checagem e a agência ficaria sem admin.
+  - A trava é `FOR NO KEY UPDATE`, e não o `FOR UPDATE` previsto na 2e: todo insert do app faz `FOR KEY SHARE` na organização (chave estrangeira), que o `FOR UPDATE` bloquearia. Há teste para os dois lados.
+  - Trocar os cargos do único admin agora é recusado com mensagem na tela.
+- **Aceite de convite numa transação só**: usuário, filiação, senha, cargos e "convite usado" entram juntos ou não entram. O convite é travado, então dois cliques criam uma conta só.
+- **Fallback para a Oxford** (`currentOrgId`): **mantido só enquanto a Oxford for a única organização**. Com qualquer outra cadastrada, operação sem organização falha. Não dava para remover já: a condição era conferir os logs de produção, e a Fase 2 ainda não está em produção. Quando o aviso `operação sem organização no contexto` não aparecer nos logs, o dono liga `TENANT_STRICT=true`, e o caminho pode sair do código.
+- **Fontes no repositório** (commit separado): Manrope e Prata deixam de ser baixadas do Google durante o build. Um preview da 2e falhou por esse download; bloqueando só `fonts.gstatic.com` localmente, o erro foi idêntico. Arquivos do Fontsource (licença OFL ao lado), só o subconjunto latino: letras fora dele (ex.: "ł") usam a fonte do sistema.
+
+### Verificado
+- Integração com 96 testes, como dono e como `oxfordos_app`. Teste de mutação: tirar a trava, trocá-la por `FOR UPDATE`, tirar a ressincronização, aceitar o convite fora da transação, voltar a ler `users` ou soltar o fallback faz `filiacao.test.ts` falhar.
+- **Código da 2e sobre o banco da 2f** (o que acontece durante o deploy e num rollback): salvar conexão duas vezes, abrir sessão de admin, convidar, aceitar e desativar funcionam.
+- Navegador, nos dois modos: 25 telas internas, convite → conta → troca de cargo → desativar → reativar → excluir, proteção do único admin, pessoa sem filiação vai ao login sem laço, portal, crons e fontes sem pedido ao Google.
+- O banco de smoke migrou de 0031 para 0033 em 38 ms (banco pequeno; o ensaio no Neon mede o real).
+
+### Ensaio recomendado antes do merge da 2f (dono)
+1. Neon → *Create branch* da produção (`ensaio-fase-2f`), com a 2e já aplicada. Copie a string **direta** do dono.
+2. No SQL Editor da branch, **antes** de migrar: `select user_id, count(*) from organization_members group by 1 having count(*) > 1;` → nenhuma linha (a 0032 copia `users` para todas as filiações da pessoa, e só a Oxford deveria existir).
+3. `time DATABASE_URL="<string direta>" npm run db:migrate` no checkout da 2f. Anote o tempo.
+4. Confira no SQL Editor:
+   - `select count(*) from users u left join organization_members m on m.user_id = u.id where m.user_id is null or m.is_admin <> u.is_admin or m.is_active <> u.is_active;` → 0;
+   - `select conname from pg_constraint where conrelid in ('roles'::regclass, 'platform_credentials'::regclass) and contype in ('p','u');` → `roles_pkey` e `platform_credentials_organization_id_platform_pk`.
+5. Apague a branch.
+
+### Rollback da 2f
+- Reverter o deploy volta o código da 2e, que funciona com o banco da 2f (testado). A cópia em `users` está em dia.
+- **Limite**: isso vale enquanto cada pessoa pertencer a **uma** organização. A 2e copia `users` para todas as filiações; com alguém em duas agências, voltar misturaria os acessos. Depois da segunda agência, corrija para a frente, sem voltar.
+- As constraints antigas só voltam com migração nova, e só se não houver chave repetida entre agências.
+
+### Ordem de deploy
+Um sub-PR por deploy, cada um só depois do anterior estar no ar. **Nenhuma agência além da Oxford antes da 2f em produção.**
+
 ## Testes
+
+`tests/integration/filiacao.test.ts` (2f): migração corrige filiação defasada sem reativar ninguém e cria a ausente; a sessão obedece à filiação, não à cópia em `users`; sem filiação, sem acesso; pessoa em duas organizações com admin/ativo por organização; troca de cargos atômica; último admin protegido em desativar, trocar cargo e excluir, inclusive em mudanças simultâneas; convite com falha no meio e com aceites simultâneos; toda unicidade sem `organization_id` está numa lista justificada (índice global novo faz o teste falhar); o fallback só vale com a Oxford sozinha.
 
 `tests/integration/organizacoes.test.ts` monta o banco como era antes (migrações 0000–0023), com dados (inclusive nos logs imutáveis), aplica as novas e confere: Oxford criada, membros copiados, toda linha com a Oxford, coluna NOT NULL + FK em toda tabela tenant, inserção "à moda antiga" vai para a Oxford, logs continuam imutáveis, o SQL de dados da 0025 roda duas vezes sem mudar nada (teste confirmado: sem `ON CONFLICT` ele falha) e todo nome em `GLOBAL_TABLES` existe no schema.
 
-`tests/integration/tenant.test.ts` (2b1): `withTenant` marca a org só dentro da transação e não vaza para outras conexões do pool, desfaz tudo em erro, recusa id inválido; usuário novo nasce membro; filiação ausente/divergente é corrigida (desativado não fica ativo); espelho de flags; índices por org.
+`tests/integration/tenant.test.ts` (2b1): `withTenant` marca a org só dentro da transação e não vaza para outras conexões do pool, desfaz tudo em erro, recusa id inválido; usuário novo nasce membro; chave de cargo repetida na mesma organização é barrada.
 
 `tests/integration/tenant-contexto.test.ts` (2b2): sem organização → erro (falha fechada); `runAsOrg`; `withTenant` aninhado → erro; listas de pessoas só com membros da org atual (org B não vê Oxford e vice-versa); recorrência cria a ocorrência na org do modelo.
 
@@ -361,13 +406,16 @@ Quem pega tabela tenant esquecida: este teste (tabela no schema sem a coluna no 
 
 - ~~Para a 2c (RLS): falhar fechado com `app.org_id` ausente ou `''`~~ — feito na 2c (`nullif`, coberto em `rls.test.ts`). Consulta com `db` global dentro de `withTenant` (em vez de `tx`) usa outra conexão, sem a org: sob o papel do app não enxerga nada (falha fechada, não vaza).
 - ~~Para a 2d: trocar a conexão do app mantendo as migrações no dono~~ — feito na 2d com `APP_DATABASE_URL`. Falta o dono executar o runbook (papel do SQL entrando pelo pooler: **a confirmar** no ensaio).
-- **Custo**: `loadUserById` faz um SELECT a mais (filiação). Com `cache()` é uma vez por request; nos agentes, a cada chamada. Juntar num JOIN na refatoração, se o custo aparecer.
+- ~~**Custo**: `loadUserById` faz um SELECT a mais (filiação)~~ — resolvido na 2f (JOIN).
 
-- **Filiação defasada.** Depois da 2a, `users.is_admin`/`is_active` continuam sendo a fonte de verdade; usuários novos não ganham linha em `organization_members` e promoções/desativações não são copiadas. Nada lê essa tabela ainda. Na 2b, **antes** de trocar a leitura: gravar a filiação junto com o usuário (escrita dupla) e ressincronizar com `ON CONFLICT DO UPDATE` (não só ignorar), para um desativado não voltar ativo. Na 2e, uma só fonte de verdade.
+- ~~**Filiação defasada**~~ — resolvida na 2f (0032 ressincroniza; a filiação é a fonte). Histórico: depois da 2a, `users.is_admin`/`is_active` continuam sendo a fonte de verdade; usuários novos não ganham linha em `organization_members` e promoções/desativações não são copiadas. Nada lê essa tabela ainda. Na 2b, **antes** de trocar a leitura: gravar a filiação junto com o usuário (escrita dupla) e ressincronizar com `ON CONFLICT DO UPDATE` (não só ignorar), para um desativado não voltar ativo. Na 2e, uma só fonte de verdade.
 - **Default Oxford**: resolvido na 2e (default = org da transação; sem contexto, o insert falha). A regra "nenhuma organização além da Oxford em produção antes da 2e" continua valendo até a 2e estar no ar.
-- **Unicidades globais:** `roles.key` e `platform_credentials.platform` viram `unique(organization_id, …)` na 2b (ajustando os `onConflict` dos seeds). Tokens (`invitations`, `client_magic_links`, `client_sessions`, `users.email`) continuam únicos globais de propósito, mas sob RLS a busca por token precisa do caminho de sistema.
+- ~~**Unicidades globais**~~ — resolvidas na 2f. Histórico: `roles.key` e `platform_credentials.platform` viram `unique(organization_id, …)` na 2b (ajustando os `onConflict` dos seeds). Tokens (`invitations`, `client_magic_links`, `client_sessions`, `users.email`) continuam únicos globais de propósito, mas sob RLS a busca por token precisa do caminho de sistema.
 - **Mesma org entre pai e filho:** a FK simples não impede `tasks.client_id` apontar para cliente de outra org. Avaliar FK composta `(organization_id, id)` nas relações críticas ou teste de consistência na 2c.
-- **Último admin:** quando `organization_members` virar fonte de verdade, impedir org sem admin ativo (2b).
+- ~~**Último admin**~~ — resolvido na 2f, com trava por organização.
+- **Pessoa em duas agências** (Fase 6, cadastro de agências): o modelo já aceita, mas falta a tela. Convidar um e-mail que já tem conta é recusado, e o login entra na filiação ativa mais antiga (não há seletor).
+- **Organização suspensa ou cancelada**: os crons já a ignoram, mas os membros ainda conseguem entrar. Barrar no login junto com a gestão de agências.
+- **Responsável vindo do formulário**: gerente do cliente (`pmId`) e responsável da tarefa (`assigneeId`) ainda não são conferidos como membros da organização. A equipe do cliente já é (`setClientTeam`). Fechar antes da segunda agência.
 - Índices por `organization_id` entram quando as queries passarem a filtrar por tenant (2b).
 
 ## Ensaio recomendado antes do merge (dono)

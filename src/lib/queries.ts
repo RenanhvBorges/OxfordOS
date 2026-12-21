@@ -12,7 +12,7 @@ import {
   clientMembers,
   organizationMembers,
 } from "@/db/schema";
-import { and, eq, desc, isNull, asc, inArray, sql } from "drizzle-orm";
+import { and, eq, desc, isNull, asc, inArray, sql, type SQL } from "drizzle-orm";
 
 // Consultas compartilhadas do Modo Interno (server-side).
 //
@@ -20,17 +20,32 @@ import { and, eq, desc, isNull, asc, inArray, sql } from "drizzle-orm";
 // toda lista de pessoas passa por `organization_members` da organização atual.
 // O RLS não filtra `users`, então este filtro é a proteção.
 
-/** Condição: usuário é membro da organização da transação (app.org_id). */
-export const isMemberOfCurrentOrg = sql`exists (select 1 from ${organizationMembers} om
+/** Filiação de `users.id` na organização da transação (app.org_id), com condição extra. */
+const membershipInCurrentOrg = (extra: SQL) => sql`exists (select 1 from ${organizationMembers} om
   where om.user_id = ${users.id}
-    and om.organization_id = nullif(current_setting('app.org_id', true), '')::uuid)`;
+    and om.organization_id = nullif(current_setting('app.org_id', true), '')::uuid${extra})`;
+
+/** Condição: usuário é membro da organização da transação, ativo ou não. */
+export const isMemberOfCurrentOrg = membershipInCurrentOrg(sql``);
+/** Condição: membro ATIVO da organização da transação. */
+export const isActiveMemberOfCurrentOrg = membershipInCurrentOrg(sql` and om.is_active`);
+/** Condição: administrador ativo da organização da transação. */
+export const isActiveAdminOfCurrentOrg = membershipInCurrentOrg(sql` and om.is_active and om.is_admin`);
 
 export async function listCollaborators() {
   const [rows, allUserRoles] = await tenantDb((tx, orgId) => Promise.all([
+    // Admin e ativo são da filiação nesta organização.
     tx
-      .select()
+      .select({
+        id: users.id,
+        name: users.name,
+        email: users.email,
+        isAdmin: organizationMembers.isAdmin,
+        isActive: organizationMembers.isActive,
+      })
       .from(users)
-      .where(isMemberOfCurrentOrg)
+      .innerJoin(organizationMembers, eq(organizationMembers.userId, users.id))
+      .where(eq(organizationMembers.organizationId, orgId))
       .orderBy(desc(users.createdAt)),
     // Cargos de cada usuário (agregados em memória — volume pequeno no MVP).
     tx
@@ -135,7 +150,7 @@ export async function listActiveUsers() {
     tx
       .select({ id: users.id, name: users.name, email: users.email })
       .from(users)
-      .where(and(eq(users.isActive, true), isMemberOfCurrentOrg))
+      .where(isActiveMemberOfCurrentOrg)
       .orderBy(asc(users.name)),
   );
 }
@@ -182,9 +197,7 @@ export async function listTeamCandidates() {
     .from(users)
     .innerJoin(userRoles, eq(userRoles.userId, users.id))
     .innerJoin(roles, eq(userRoles.roleId, roles.id))
-    .where(
-      and(eq(users.isActive, true), inArray(roles.key, [...TEAM_ROLE_KEYS]), isMemberOfCurrentOrg),
-    )
+    .where(and(inArray(roles.key, [...TEAM_ROLE_KEYS]), isActiveMemberOfCurrentOrg))
     .orderBy(asc(users.name)));
   return groupRoles(rows);
 }

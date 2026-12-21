@@ -1,15 +1,54 @@
 import "server-only";
 import type { TenantTx } from "./db/tenant";
+import { withTenant } from "./db/tenant";
 import { tenantDb } from "./tenant-context";
 import {
   clients,
+  clientMembers,
   clientUsers,
   clientIntegrations,
   deliverables,
   approvalLog,
+  organizationMembers,
   tasks,
 } from "@/db/schema";
-import { eq, inArray, count } from "drizzle-orm";
+import { and, eq, inArray, count } from "drizzle-orm";
+
+/**
+ * Define a equipe elencada no cliente (substitui a lista). Os ids vêm do
+ * navegador: só entram membros da organização.
+ */
+export async function setClientTeam(
+  organizationId: string,
+  clientId: string,
+  userIds: string[],
+  addedBy: string,
+) {
+  await withTenant(organizationId, async (tx) => {
+    const members =
+      userIds.length === 0
+        ? []
+        : await tx
+            .select({ userId: organizationMembers.userId })
+            .from(organizationMembers)
+            .where(
+              and(
+                eq(organizationMembers.organizationId, organizationId),
+                inArray(organizationMembers.userId, userIds),
+              ),
+            );
+    await tx
+      .delete(clientMembers)
+      .where(
+        and(eq(clientMembers.organizationId, organizationId), eq(clientMembers.clientId, clientId)),
+      );
+    if (members.length > 0) {
+      await tx
+        .insert(clientMembers)
+        .values(members.map(({ userId }) => ({ organizationId, clientId, userId, addedBy })));
+    }
+  });
+}
 
 export interface ClientDeletionSummary {
   tasks: number;

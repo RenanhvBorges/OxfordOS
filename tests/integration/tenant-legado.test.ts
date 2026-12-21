@@ -8,7 +8,7 @@ import { makeUser } from "../helpers/user";
 import { loadUserById } from "@/lib/session";
 import { listNotifications, markAllRead, notifyUsers, unreadCount } from "@/lib/notification-service";
 import { deleteMessage, listChatsForUser, listMessages, sendMessage } from "@/lib/chat-service";
-import { deleteMember, isMemberOf, memberStatus, setMemberActive } from "@/lib/users";
+import { deleteMember, isMemberOf, setMemberActive } from "@/lib/users";
 import { acceptInvitation, createInvitation } from "@/lib/invitations";
 import { createAudit, createSos, getSos, listOpenSosForAreas } from "@/lib/head-service";
 import { portfolioHealth } from "@/lib/health-service";
@@ -191,14 +191,4 @@ test("credenciais globais: gravadas e lidas como da Oxford", async () => {
   const [row] = await raw`select organization_id from platform_credentials where platform = 'meta_ads'`;
   assert.equal(row.organization_id, OXFORD_ORG_ID);
   assert.ok(await getPlatformCredential("meta_ads"));
-});
-
-test("admin de usuários: conta em duas organizações não é alterada por uma delas", async () => {
-  await raw`insert into organization_members (organization_id, user_id, is_admin) values (${OXFORD_ORG_ID}, ${ids.adminB2}, true)`;
-  assert.equal(await memberStatus(ORG_B, ids.adminB2), "outra_org");
-  assert.equal(await setMemberActive(ORG_B, ids.adminB2, false), "outra_org");
-  const [u] = await raw`select is_active from users where id = ${ids.adminB2}`;
-  assert.equal(u.is_active, true);
-  assert.equal((await deleteMember(ORG_B, ids.adminB2)).ok, false);
-  await raw`delete from organization_members where organization_id = ${OXFORD_ORG_ID} and user_id = ${ids.adminB2}`;
 });

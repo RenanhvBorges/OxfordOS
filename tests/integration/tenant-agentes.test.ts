@@ -190,7 +190,7 @@ test("ações de anúncio: integração e desfazer ficam na organização", asyn
   const own = await pickIntegration(OXFORD_ORG_ID, ids.clientOx, "meta_ads");
   assert.ok(own.ok);
   // Registro da Oxford com dono = usuário da B (dado errado): a B não desfaz.
-  const undo = await undoAgentAction(ids.ownerB, ids.logOx);
+  const undo = await undoAgentAction(ids.ownerB, ORG_B, ids.logOx);
   assert.equal(undo.ok, false);
   const [log] = await raw`select count(*)::int as n from agent_action_log where undo_of_id = ${ids.logOx}`;
   assert.equal(log.n, 0);
@@ -208,7 +208,7 @@ test("desfazer na própria organização: credencial lida fora da transação (s
   process.env.AGENTS_ACTIONS_ENABLED = "true";
   delete process.env.ADS_MODE;
   try {
-    const res = await undoAgentAction(ids.ownerOx, ids.logOwnOx);
+    const res = await undoAgentAction(ids.ownerOx, OXFORD_ORG_ID, ids.logOwnOx);
     assert.equal(res.ok, false);
     assert.match(res.error ?? "", /não conectada/);
   } finally {

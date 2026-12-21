@@ -76,7 +76,7 @@ async function linkedClients(agent: AgentRow): Promise<LinkedClient[]> {
   );
   if (rows.length === 0) return [];
   // O agente atua com o alcance do dono: se ele perdeu o acesso ao cliente, o agente também perde.
-  const owner = await loadUserById(agent.ownerId);
+  const owner = await loadUserById(agent.ownerId, orgId);
   if (!owner || owner.organizationId !== orgId) return [];
   const visible = await visibleClientIdsFor(owner);
   return visible === "all" ? rows : rows.filter((c) => visible.includes(c.id));

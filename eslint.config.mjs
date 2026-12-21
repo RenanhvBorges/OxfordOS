@@ -15,6 +15,13 @@ const DB_DINAMICO = {
   selector: "ImportExpression[source.value=/(^|\\/)db(\\/index(\\.ts)?)?$/]",
   message: MSG,
 };
+// Admin e ativo são da filiação (organization_members), por organização, desde a
+// 2f; em `users` sobrou só a cópia para rollback. Escrever a cópia
+// (`syncLegacyFlags`) não passa por `users.isAdmin`, então nada precisa de exceção.
+const FLAG_LEGADA = {
+  selector: "MemberExpression[object.name='users'][property.name=/^(isAdmin|isActive)$/]",
+  message: "Admin/ativo são da filiação: use organizationMembers (lib/org-members.ts) ou as condições de lib/queries.ts.",
+};
 const DB_SISTEMA_PATH = {
   name: "@/lib/db/system",
   message: "systemDb só em arquivos de DB_SISTEMA (eslint.config.mjs): auth, tokens, filiação, crons.",
@@ -29,9 +36,8 @@ const DB_SISTEMA = [
   "src/lib/client-auth.ts",
   // Tabelas globais do Better Auth (users, sessions, accounts) e filiação.
   "src/lib/auth.ts",
-  "src/lib/session.ts",
   "src/lib/users.ts",
-  // Token do convite (busca de sistema) e flags globais do usuário.
+  // Token do convite (só a busca de sistema).
   "src/lib/invitations.ts",
   // Loja Shopify por domínio (OAuth e webhooks chegam sem organização; só a busca de sistema).
   "src/lib/shopify/store.ts",
@@ -51,7 +57,7 @@ const eslintConfig = defineConfig([
     ignores: ["src/lib/db/**", "src/db/**", ...DB_SISTEMA, ...DB_LEGADO],
     rules: {
       "no-restricted-imports": ["error", { paths: [DB_CRU, DB_SISTEMA_PATH], patterns: [DB_CRU_PATTERN] }],
-      "no-restricted-syntax": ["error", DB_DINAMICO],
+      "no-restricted-syntax": ["error", DB_DINAMICO, FLAG_LEGADA],
     },
   },
   // Arquivos de sistema: podem usar `systemDb`, mas não o `db` cru.
@@ -59,7 +65,7 @@ const eslintConfig = defineConfig([
     files: DB_SISTEMA,
     rules: {
       "no-restricted-imports": ["error", { paths: [DB_CRU], patterns: [DB_CRU_PATTERN] }],
-      "no-restricted-syntax": ["error", DB_DINAMICO],
+      "no-restricted-syntax": ["error", DB_DINAMICO, FLAG_LEGADA],
     },
   },
   // Override default ignores of eslint-config-next.
