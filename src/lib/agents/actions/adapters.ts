@@ -245,7 +245,8 @@ export async function googleAdapter(accountExternalId: string, rawCredential: st
   // Resposta da API sem esquema fixo: lida campo a campo logo abaixo.
   /* eslint-disable @typescript-eslint/no-explicit-any */
   async function gaql(query: string): Promise<Record<string, any>[]> {
-    const json = (await post("googleAds:search", { query, pageSize: 200 })) as { results?: Record<string, any>[] };
+    // A API do Google Ads não aceita `pageSize` (erro "Setting the page size is not supported").
+    const json = (await post("googleAds:search", { query })) as { results?: Record<string, any>[] };
     /* eslint-enable @typescript-eslint/no-explicit-any */
     return json.results ?? [];
   }
