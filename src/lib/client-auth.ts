@@ -3,7 +3,7 @@ import { cache } from "react";
 import { cookies } from "next/headers";
 import { createHash, randomBytes } from "crypto";
 import { decrypt, encrypt } from "./crypto";
-import { systemDb } from "./db/system";
+import { orgOfClientAccessToken, orgOfClientMagicLink, orgOfClientSession } from "./db/system";
 import { withTenant, type TenantTx } from "./db/tenant";
 import { currentOrgId } from "./tenant-context";
 import {
@@ -30,9 +30,10 @@ import { getRequestOrigin } from "./request-origin";
  *
  * Multi-tenant (Fase 2): o cliente não tem filiação a organização; a dele vem
  * do próprio registro (`client_users.organization_id`). As buscas por token
- * (link e cookie de sessão) são o único jeito de descobrir essa organização,
- * por isso usam `systemDb` (este arquivo está em DB_SISTEMA no ESLint) e
- * filtram SÓ pelo hash/token — nunca listam nada. Daí em diante o portal usa
+ * (link e cookie de sessão) são o único jeito de descobrir essa organização:
+ * uma função de sistema (`lib/db/system.ts`, SECURITY DEFINER desde a 2c)
+ * devolve SÓ a organização do token, e a leitura em si roda em `withTenant`
+ * com o mesmo filtro — nunca lista nada. Daí em diante o portal usa
  * `withTenant(client.organizationId, …)`. Não use `tenantDb` no portal: ele
  * cairia na organização de um colaborador logado no mesmo navegador.
  */
@@ -137,41 +138,47 @@ type LinkResult =
  */
 export async function openClientSessionFromLink(token: string): Promise<LinkResult> {
   // 1) Link permanente. Busca de sistema: o token é o que revela a organização.
-  const [permanent] = await systemDb
-    .select({
-      id: clientUsers.id,
-      isActive: clientUsers.isActive,
-      organizationId: clientUsers.organizationId,
-    })
-    .from(clientUsers)
-    .where(eq(clientUsers.accessTokenHash, hashToken(token)))
-    .limit(1);
-  if (permanent) {
-    if (!permanent.isActive) return { ok: false, error: "Acesso desativado." };
-    const s = await withTenant(permanent.organizationId, (tx) =>
-      insertClientSession(tx, permanent.id, permanent.organizationId),
-    );
-    return { ok: true, ...s };
+  const tokenHash = hashToken(token);
+  const permanentOrg = await orgOfClientAccessToken(tokenHash);
+  if (permanentOrg) {
+    const res = await withTenant(permanentOrg, async (tx) => {
+      const [permanent] = await tx
+        .select({ id: clientUsers.id, isActive: clientUsers.isActive })
+        .from(clientUsers)
+        .where(and(eq(clientUsers.organizationId, permanentOrg), eq(clientUsers.accessTokenHash, tokenHash)))
+        .limit(1);
+      if (!permanent) return null;
+      if (!permanent.isActive) return "inativo" as const;
+      return insertClientSession(tx, permanent.id, permanentOrg);
+    });
+    if (res === "inativo") return { ok: false, error: "Acesso desativado." };
+    if (res) return { ok: true, ...res };
   }
 
   // 2) Link temporário antigo.
-  const [link] = await systemDb
-    .select({
-      id: clientMagicLinks.id,
-      clientUserId: clientMagicLinks.clientUserId,
-      organizationId: clientUsers.organizationId,
-      isActive: clientUsers.isActive,
-    })
-    .from(clientMagicLinks)
-    .innerJoin(clientUsers, eq(clientMagicLinks.clientUserId, clientUsers.id))
-    .where(
-      and(
-        eq(clientMagicLinks.token, token),
-        isNull(clientMagicLinks.usedAt),
-        gt(clientMagicLinks.expiresAt, new Date()),
-      ),
-    )
-    .limit(1);
+  const linkOrg = await orgOfClientMagicLink(token);
+  if (!linkOrg) return { ok: false, error: "Link inválido." };
+  const [link] = await withTenant(linkOrg, (tx) =>
+    tx
+      .select({
+        id: clientMagicLinks.id,
+        clientUserId: clientMagicLinks.clientUserId,
+        organizationId: clientUsers.organizationId,
+        isActive: clientUsers.isActive,
+      })
+      .from(clientMagicLinks)
+      .innerJoin(clientUsers, eq(clientMagicLinks.clientUserId, clientUsers.id))
+      .where(
+        and(
+          eq(clientMagicLinks.organizationId, linkOrg),
+          eq(clientUsers.organizationId, linkOrg),
+          eq(clientMagicLinks.token, token),
+          isNull(clientMagicLinks.usedAt),
+          gt(clientMagicLinks.expiresAt, new Date()),
+        ),
+      )
+      .limit(1),
+  );
   if (!link) return { ok: false, error: "Link inválido." };
   // Contato desativado não abre sessão (antes a sessão era criada e só
   // barrada depois, gastando o link).
@@ -205,35 +212,40 @@ export async function consumeMagicLink(token: string) {
  * sistema: é ela que diz a organização. Sessão vencida ou contato inativo → null.
  */
 export async function findClientBySessionToken(token: string): Promise<CurrentClient | null> {
-  const [row] = await systemDb
-    .select({
-      clientUserId: clientUsers.id,
-      name: clientUsers.name,
-      email: clientUsers.email,
-      isActive: clientUsers.isActive,
-      clientId: clients.id,
-      clientName: clients.name,
-      organizationId: clients.organizationId,
-      expiresAt: clientSessions.expiresAt,
-    })
-    .from(clientSessions)
-    .innerJoin(clientUsers, eq(clientSessions.clientUserId, clientUsers.id))
-    // Contato, cliente e sessão têm de ser da mesma organização; se algum dia
-    // divergirem, não há sessão (falha fechada) em vez de operar na org errada.
-    .innerJoin(
-      clients,
-      and(
-        eq(clientUsers.clientId, clients.id),
-        eq(clients.organizationId, clientUsers.organizationId),
-      ),
-    )
-    .where(
-      and(
-        eq(clientSessions.token, token),
-        eq(clientSessions.organizationId, clientUsers.organizationId),
-      ),
-    )
-    .limit(1);
+  const orgId = await orgOfClientSession(token);
+  if (!orgId) return null;
+  const [row] = await withTenant(orgId, (tx) =>
+    tx
+      .select({
+        clientUserId: clientUsers.id,
+        name: clientUsers.name,
+        email: clientUsers.email,
+        isActive: clientUsers.isActive,
+        clientId: clients.id,
+        clientName: clients.name,
+        organizationId: clients.organizationId,
+        expiresAt: clientSessions.expiresAt,
+      })
+      .from(clientSessions)
+      .innerJoin(clientUsers, eq(clientSessions.clientUserId, clientUsers.id))
+      // Contato, cliente e sessão têm de ser da mesma organização; se algum dia
+      // divergirem, não há sessão (falha fechada) em vez de operar na org errada.
+      .innerJoin(
+        clients,
+        and(
+          eq(clientUsers.clientId, clients.id),
+          eq(clients.organizationId, clientUsers.organizationId),
+        ),
+      )
+      .where(
+        and(
+          eq(clientSessions.organizationId, orgId),
+          eq(clientSessions.token, token),
+          eq(clientSessions.organizationId, clientUsers.organizationId),
+        ),
+      )
+      .limit(1),
+  );
 
   if (!row || !row.isActive || row.expiresAt < new Date()) return null;
   return {
@@ -258,8 +270,16 @@ export async function clientLogout() {
   const jar = await cookies();
   const token = jar.get(CLIENT_COOKIE)?.value;
   if (token) {
-    // Sistema: apaga só a sessão deste token (o cliente pode já estar inválido).
-    await systemDb.delete(clientSessions).where(eq(clientSessions.token, token));
+    // Apaga só a sessão deste token, na organização dela (o cliente pode já
+    // estar inválido).
+    const orgId = await orgOfClientSession(token);
+    if (orgId) {
+      await withTenant(orgId, (tx) =>
+        tx
+          .delete(clientSessions)
+          .where(and(eq(clientSessions.organizationId, orgId), eq(clientSessions.token, token))),
+      );
+    }
     jar.delete(CLIENT_COOKIE);
   }
 }

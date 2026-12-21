@@ -7,7 +7,7 @@
 | **2a — expandir** (este) | `organizations`, `organization_members`, org Oxford com id fixo, `organization_id` (default Oxford) + FK em 42 tabelas | Não |
 | 2b1 — fundação | `withTenant`, `systemDb`, organização no usuário logado, filiação em espelho, lint contra `db` cru (com lista de legado), índices únicos por org | Não |
 | 2b2… — refatoração por domínio | trocar `db` por `withTenant`/`systemDb` em lotes (tarefas, clientes, portal, chat, agentes, ads) e esvaziar a lista de legado | Não para a Oxford |
-| 2c — RLS | `ENABLE` + `FORCE` + políticas, papel `oxfordos_app`, testes de isolamento A×B | Não (app ainda conecta como dono) |
+| 2c — RLS | `ENABLE` (sem `FORCE`, ver 2c) + políticas, papel `oxfordos_app`, buscas de sistema, testes de isolamento A×B | Não (app ainda conecta como dono) |
 | 2d — troca de conexão | dono ativa o papel app e troca `DATABASE_URL` | É o passo de risco; rollback = voltar a variável |
 | 2e — contrair | default de `organization_id` passa a exigir contexto (falha fechada) | Inserção sem organização passa a falhar |
 
@@ -149,6 +149,59 @@ Saem do legado os 14 arquivos restantes de `src/lib/agents/`. A lista `eslint.db
   - Em `schedule-service`, conferir o dono e atualizar ainda são transações separadas, como antes. O update filtra por organização. Dá para juntar depois.
   - `users.organizationId` é uma só (a filiação principal). Dono de agente com conta em duas agências só opera agentes da principal.
 
+## 2c — RLS (banco isola as organizações)
+
+Migrações `0028_rls_papel_app` (custom, revisada à mão) e `0029_rls_politicas` (gerada do `schema.ts`). **Em produção nada muda nesta etapa**: o app continua conectando como dono das tabelas, e o dono não é filtrado pelo RLS. Quem passa a obedecer às políticas é o papel novo `oxfordos_app`, que o app só usa a partir da 2d.
+
+- **Políticas**: as 42 tabelas da organização ganham `ENABLE ROW LEVEL SECURITY` e a política `isolamento_por_organizacao` (`USING` e `WITH CHECK`: `organization_id = nullif(current_setting('app.org_id', true), '')::uuid`). Sem organização marcada, ou com `''`, a comparação dá NULL: nenhuma linha visível e nenhuma gravação aceita (falha fechada). O `WITH CHECK` barra gravar ou mover linha para outra organização, inclusive o INSERT que cai no DEFAULT Oxford fora da Oxford. Vem do helper `tenantPolicy()` em `schema.ts`: tabela nova com `organizationIdColumn()` deve ganhar `tenantPolicy()` (o teste `rls.test.ts` acusa se faltar).
+- **Tabelas globais** (`GLOBAL_TABLES`) ficam sem RLS, inclusive `organization_members`: é lida no login, antes de haver organização.
+- **Papel `oxfordos_app`** (0028): criado `NOLOGIN NOBYPASSRLS`, sem superusuário, sem criar papel nem banco, e não é dono de nada. Tem só DML (`SELECT/INSERT/UPDATE/DELETE`) nas tabelas atuais e, por `ALTER DEFAULT PRIVILEGES`, nas que o papel das migrações criar depois. Não pode `UPDATE`/`DELETE` em `approval_log` e `agent_action_log` (além dos gatilhos que já barravam). A criação é idempotente: papéis valem para o cluster inteiro.
+- **Buscas de sistema** (0028 + `lib/db/system.ts`): token de link e de sessão do portal, convite e loja Shopify chegam sem organização. Antes eram lidos por `systemDb`; sob RLS, o papel do app não veria nada. Agora são funções `SECURITY DEFINER` (rodam com o dono, que não é filtrado) que devolvem **só** a organização (na Shopify, organização, cliente e integração). O código relê o registro dentro de `withTenant(org)` com filtro de organização. `search_path` fixo, nomes qualificados e `EXECUTE` só para o papel do app, como a doc do PostgreSQL recomenda. `systemDb` agora só toca tabelas globais.
+- **Por que sem `FORCE`** (desvio consciente do ADR-0001, que previa `ENABLE + FORCE`):
+  - A doc do PostgreSQL diz que superusuários e papéis com `BYPASSRLS` sempre ignoram o RLS, e que o dono da tabela também ignora, salvo com `FORCE` (fonte: `doc/src/sgml/ddl.sgml`, seção *Row Security Policies*, REL_16_STABLE).
+  - Com o app conectando como `oxfordos_app` (não dono, sem `BYPASSRLS`), o `FORCE` não acrescenta proteção.
+  - Com `FORCE`, a conexão atual (dono) passaria a ser filtrada já no deploy da 2c. Ela não marca `app.org_id` em migrações, seeds e scripts, que então quebrariam. Em produção, o efeito dependeria de o dono no Neon ter `BYPASSRLS` efetivo: a doc do Neon diz que os papéis do Console pertencem a `neon_superuser`, que tem `BYPASSRLS`, mas a do PostgreSQL diz que atributos de papel não são herdados. É **ambíguo, a confirmar**, e sem `FORCE` a dúvida não importa.
+  - As funções de sistema dependem disso: rodam como dono justamente para enxergar a linha.
+- **Verificado**:
+  - A suíte de integração inteira (80 testes) passa como dono e como `oxfordos_app`. O CI roda as duas.
+  - Rodando como papel do app, o único ajuste foi a semeadura de um teste (`escopo.test.ts`), que gravava sem organização e passou a ser barrada pelo `WITH CHECK`, como esperado.
+  - Smoke local com o app conectado como `oxfordos_app`, com o banco de smoke migrado de 0027 para 0029 em 63 ms e duas organizações:
+    - abrem o link permanente e o temporário do portal (este de uso único), o convite válido (o inválido dá "inválido"), as telas internas e os crons de SLA e de agentes;
+    - cliente da outra organização redireciona;
+    - o log fica sem erros nem avisos.
+- **Cuidados para o futuro** (da revisão de migrações):
+  - Os privilégios padrão valem para tabelas criadas **pelo papel que roda a 0028**. As migrações devem continuar rodando sempre com o mesmo papel dono; há teste para isso.
+  - Função `SECURITY DEFINER` nova nasce com `EXECUTE` para `PUBLIC` (padrão do PostgreSQL) e precisa do mesmo `REVOKE`/`GRANT` explícito.
+  - Se um dia ligarem `FORCE`, as buscas de sistema passam a devolver vazio sem erro. O teste de schema acusa o `FORCE`.
+  - O deploy aborta se não conseguir trava em 10 s (`lock_timeout`). Nesse caso o build falha, a versão anterior segue no ar e basta refazer o deploy.
+- **Pendências da revisão de segurança (para a 2d)**:
+  - Sem `FORCE`, qualquer conexão que sobre com o papel dono (scripts, `DATABASE_URL_UNPOOLED`) ignora o isolamento sem aviso. O runbook da 2d deve conferir, em produção, que o app roda como `oxfordos_app`, por exemplo com uma checagem no boot ou um `select current_user` no SQL Editor. O teste do papel só cobre o CI.
+  - O ensaio no Neon deve confirmar que dono das funções = dono das tabelas = papel das migrações.
+  - Smoke da 2d como `oxfordos_app` também nos callbacks e no webhook da Shopify, que não têm teste de integração.
+  - O token da sessão do portal (`client_sessions.token`) é guardado em texto puro, enquanto o link permanente é hash. Isso vem de antes da 2c; hashear num PR futuro.
+  - `getDeliverableWithLinks` (`deliverable-service`) não tem chamador. Avaliar remoção.
+- **Desempenho**: a sessão do portal agora custa uma chamada de função + uma transação (antes, um SELECT). Aceitável no volume atual; rever se o portal crescer.
+
+### Ensaio recomendado antes do merge da 2c (dono)
+
+1. (Só leitura, na produção) No SQL Editor do Neon:
+   - `select current_user;` mostra o papel do `DATABASE_URL` de produção.
+   - `select distinct tableowner from pg_tables where schemaname = 'public';` deve ser **o mesmo papel**. Se for outro, me avise antes do merge, porque o "nada muda" depende disso.
+   - `select rolname, rolcreaterole, rolbypassrls from pg_roles where rolname = current_user;` mostra se o papel pode criar papel; a 0028 precisa disso. A doc do Neon diz que sim, via `neon_superuser`; **a confirmar**.
+2. Neon Console → **Branches** → *Create branch* a partir da produção (`ensaio-fase-2c`). Copie a connection string **direta** (sem `-pooler`).
+3. No checkout deste PR: `time DATABASE_URL="<string da branch>" npm run db:migrate`. Anote o tempo e confira que não deu erro (sobretudo no `CREATE ROLE`).
+4. No SQL Editor, na branch de ensaio:
+   - `select count(*) from pg_class where relrowsecurity;` → 42;
+   - `select rolname, rolcanlogin, rolbypassrls from pg_roles where rolname = 'oxfordos_app';` → `oxfordos_app | f | f`.
+5. Opcional: aponte um `npm run dev` local para a branch de ensaio (mesmo `DATABASE_URL`, papel dono) e confira que login, portal e tarefas funcionam como antes.
+6. Apague a branch de ensaio. O papel `oxfordos_app` é por branch no Neon (**a confirmar**); se ficar, não tem login e não faz nada.
+
+### Rollback da 2c
+
+- Reverter o deploy (Vercel → Instant Rollback) volta o código, mas **não desfaz as migrações**. Não precisa: com o app conectando como dono e sem `FORCE`, RLS e funções não mudam nada para o código antigo.
+- O código antigo lê token por `systemDb` como dono, o que continua funcionando.
+- Se algo inesperado aparecer, há uma saída de emergência por SQL, a aplicar só com revisão: `ALTER TABLE … DISABLE ROW LEVEL SECURITY` nas tabelas. Ela exige migração nova; nunca editar a 0028/0029.
+
 ## Testes
 
 `tests/integration/organizacoes.test.ts` monta o banco como era antes (migrações 0000–0023), com dados (inclusive nos logs imutáveis), aplica as novas e confere: Oxford criada, membros copiados, toda linha com a Oxford, coluna NOT NULL + FK em toda tabela tenant, inserção "à moda antiga" vai para a Oxford, logs continuam imutáveis, o SQL de dados da 0025 roda duas vezes sem mudar nada (teste confirmado: sem `ON CONFLICT` ele falha) e todo nome em `GLOBAL_TABLES` existe no schema.
@@ -165,11 +218,26 @@ Saem do legado os 14 arquivos restantes de `src/lib/agents/`. A lista `eslint.db
 
 `tests/integration/tenant-agentes.test.ts` (2b6): dono só lista e abre agentes da própria org (linha de outra org com o mesmo dono não aparece); criar agente não vincula cliente de outra org; documentos gravados (com versões) na org, e cliente de outra org some; tela de agendamentos não lista, apaga nem executa os de outra org; cron de agendamentos percorre as orgs e grava cada execução na sua; dono fora da org do agente desliga a rotina; tarefa de agente cruzada recusada e cron de tarefas grava execução e atividade na org da tarefa; integração e desfazer de ação ficam na org; `withTenant` independente grava mesmo se a transação de fora desfizer, e aninhar sem a opção continua barrado. Nenhuma chamada a IA ou plataforma de anúncios. Teste de mutação: tirar o filtro de org de `pickIntegration`, a checagem de cliente em `writeDocument` ou a do dono em `executeSchedule` faz o teste falhar.
 
+`tests/integration/rls.test.ts` (2c), conectando direto como `oxfordos_app`:
+- toda tabela fora de `GLOBAL_TABLES` tem `organization_id`, RLS ligado, sem `FORCE` e a política; as globais ficam sem RLS e sem política;
+- o papel não é superusuário, não tem `BYPASSRLS` nem é dono de tabela;
+- sem org (ausente ou `''`) não vê nem grava; com a org, vê e altera só as linhas dela (UPDATE/DELETE em outra org afetam 0 linhas);
+- `WITH CHECK` barra inserir com outra org, cair no DEFAULT Oxford e mover a linha;
+- a cascata de FK funciona;
+- as funções de sistema devolvem a org sem contexto, só o papel executa e todas são `SECURITY DEFINER`;
+- sem UPDATE/DELETE nos logs imutáveis, sem DDL;
+- a 0028 roda de novo sem erro.
+
+Teste de mutação: tirar o `ENABLE` de `clients` na 0029 ou o `REVOKE` dos logs na 0028 faz 5 testes falharem.
+
+O modo `TEST_AS_APP_ROLE=true` (`tests/helpers/test-db.ts`) conecta o `db` do app como `oxfordos_app` e roda a suíte inteira sob RLS.
+
 Quem pega tabela tenant esquecida: este teste (tabela no schema sem a coluna no banco) + o passo do CI que compara schema × migrações (coluna na migração sem `organizationIdColumn()` no schema).
 
 ## Pendências conhecidas (vão para 2b em diante)
 
-- **Para a 2c (RLS)**: depois de `set_config(..., true)` a conexão devolve `''` (não `NULL`) para `app.org_id`; a política tem de falhar fechada nos dois casos (`nullif(current_setting('app.org_id', true), '')::uuid`) e o teste deve cobrir vazio e ausente. Também testar que consulta com `db` global dentro de `withTenant` (em vez de `tx`) não enxerga nada.
+- ~~Para a 2c (RLS): falhar fechado com `app.org_id` ausente ou `''`~~ — feito na 2c (`nullif`, coberto em `rls.test.ts`). Consulta com `db` global dentro de `withTenant` (em vez de `tx`) usa outra conexão, sem a org: sob o papel do app não enxerga nada (falha fechada, não vaza).
+- **Para a 2d**: trocar o `DATABASE_URL` de produção para `oxfordos_app` (login e senha criados à mão pelo dono no Neon). Antes, confirmar no Neon que um papel criado por SQL entra pelo pooler (**a confirmar**) e manter as migrações rodando com o papel dono (variável separada para migração).
 - **Custo**: `loadUserById` faz um SELECT a mais (filiação). Com `cache()` é uma vez por request; nos agentes, a cada chamada. Juntar num JOIN na refatoração, se o custo aparecer.
 
 - **Filiação defasada.** Depois da 2a, `users.is_admin`/`is_active` continuam sendo a fonte de verdade; usuários novos não ganham linha em `organization_members` e promoções/desativações não são copiadas. Nada lê essa tabela ainda. Na 2b, **antes** de trocar a leitura: gravar a filiação junto com o usuário (escrita dupla) e ressincronizar com `ON CONFLICT DO UPDATE` (não só ignorar), para um desativado não voltar ativo. Na 2e, uma só fonte de verdade.

@@ -31,9 +31,37 @@ export function testDatabaseUrl(): string {
 // antes de qualquer import de "@/db". ESTE MÓDULO DEVE SER O PRIMEIRO IMPORT de
 // todo teste de integração; senão "@/db" leria o DATABASE_URL real.
 process.env.DATABASE_URL = testDatabaseUrl();
+
+/**
+ * Modo "papel do app" (Fase 2c): com TEST_AS_APP_ROLE=true, o app (`@/db`)
+ * conecta como `oxfordos_app` — sem BYPASSRLS e sem ser dono das tabelas,
+ * como em produção a partir da 2d —, então toda consulta passa pelo RLS.
+ * Migrações e asserções em SQL puro (`rawSql`) continuam como superusuário.
+ * Senha só de teste, definida em `resetAndMigrate` no banco local.
+ */
+const APP_ROLE_PASSWORD = "teste-local-papel-app";
+export const asAppRole = process.env.TEST_AS_APP_ROLE === "true";
+
+/** URL do banco de teste conectando como o papel do app (`oxfordos_app`). */
+export function appRoleDatabaseUrl(): string {
+  const url = new URL(testDatabaseUrl());
+  url.username = "oxfordos_app";
+  url.password = APP_ROLE_PASSWORD;
+  return url.toString();
+}
+
+if (asAppRole) process.env.DATABASE_URL = appRoleDatabaseUrl();
 // Nos testes, operação sem organização ou withTenant aninhado é erro (em
 // produção, durante a transição, só aviso).
 process.env.TENANT_STRICT ??= "true";
+
+/**
+ * O papel do app nasce na migração 0028 sem login; só no banco local de teste
+ * ele ganha login e senha (em produção, runbook da 2d).
+ */
+async function enableAppRoleLogin(sql: postgres.Sql): Promise<void> {
+  await sql.unsafe(`ALTER ROLE oxfordos_app LOGIN PASSWORD '${APP_ROLE_PASSWORD}'`);
+}
 
 /** Zera o banco de teste e aplica todas as migrações do zero. */
 export async function resetAndMigrate(): Promise<void> {
@@ -43,6 +71,7 @@ export async function resetAndMigrate(): Promise<void> {
       "DROP SCHEMA IF EXISTS drizzle CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public;",
     );
     await migrate(drizzle(sql), { migrationsFolder: "src/db/migrations" });
+    await enableAppRoleLogin(sql);
   } finally {
     await sql.end();
   }
@@ -84,6 +113,7 @@ export async function migrateRemaining(): Promise<void> {
   const sql = postgres(testDatabaseUrl(), { max: 1, onnotice: () => {} });
   try {
     await migrate(drizzle(sql), { migrationsFolder: "src/db/migrations" });
+    await enableAppRoleLogin(sql);
   } finally {
     await sql.end();
   }

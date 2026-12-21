@@ -10,7 +10,7 @@ import {
 import { createCredentialUser } from "./users";
 import { ADMIN_ROLE_KEYS } from "./rbac";
 import { mirrorUserFlags } from "./org-members";
-import { systemDb } from "./db/system";
+import { orgOfInvitation, systemDb } from "./db/system";
 import { withTenant } from "./db/tenant";
 import { eq, and, isNull, gt, inArray } from "drizzle-orm";
 
@@ -73,17 +73,23 @@ export async function createInvitation(params: {
  * sistema: quem abre o link ainda não tem organização — é o convite que diz.
  */
 export async function getValidInvitation(token: string) {
-  const [invite] = await systemDb
-    .select()
-    .from(invitations)
-    .where(
-      and(
-        eq(invitations.token, token),
-        isNull(invitations.acceptedAt),
-        gt(invitations.expiresAt, new Date()),
-      ),
-    )
-    .limit(1);
+  // A função de sistema só diz de qual organização é o token; a leitura roda nela.
+  const orgId = await orgOfInvitation(token);
+  if (!orgId) return null;
+  const [invite] = await withTenant(orgId, (tx) =>
+    tx
+      .select()
+      .from(invitations)
+      .where(
+        and(
+          eq(invitations.organizationId, orgId),
+          eq(invitations.token, token),
+          isNull(invitations.acceptedAt),
+          gt(invitations.expiresAt, new Date()),
+        ),
+      )
+      .limit(1),
+  );
   return invite ?? null;
 }
 

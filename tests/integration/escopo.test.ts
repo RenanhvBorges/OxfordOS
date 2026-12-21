@@ -2,7 +2,8 @@ import { resetAndMigrate } from "../helpers/test-db";
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { db } from "@/db";
-import { users, clients, clientMembers, tasks } from "@/db/schema";
+import { users, clients, clientMembers, tasks, OXFORD_ORG_ID } from "@/db/schema";
+import { withTenant } from "@/lib/db/tenant";
 import { visibleClientIdsFor, canViewTask, canAccessClient } from "@/lib/scope";
 import { makeUser } from "../helpers/user";
 
@@ -21,16 +22,21 @@ before(async () => {
     ])
     .returning({ id: users.id });
   [pmId, gestorId, designerId, outroId] = created.map((u) => u.id);
-  const cs = await db
-    .insert(clients)
-    .values([
-      { name: "Do PM", pmId },
-      { name: "Do Gestor", pmId: outroId },
-      { name: "Alheio", pmId: outroId },
-    ])
-    .returning({ id: clients.id });
+  // Tabelas da organização: com RLS (modo papel do app) só gravam com a org marcada.
+  const cs = await withTenant(OXFORD_ORG_ID, (tx) =>
+    tx
+      .insert(clients)
+      .values([
+        { name: "Do PM", pmId },
+        { name: "Do Gestor", pmId: outroId },
+        { name: "Alheio", pmId: outroId },
+      ])
+      .returning({ id: clients.id }),
+  );
   [clienteDoPm, clienteDoGestor, clienteAlheio] = cs.map((c) => c.id);
-  await db.insert(clientMembers).values({ clientId: clienteDoGestor, userId: gestorId });
+  await withTenant(OXFORD_ORG_ID, (tx) =>
+    tx.insert(clientMembers).values({ clientId: clienteDoGestor, userId: gestorId }),
+  );
 });
 
 after(async () => {
@@ -61,10 +67,12 @@ test("tarefa: operador vê a fila da sua área, não a de outra", async () => {
 });
 
 test("subtarefa herda a visibilidade da tarefa-mãe", async () => {
-  const [mae] = await db
-    .insert(tasks)
-    .values({ title: "Mãe", area: "design", clientId: clienteAlheio, createdBy: outroId })
-    .returning();
+  const [mae] = await withTenant(OXFORD_ORG_ID, (tx) =>
+    tx
+      .insert(tasks)
+      .values({ title: "Mãe", area: "design", clientId: clienteAlheio, createdBy: outroId })
+      .returning(),
+  );
   const designer = makeUser({ id: designerId, roleKeys: ["designer"] });
   const sub = { assigneeId: outroId, createdBy: outroId, clientId: clienteAlheio, area: "geral", parentTaskId: mae.id };
   assert.equal(await canViewTask(designer, sub), true);
