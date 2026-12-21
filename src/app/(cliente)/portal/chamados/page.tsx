@@ -20,7 +20,7 @@ export default async function PortalChamadosPage() {
   const client = await getCurrentClient();
   if (!client) redirect("/portal/login");
 
-  const tickets = await listTicketsForClient(client.clientId);
+  const tickets = await listTicketsForClient(client.organizationId, client.clientId);
 
   return (
     <div className="space-y-6">

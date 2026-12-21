@@ -17,7 +17,7 @@ export default async function PortalOnboardingPage() {
   const client = await getCurrentClient();
   if (!client) redirect("/portal/login");
 
-  const ob = await getPortalOnboarding(client.clientId);
+  const ob = await getPortalOnboarding(client.organizationId, client.clientId);
 
   return (
     <div className="space-y-6">

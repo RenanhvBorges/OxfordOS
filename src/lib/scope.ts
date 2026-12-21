@@ -1,7 +1,7 @@
 import "server-only";
 import { withTenant } from "./db/tenant";
 import { clients, clientMembers, tasks } from "@/db/schema";
-import { eq, or, inArray, type SQL } from "drizzle-orm";
+import { and, eq, or, inArray, type SQL } from "drizzle-orm";
 import { TASK_AREA, type TaskArea } from "@/db/schema";
 import { listClients } from "./queries";
 import { headAreasFor, operatorAreasFor, isHead } from "./org";
@@ -121,7 +121,17 @@ export async function canAccessClient(
   clientId: string,
 ): Promise<boolean> {
   const ids = await visibleClientIdsFor(user);
-  if (ids === "all") return true;
+  if (ids === "all") {
+    // "Vê todos" = todos DA SUA organização: confere que o cliente é dela.
+    const [row] = await withTenant(user.organizationId, (tx) =>
+      tx
+        .select({ id: clients.id })
+        .from(clients)
+        .where(and(eq(clients.id, clientId), eq(clients.organizationId, user.organizationId)))
+        .limit(1),
+    );
+    return Boolean(row);
+  }
   return ids.includes(clientId);
 }
 

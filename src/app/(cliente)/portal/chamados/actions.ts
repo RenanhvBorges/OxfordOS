@@ -12,6 +12,7 @@ export async function openTicketAction(formData: FormData): Promise<TicketAction
   if (!client) return { ok: false, error: "Sessão expirada. Entre novamente." };
 
   const res = await createTicket({
+    organizationId: client.organizationId,
     clientId: client.clientId,
     clientUserId: client.clientUserId,
     clientUserName: client.name,
@@ -33,6 +34,7 @@ export async function replyTicketAction(
   if (!client) return { ok: false, error: "Sessão expirada. Entre novamente." };
 
   const res = await addClientMessage({
+    organizationId: client.organizationId,
     ticketId,
     clientId: client.clientId,
     clientUserId: client.clientUserId,

@@ -63,10 +63,15 @@ export async function GET(request: NextRequest) {
     const granted = scope.split(",").map((s) => s.trim());
     if (!SHOPIFY_SCOPES.split(",").every((s) => granted.includes(s))) return back("escopo");
 
-    const integrationId = await saveShopifyStore({ clientId, shop, accessToken });
+    const integrationId = await saveShopifyStore({
+      organizationId: user.organizationId,
+      clientId,
+      shop,
+      accessToken,
+    });
     await registerUninstallWebhook(shop, accessToken, shopifyWebhookUri(origin));
 
-    const sync = await syncIntegration(integrationId);
+    const sync = await syncIntegration(user.organizationId, integrationId, { clientId });
     return back(sync.ok ? "ok" : "ok_sem_dados");
   } catch {
     return back("erro");

@@ -1,4 +1,4 @@
-import { db } from "@/db";
+import { withTenant } from "@/lib/db/tenant";
 import {
   clientIntegrations,
   metricSnapshots,
@@ -23,6 +23,13 @@ import { collectShopifySales } from "./shopify/sync";
  * com "atualizado em"; se a API externa falhar, o snapshot anterior permanece
  * e o dashboard nunca quebra. A coleta é MANUAL (botões "Sincronizar"):
  * decisão da Oxford — sem rotina automática por enquanto.
+ *
+ * Multi-tenant (Fase 2): toda função recebe a organização explicitamente
+ * (portal: a do cliente logado; interno: a do colaborador). Cada gravação é
+ * uma transação curta: as chamadas às APIs externas (Meta/Google/Shopify)
+ * ficam SEMPRE fora de transação, para não prender conexão do pool.
+ * Credenciais (`ads/credentials.ts`) ainda são da Oxford: viram por
+ * organização na Fase 5.
  */
 
 /** Plataforma de vendas (não é anúncio): fica em client_integrations, mas fora dos blocos de anúncio. */
@@ -64,25 +71,48 @@ async function saveSnapshot(
   period: string,
   payload: unknown,
 ) {
-  const [inserted] = await db
-    .insert(metricSnapshots)
-    .values({
-      clientId: integration.clientId,
-      platform: integration.platform,
-      integrationId: integration.id,
-      period,
-      payload,
-    })
-    .returning({ id: metricSnapshots.id });
-  await db
-    .delete(metricSnapshots)
-    .where(
-      and(
-        eq(metricSnapshots.integrationId, integration.id),
-        eq(metricSnapshots.period, period),
-        ne(metricSnapshots.id, inserted.id),
-      ),
-    );
+  // Novo snapshot e descarte dos anteriores juntos (sem janela sem dado).
+  await withTenant(integration.organizationId, async (tx) => {
+    const [inserted] = await tx
+      .insert(metricSnapshots)
+      .values({
+        organizationId: integration.organizationId,
+        clientId: integration.clientId,
+        platform: integration.platform,
+        integrationId: integration.id,
+        period,
+        payload,
+      })
+      .returning({ id: metricSnapshots.id });
+    await tx
+      .delete(metricSnapshots)
+      .where(
+        and(
+          eq(metricSnapshots.integrationId, integration.id),
+          eq(metricSnapshots.period, period),
+          ne(metricSnapshots.id, inserted.id),
+        ),
+      );
+  });
+}
+
+/** Marca o resultado da coleta na integração. */
+async function markSynced(
+  integration: typeof clientIntegrations.$inferSelect,
+  collected: number,
+  lastError: string | null,
+) {
+  await withTenant(integration.organizationId, (tx) =>
+    tx
+      .update(clientIntegrations)
+      .set({
+        status: collected === 0 ? "erro" : "ativa",
+        lastError,
+        lastSyncedAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(clientIntegrations.id, integration.id)),
+  );
 }
 
 /** Vendas da Shopify: busca os pedidos uma vez e grava um snapshot por período. */
@@ -106,29 +136,37 @@ async function syncShopifyIntegration(
     error = errorMessage(err);
   }
 
-  await db
-    .update(clientIntegrations)
-    .set({
-      status: collected === 0 ? "erro" : "ativa",
-      lastError: error,
-      lastSyncedAt: new Date(),
-      updatedAt: new Date(),
-    })
-    .where(eq(clientIntegrations.id, integration.id));
+  await markSynced(integration, collected, error);
   return { ok: collected > 0, error: error ?? undefined, periods: collected };
 }
 
-/** Sincroniza uma integração para todos os períodos. Resiliente a falhas. */
-export async function syncIntegration(integrationId: string): Promise<{
+/**
+ * Sincroniza uma integração para todos os períodos. Resiliente a falhas.
+ * `clientId`, quando informado, exige que a integração seja desse cliente
+ * (quem chama a partir da tela de um cliente).
+ */
+export async function syncIntegration(
+  organizationId: string,
+  integrationId: string,
+  opts: { clientId?: string } = {},
+): Promise<{
   ok: boolean;
   error?: string;
   periods: number;
 }> {
-  const [integration] = await db
-    .select()
-    .from(clientIntegrations)
-    .where(eq(clientIntegrations.id, integrationId))
-    .limit(1);
+  const [integration] = await withTenant(organizationId, (tx) =>
+    tx
+      .select()
+      .from(clientIntegrations)
+      .where(
+        and(
+          eq(clientIntegrations.id, integrationId),
+          eq(clientIntegrations.organizationId, organizationId),
+          opts.clientId ? eq(clientIntegrations.clientId, opts.clientId) : undefined,
+        ),
+      )
+      .limit(1),
+  );
   if (!integration) return { ok: false, error: "Integração não encontrada.", periods: 0 };
   if (integration.status === "pausada") {
     return { ok: false, error: "Integração pausada.", periods: 0 };
@@ -160,15 +198,7 @@ export async function syncIntegration(integrationId: string): Promise<{
   const collected = outcomes.length - errors.length;
   const lastError = errors[0] ?? null;
 
-  await db
-    .update(clientIntegrations)
-    .set({
-      status: collected === 0 ? "erro" : "ativa",
-      lastError,
-      lastSyncedAt: new Date(),
-      updatedAt: new Date(),
-    })
-    .where(eq(clientIntegrations.id, integrationId));
+  await markSynced(integration, collected, lastError);
 
   return {
     ok: collected > 0,
@@ -178,24 +208,38 @@ export async function syncIntegration(integrationId: string): Promise<{
 }
 
 /**
- * Sincroniza todas as integrações não pausadas (botão "Sincronizar todos" em
- * Administração → Integrações). Integrações em erro também são retentadas.
+ * Sincroniza as integrações não pausadas de UMA organização (botão
+ * "Sincronizar todos" em Administração → Integrações). Integrações em erro
+ * também são retentadas.
  */
-export async function syncAllIntegrations() {
-  const integrations = await db
-    .select({ id: clientIntegrations.id })
-    .from(clientIntegrations)
-    .where(ne(clientIntegrations.status, "pausada"));
-  const results = await mapLimit(integrations, 2, (i) => syncIntegration(i.id));
+export async function syncAllIntegrations(organizationId: string) {
+  const integrations = await withTenant(organizationId, (tx) =>
+    tx
+      .select({ id: clientIntegrations.id })
+      .from(clientIntegrations)
+      .where(
+        and(
+          eq(clientIntegrations.organizationId, organizationId),
+          ne(clientIntegrations.status, "pausada"),
+        ),
+      ),
+  );
+  const results = await mapLimit(integrations, 2, (i) => syncIntegration(organizationId, i.id));
   return { total: integrations.length, ok: results.filter((r) => r.ok).length };
 }
 
-
 /** Descarta os snapshots de uma integração (ex: trocou a conta de anúncios). */
-export async function clearSnapshots(integrationId: string) {
-  await db
-    .delete(metricSnapshots)
-    .where(eq(metricSnapshots.integrationId, integrationId));
+export async function clearSnapshots(organizationId: string, integrationId: string) {
+  await withTenant(organizationId, (tx) =>
+    tx
+      .delete(metricSnapshots)
+      .where(
+        and(
+          eq(metricSnapshots.organizationId, organizationId),
+          eq(metricSnapshots.integrationId, integrationId),
+        ),
+      ),
+  );
 }
 
 /**
@@ -206,12 +250,22 @@ function sourceFilter() {
   return isSampleMode() ? undefined : sql`${metricSnapshots.payload}->>'source' = 'live'`;
 }
 
-/** Integrações de um cliente (para saber quais plataformas exibir). */
-export async function getClientIntegrations(clientId: string) {
-  return db
-    .select()
-    .from(clientIntegrations)
-    .where(eq(clientIntegrations.clientId, clientId));
+/**
+ * Integrações de um cliente (para saber quais plataformas exibir). Traz a
+ * linha inteira, inclusive a credencial cifrada: uso só no servidor.
+ */
+export async function getClientIntegrations(organizationId: string, clientId: string) {
+  return withTenant(organizationId, (tx) =>
+    tx
+      .select()
+      .from(clientIntegrations)
+      .where(
+        and(
+          eq(clientIntegrations.organizationId, organizationId),
+          eq(clientIntegrations.clientId, clientId),
+        ),
+      ),
+  );
 }
 
 export const PLATFORM_LABEL: Record<AdPlatform, string> = {
@@ -234,20 +288,29 @@ export interface PerformanceBlock {
  * têm dado dele e na mesma moeda, senão a soma mentiria.
  */
 export async function buildPerformanceBlocks(
+  organizationId: string,
   clientId: string,
 ): Promise<PerformanceBlock[]> {
   const [integrations, snapshots] = await Promise.all([
-    getClientIntegrations(clientId),
+    getClientIntegrations(organizationId, clientId),
     // Último snapshot de cada (conta, período), numa query só.
-    db
-      .selectDistinctOn([metricSnapshots.integrationId, metricSnapshots.period])
-      .from(metricSnapshots)
-      .where(and(eq(metricSnapshots.clientId, clientId), sourceFilter()))
-      .orderBy(
-        metricSnapshots.integrationId,
-        metricSnapshots.period,
-        desc(metricSnapshots.collectedAt),
-      ),
+    withTenant(organizationId, (tx) =>
+      tx
+        .selectDistinctOn([metricSnapshots.integrationId, metricSnapshots.period])
+        .from(metricSnapshots)
+        .where(
+          and(
+            eq(metricSnapshots.organizationId, organizationId),
+            eq(metricSnapshots.clientId, clientId),
+            sourceFilter(),
+          ),
+        )
+        .orderBy(
+          metricSnapshots.integrationId,
+          metricSnapshots.period,
+          desc(metricSnapshots.collectedAt),
+        ),
+    ),
   ]);
 
   const active = integrations.filter(
@@ -315,10 +378,11 @@ const CURRENCY_NOTE =
  * uma conta não derruba as demais: a plataforma sem dado vem com `error`.
  */
 export async function fetchCustomRangeBlocks(
+  organizationId: string,
   clientId: string,
   range: DateRange,
 ): Promise<PerformanceBlock[]> {
-  const integrations = (await getClientIntegrations(clientId)).filter(
+  const integrations = (await getClientIntegrations(organizationId, clientId)).filter(
     (i) => i.status !== "pausada" && i.platform !== SHOPIFY_PLATFORM,
   );
   const platforms = [...new Set(integrations.map((i) => i.platform as AdPlatform))];

@@ -31,8 +31,8 @@ export async function saveCustomMetricAction(
   const error = validateCustomMetric(input);
   if (error) return { ok: false, error };
   let savedId = id;
-  if (id) await updateCustomMetric(id, input);
-  else savedId = await createCustomMetric(input, user.id);
+  if (id) await updateCustomMetric(user.organizationId, id, input);
+  else savedId = await createCustomMetric(user.organizationId, input, user.id);
   revalidatePath("/clientes", "layout");
   revalidatePath("/portal/desempenho");
   return { ok: true, id: savedId ?? undefined, message: id ? "Métrica atualizada." : "Métrica criada." };
@@ -42,7 +42,7 @@ export async function deleteCustomMetricAction(id: string): Promise<CustomMetric
   const user = await requireKpiEditor();
   if (!user) return { ok: false, error: "Sem permissão para excluir métricas." };
   if (!UUID_RE.test(id)) return { ok: false, error: "Métrica inválida." };
-  await deleteCustomMetric(id);
+  await deleteCustomMetric(user.organizationId, id);
   revalidatePath("/clientes", "layout");
   revalidatePath("/portal/desempenho");
   return { ok: true, message: "Métrica excluída." };

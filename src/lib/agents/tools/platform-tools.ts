@@ -2,6 +2,7 @@ import "server-only";
 import { isSampleMode } from "@/lib/ads";
 import { PERIODS, AdsApiError, type CampaignMetrics, type MetricTotals, type Period } from "@/lib/ads/types";
 import { buildPerformanceBlocks } from "@/lib/metrics-service";
+import { currentOrgId } from "@/lib/tenant-context";
 import type { ToolOutcome } from "../providers/types";
 import { OBJECT_TYPES, type ObjectType } from "../actions/catalog";
 import { pickIntegration, openAdapter } from "../actions/executor";
@@ -41,7 +42,8 @@ export async function readCampaigns(clientId: string, a: Record<string, unknown>
   const view = a.visao === "diario" || a.visao === "campanhas" ? a.visao : "resumo";
   const onlyPlatform = a.plataforma === "meta_ads" || a.plataforma === "google_ads" ? a.plataforma : null;
 
-  const blocks = (await buildPerformanceBlocks(clientId)).filter((b) => !onlyPlatform || b.platform === onlyPlatform);
+  // Agentes rodam com a organização declarada (runAsOrg) pelo executor.
+  const blocks = (await buildPerformanceBlocks(await currentOrgId(), clientId)).filter((b) => !onlyPlatform || b.platform === onlyPlatform);
   if (blocks.length === 0) return { ok: true, output: "O cliente não tem integração de anúncios conectada." };
 
   const out: string[] = [];

@@ -1,5 +1,5 @@
 import { db } from "@/db";
-import { platformCredentials, type AdPlatform } from "@/db/schema";
+import { OXFORD_ORG_ID, platformCredentials, type AdPlatform } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { decrypt, encrypt } from "../crypto";
 
@@ -8,7 +8,17 @@ import { decrypt, encrypt } from "../crypto";
  *  1. credencial própria da integração do cliente (raro — contas fora do BM/MCC);
  *  2. conexão da Oxford (tabela platform_credentials, cadastrada pelo Admin);
  *  3. variável de ambiente (META_ACCESS_TOKEN / GOOGLE_ADS_REFRESH_TOKEN).
+ *
+ * Multi-tenant: os itens 2 e 3 são da OXFORD (modo legado, ADR D3) e a tabela
+ * ainda é global. Até a Fase 5 (credenciais por organização), só a Oxford
+ * usa, vê ou altera essas conexões — outra organização fica só com a
+ * credencial própria da integração (falha fechada).
  */
+
+/** A organização pode usar/gerir as conexões globais da Oxford? */
+export function usesOxfordConnections(organizationId: string): boolean {
+  return organizationId === OXFORD_ORG_ID;
+}
 
 /**
  * Chaves da tabela platform_credentials: as plataformas de anúncio mais as
@@ -70,6 +80,7 @@ export async function resolveOxfordCredential(
 
 /** Credencial efetiva de uma integração de cliente. */
 export async function resolveIntegrationCredential(integration: {
+  organizationId: string;
   platform: string;
   credentialCipher: string | null;
 }): Promise<string | null> {
@@ -80,5 +91,7 @@ export async function resolveIntegrationCredential(integration: {
       // Ignora a própria e tenta a da Oxford.
     }
   }
+  // Conexão da Oxford só para integrações da Oxford.
+  if (!usesOxfordConnections(integration.organizationId)) return null;
   return resolveOxfordCredential(integration.platform as AdPlatform);
 }

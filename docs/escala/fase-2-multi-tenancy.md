@@ -64,6 +64,25 @@ As três rodam **na mesma transação** (o migrador do Drizzle agrupa as pendent
 - **Pendência para os próximos lotes**: o portal ainda chama serviços legados — chamados (`ticket-service`), onboarding (`onboarding-service`), métricas (`metrics-service`, `custom-metrics`). Ao convertê-los, as funções usadas pelo portal devem **receber a organização** (ou rodar em `runAsOrg(client.organizationId, …)`), nunca `tenantDb` puro.
 - Verificado rodando o app localmente com uma agência C (não Oxford): o link abre sessão gravada na org C, `/portal` mostra só o entregável da C (o da Oxford não aparece), histórico/desempenho/chamados/onboarding respondem 200, link inválido volta ao login; nenhum aviso de organização no log.
 
+## 2b4 — chamados, onboarding e métricas
+
+- **Chamados** (`ticket-service`): portal com organização do cliente e filtro de cliente na própria consulta (antes a posse do chamado era conferida só na página); interno com `user.organizationId`; aviso de prazo (cron e `after()`) percorre as organizações em operação, cada uma isolada (falha de uma não para as outras).
+- **Quem é avisado**: sem PM, os avisos iam para "todos os admins ativos" — globais. Agora só os admins **membros da organização** do chamado (`isMemberOfCurrentOrg`). Teste de mutação: sem o filtro, 2 testes falham.
+- **Métricas** (`metrics-service`): toda função recebe a organização; snapshot novo + descarte dos antigos numa transação curta; chamadas às APIs (Meta/Google/Shopify) continuam fora de transação. "Sincronizar todos" do admin sincroniza só a organização dele; o script `npm run ads:sync` percorre as organizações. Sincronizar a partir da tela de um cliente exige que a integração seja desse cliente.
+- **Métricas personalizadas**: passam a ser por organização (antes valiam para todos).
+- **Onboarding**: modelo de etapas por organização; iniciar onboarding lê cliente, modelo e equipe na organização do contexto e grava tudo com `organizationId` explícito; portal com a organização do cliente.
+- `tenantDb((tx, orgId) => …)`: o callback agora recebe também o id da organização, para inserts explícitos (compatível com os usos anteriores).
+- Saíram da lista de legado: `ticket-service`, `onboarding-service`, `metrics-service`, `custom-metrics`. Faltam 34.
+- **Ajustes das revisões (2b4)**:
+  - **Trava das conexões globais da Oxford** (`ads/credentials.ts`, `usesOxfordConnections`): a tabela `platform_credentials` e as variáveis `META_ACCESS_TOKEN`/`GOOGLE_ADS_REFRESH_TOKEN` são da Oxford (modo legado, ADR D3). Integração de outra organização só usa a credencial própria; Administração → Integrações, OAuth do Google, app da Shopify e "listar contas" ficam restritos à Oxford até a Fase 5. Sem isso, com a sincronização já funcionando por organização, outra agência leria contas pelo token da Oxford ou trocaria/apagaria esse token.
+  - **`canAccessClient`**: quem "vê todos os clientes" agora vê todos **da sua organização** (antes devolvia verdadeiro para qualquer id). Fecha a escrita cruzada em integrações de cliente (salvar/remover e callback da Shopify), que usavam esse check.
+  - **Listas em `queries.ts`** (clientes, cargos, convites) ganharam filtro explícito de organização — o teste local com duas organizações mostrou o cliente da outra na lista `/clientes`.
+  - Integração nova (manual e Shopify) grava `organizationId` explícito; o script `ads:sync` sai com erro se alguma organização falhar e loga via `log`.
+- **Portão antes de criar a 2ª organização real**: leituras convertidas na 2b1/2b2 que usam `tenantDb` **sem** filtro explícito de organização (ex.: listas de tarefas em `task-service`) dependem do RLS da 2c para isolar. Regra mantida: **nenhuma organização além da Oxford em produção antes da 2c (RLS) e da 2e (default removido)**.
+- **Fica para o lote de integrações (início da Fase 5)**: credenciais por organização (hoje bloqueadas fora da Oxford), `findShopOwner` global (uma loja só pode estar em uma agência e revela que está "em uso"), `saveIntegrationAction`/`removeIntegrationAction`/`shopify/store.ts` ainda com `db` cru (protegidos pelo `canAccessClient` corrigido).
+- **Ainda legados e usados aqui**: `notification-service` (avisos gravados pelo DEFAULT Oxford; o destinatário é o id certo) — próximo lote.
+- Verificado rodando o app localmente (build de produção, `ADS_MODE=sample`): chamados, onboarding, admin de onboarding e detalhe do cliente no interno; chamados, onboarding e desempenho no portal; o chamado de outra organização dá 404 nos dois lados e nenhum dado dela aparece; nenhum aviso de organização no log.
+
 ## Testes
 
 `tests/integration/organizacoes.test.ts` monta o banco como era antes (migrações 0000–0023), com dados (inclusive nos logs imutáveis), aplica as novas e confere: Oxford criada, membros copiados, toda linha com a Oxford, coluna NOT NULL + FK em toda tabela tenant, inserção "à moda antiga" vai para a Oxford, logs continuam imutáveis, o SQL de dados da 0025 roda duas vezes sem mudar nada (teste confirmado: sem `ON CONFLICT` ele falha) e todo nome em `GLOBAL_TABLES` existe no schema.
@@ -73,6 +92,8 @@ As três rodam **na mesma transação** (o migrador do Drizzle agrupa as pendent
 `tests/integration/tenant-contexto.test.ts` (2b2): sem organização → erro (falha fechada); `runAsOrg`; `withTenant` aninhado → erro; listas de pessoas só com membros da org atual (org B não vê Oxford e vice-versa); recorrência cria a ocorrência na org do modelo.
 
 `tests/integration/portal.test.ts` (2b3): link abre sessão na org do contato e a sessão devolve a org certa; link temporário é de uso único; entregável criado/enviado pela agência B nasce na B (e colaborador de outra org não envia); cliente da B só lista os próprios entregáveis; decisão sobre entregável de outro cliente/org não grava nada; log de aprovação e atividade nascem na B; histórico filtrado por org.
+
+`tests/integration/tenant-servicos.test.ts` (2b4): chamado da B nasce na B e avisa só os admins da B; listagem/leitura/mensagem não cruzam organização nem cliente; criar chamado com cliente de outra org falha sem gravar; aviso de prazo por organização (e idempotente); métricas personalizadas por org; sincronização (modo exemplo, sem API real) grava na org da integração e recusa outra org/cliente; onboarding usa o modelo da própria org e o portal só vê o seu.
 
 Quem pega tabela tenant esquecida: este teste (tabela no schema sem a coluna no banco) + o passo do CI que compara schema × migrações (coluna na migração sem `organizationIdColumn()` no schema).
 

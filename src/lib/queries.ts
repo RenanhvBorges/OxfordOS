@@ -20,7 +20,7 @@ import { and, eq, desc, isNull, asc, inArray, sql } from "drizzle-orm";
 // O RLS não filtra `users`, então este filtro é a proteção.
 
 /** Condição: usuário é membro da organização da transação (app.org_id). */
-const isMemberOfCurrentOrg = sql`exists (select 1 from ${organizationMembers} om
+export const isMemberOfCurrentOrg = sql`exists (select 1 from ${organizationMembers} om
   where om.user_id = ${users.id}
     and om.organization_id = nullif(current_setting('app.org_id', true), '')::uuid)`;
 
@@ -57,30 +57,36 @@ export async function listCollaborators() {
 }
 
 export async function listPendingInvitations() {
-  return tenantDb((tx) =>
+  return tenantDb((tx, orgId) =>
     tx
       .select()
       .from(invitations)
-      .where(isNull(invitations.acceptedAt))
+      .where(and(eq(invitations.organizationId, orgId), isNull(invitations.acceptedAt)))
       .orderBy(desc(invitations.createdAt)),
   );
 }
 
 /** Cargos habilitados (os de outros setores ficam fora das telas de Admin). */
 export async function listRoles() {
-  return tenantDb((tx) =>
-    tx.select().from(roles).where(eq(roles.isActive, true)).orderBy(asc(roles.name)),
+  return tenantDb((tx, orgId) =>
+    tx
+      .select()
+      .from(roles)
+      .where(and(eq(roles.organizationId, orgId), eq(roles.isActive, true)))
+      .orderBy(asc(roles.name)),
   );
 }
 
 /** Descarta ids de cargos desativados/inexistentes (entrada vinda do cliente). */
 export async function onlyActiveRoleIds(roleIds: string[]): Promise<string[]> {
   if (roleIds.length === 0) return [];
-  const rows = await tenantDb((tx) =>
+  const rows = await tenantDb((tx, orgId) =>
     tx
       .select({ id: roles.id })
       .from(roles)
-      .where(and(inArray(roles.id, roleIds), eq(roles.isActive, true))),
+      .where(
+        and(eq(roles.organizationId, orgId), inArray(roles.id, roleIds), eq(roles.isActive, true)),
+      ),
   );
   return rows.map((r) => r.id);
 }
@@ -91,7 +97,7 @@ export async function listPermissions() {
 }
 
 export async function listClients() {
-  const rows = await tenantDb((tx) => tx
+  const rows = await tenantDb((tx, orgId) => tx
     .select({
       id: clients.id,
       name: clients.name,
@@ -105,6 +111,7 @@ export async function listClients() {
     })
     .from(clients)
     .leftJoin(users, eq(clients.pmId, users.id))
+    .where(eq(clients.organizationId, orgId))
     .orderBy(asc(clients.name)));
   return rows;
 }
