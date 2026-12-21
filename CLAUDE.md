@@ -4,6 +4,7 @@
 
 Sistema de gestão interna (tarefas/projetos de Operações) e portal de clientes da Oxford Soluções Digitais.
 Produto, regras e escopo: `docs/PRD.md` e `docs/PLANEJAMENTO.md`. Setup e scripts: `README.md`.
+Plano de escala para SaaS multi-agência (diagnóstico, ADRs, fases): `docs/escala/`.
 
 ## Stack
 
