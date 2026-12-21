@@ -35,11 +35,25 @@ As três rodam **na mesma transação** (o migrador do Drizzle agrupa as pendent
 - **Lint** (`eslint.config.mjs`): qualquer import de `@/db` (nomeado, namespace, relativo `../db`, `@/db/index` ou `import()` dinâmico) é erro fora de `src/lib/db/` e `src/db/`, exceto nos 53 arquivos de `eslint.db-legado.mjs`. `systemDb` só nos arquivos de `DB_SISTEMA` (hoje só `lib/org-members.ts`). Cada lote da refatoração remove arquivos do legado; meta: vazio antes da 2c. O lint é ajuda, não garantia: quem isola de verdade é o RLS (2c).
 - **`0027_unicos_por_org.sql`** (gerada): índices únicos `(organization_id, key)` em `roles` e `(organization_id, platform)` em `platform_credentials`. Os únicos globais antigos **continuam** até a 2e, para o código no ar durante o deploy não quebrar (`ON CONFLICT (platform)` precisa deles). Tabelas pequenas: lock curto. Ela não repete o `lock_timeout` da 0025 (migração gerada não é editada à mão): indo ao ar junto com a 0024–0026 herda os limites; sozinha, o risco é só esperar um lock nessas duas tabelas minúsculas.
 
+## 2b2 — tarefas e clientes
+
+- **`src/lib/tenant-context.ts`**: `tenantDb(tx => …)` usa a organização do contexto — `runAsOrg(orgId, fn)` (rotinas sem requisição) ou o usuário logado. Sem organização: erro nos testes (`TENANT_STRICT=true`); em produção, até a 2c, aviso `operação sem organização no contexto` + Oxford, para a Oxford não parar por um caminho ainda não migrado (mesma garantia que o DEFAULT da coluna já dá). **Meta: zero desses avisos nos logs antes da 2c.**
+- Funções que recebem o usuário usam `withTenant(user.organizationId, …)` (explícito; ex.: `lib/scope.ts`, chamado também pelos agentes).
+- `withTenant` aninhado: erro nos testes, aviso em produção (prenderia duas conexões do pool).
+- Refatorados (saíram da lista de legado): `lib/scope.ts`, `lib/queries.ts`, `lib/task-service.ts`, `lib/client-service.ts`, `lib/recurrence.ts` e as telas/ações de `tarefas/` e `clientes/`. Faltam 42 arquivos.
+- **Pessoas por organização**: `users` é global e não terá RLS; as listas de colaboradores (`listCollaborators`, `listActiveUsers`) agora filtram por `organization_members` da organização atual.
+- **Recorrência por organização**: percorre as organizações em operação (`trial`/`ativa`), cada uma na sua transação; a ocorrência herda a organização do modelo; falha numa não para as outras.
+- Ganhos de consistência: criar tarefa + registro de atividade, mudar status + atividade, revogar acesso do portal (links, token e sessões) agora são atômicos.
+- `deliverable-service.ts` fica para o lote do portal (é usado pelo Modo Cliente, que define a organização pela sessão do cliente).
+- Verificado também rodando o app localmente (build de produção + Postgres local com seed): login, início, nova tarefa, detalhe da tarefa, clientes, detalhe do cliente, filas e admin (usuários/cargos) respondem 200 e mostram os dados, sem avisos de organização no log.
+
 ## Testes
 
 `tests/integration/organizacoes.test.ts` monta o banco como era antes (migrações 0000–0023), com dados (inclusive nos logs imutáveis), aplica as novas e confere: Oxford criada, membros copiados, toda linha com a Oxford, coluna NOT NULL + FK em toda tabela tenant, inserção "à moda antiga" vai para a Oxford, logs continuam imutáveis, o SQL de dados da 0025 roda duas vezes sem mudar nada (teste confirmado: sem `ON CONFLICT` ele falha) e todo nome em `GLOBAL_TABLES` existe no schema.
 
 `tests/integration/tenant.test.ts` (2b1): `withTenant` marca a org só dentro da transação e não vaza para outras conexões do pool, desfaz tudo em erro, recusa id inválido; usuário novo nasce membro; filiação ausente/divergente é corrigida (desativado não fica ativo); espelho de flags; índices por org.
+
+`tests/integration/tenant-contexto.test.ts` (2b2): sem organização → erro (falha fechada); `runAsOrg`; `withTenant` aninhado → erro; listas de pessoas só com membros da org atual (org B não vê Oxford e vice-versa); recorrência cria a ocorrência na org do modelo.
 
 Quem pega tabela tenant esquecida: este teste (tabela no schema sem a coluna no banco) + o passo do CI que compara schema × migrações (coluna na migração sem `organizationIdColumn()` no schema).
 

@@ -1,5 +1,5 @@
-import { asc, eq, sql } from "drizzle-orm";
-import { OXFORD_ORG_ID, organizationMembers, users } from "@/db/schema";
+import { asc, eq, inArray, sql } from "drizzle-orm";
+import { OXFORD_ORG_ID, organizationMembers, organizations, users } from "@/db/schema";
 import { systemDb } from "./db/system";
 import { log } from "./log";
 
@@ -80,4 +80,17 @@ export async function resolveMembership(user: {
     await mirrorUserFlags(user.id);
   }
   return first.organizationId;
+}
+
+/**
+ * Organizações em operação (trial ou ativa), para rotinas que percorrem todas
+ * (recorrência, crons). Cada uma roda depois em `withTenant(orgId, …)`.
+ */
+export async function listOperatingOrgIds(): Promise<string[]> {
+  const rows = await systemDb
+    .select({ id: organizations.id })
+    .from(organizations)
+    .where(inArray(organizations.status, ["trial", "ativa"]))
+    .orderBy(asc(organizations.createdAt));
+  return rows.map((r) => r.id);
 }

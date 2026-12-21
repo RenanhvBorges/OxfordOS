@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { db } from "@/db";
+import { tenantDb } from "@/lib/tenant-context";
 import { tasks } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { getCurrentUser } from "@/lib/session";
@@ -23,7 +23,7 @@ export async function raiseSosAction(
   if (!user) return { ok: false, error: "Não autenticado." };
   if (!theme.trim()) return { ok: false, error: "Informe o tema do travamento." };
 
-  const [task] = await db.select().from(tasks).where(eq(tasks.id, taskId)).limit(1);
+  const [task] = await tenantDb((tx) => tx.select().from(tasks).where(eq(tasks.id, taskId)).limit(1));
   if (!task) return { ok: false, error: "Tarefa não encontrada." };
 
   if (!(await canMutateTask(user, task))) return { ok: false, error: "Sem permissão nesta tarefa." };

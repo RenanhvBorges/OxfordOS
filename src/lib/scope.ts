@@ -1,5 +1,5 @@
 import "server-only";
-import { db } from "@/db";
+import { withTenant } from "./db/tenant";
 import { clients, clientMembers, tasks } from "@/db/schema";
 import { eq, or, inArray, type SQL } from "drizzle-orm";
 import { TASK_AREA, type TaskArea } from "@/db/schema";
@@ -80,13 +80,15 @@ export async function visibleClientIdsFor(
   const ids = new Set<string>();
 
   if (isClientScoped(user)) {
-    const [owned, member] = await Promise.all([
-      db.select({ id: clients.id }).from(clients).where(eq(clients.pmId, user.id)),
-      db
-        .select({ id: clientMembers.clientId })
-        .from(clientMembers)
-        .where(eq(clientMembers.userId, user.id)),
-    ]);
+    const [owned, member] = await withTenant(user.organizationId, (tx) =>
+      Promise.all([
+        tx.select({ id: clients.id }).from(clients).where(eq(clients.pmId, user.id)),
+        tx
+          .select({ id: clientMembers.clientId })
+          .from(clientMembers)
+          .where(eq(clientMembers.userId, user.id)),
+      ]),
+    );
     owned.forEach((c) => ids.add(c.id));
     member.forEach((c) => ids.add(c.id));
     return [...ids];
@@ -95,10 +97,12 @@ export async function visibleClientIdsFor(
   if (user.permissions.has("clientes.ver")) return "all";
 
   // Clientes onde o usuário tem tarefas (responsável ou criador).
-  const viaTasks = await db
-    .selectDistinct({ clientId: tasks.clientId })
-    .from(tasks)
-    .where(or(eq(tasks.assigneeId, user.id), eq(tasks.createdBy, user.id)));
+  const viaTasks = await withTenant(user.organizationId, (tx) =>
+    tx
+      .selectDistinct({ clientId: tasks.clientId })
+      .from(tasks)
+      .where(or(eq(tasks.assigneeId, user.id), eq(tasks.createdBy, user.id))),
+  );
   viaTasks.forEach((t) => {
     if (t.clientId) ids.add(t.clientId);
   });
@@ -161,12 +165,11 @@ export async function canViewTask(
   const areas = visibleAreasFor(user);
   if (areas === "all" || areas.includes(task.area as TaskArea)) return true;
 
-  if (task.parentTaskId) {
-    const [parent] = await db
-      .select()
-      .from(tasks)
-      .where(eq(tasks.id, task.parentTaskId))
-      .limit(1);
+  const parentId = task.parentTaskId;
+  if (parentId) {
+    const [parent] = await withTenant(user.organizationId, (tx) =>
+      tx.select().from(tasks).where(eq(tasks.id, parentId)).limit(1),
+    );
     // Subtarefas têm um nível só (D1): a mãe não tem mãe.
     if (parent) return canViewTask(user, { ...parent, parentTaskId: null });
   }

@@ -1,5 +1,6 @@
 import "server-only";
-import { db } from "@/db";
+import type { TenantTx } from "./db/tenant";
+import { tenantDb } from "./tenant-context";
 import {
   tasks,
   taskLinks,
@@ -56,8 +57,8 @@ const taskListColumns = {
   createdAt: tasks.createdAt,
 };
 
-function baseTaskQuery() {
-  return db
+function baseTaskQuery(tx: TenantTx) {
+  return tx
     .select(taskListColumns)
     .from(tasks)
     .leftJoin(clients, eq(tasks.clientId, clients.id))
@@ -118,9 +119,11 @@ function filterConditions(f: TaskFilters | undefined): SQL[] {
 }
 
 function listTasks(base: SQL, filters?: TaskFilters) {
-  return baseTaskQuery()
-    .where(and(base, isNull(tasks.parentTaskId), ...filterConditions(filters)))
-    .orderBy(sql`${tasks.dueDate} asc nulls last`, desc(tasks.createdAt));
+  return tenantDb((tx) =>
+    baseTaskQuery(tx)
+      .where(and(base, isNull(tasks.parentTaskId), ...filterConditions(filters)))
+      .orderBy(sql`${tasks.dueDate} asc nulls last`, desc(tasks.createdAt)),
+  );
 }
 
 /** Tarefas dentro do escopo de visibilidade do usuário (`undefined` = tudo). */
@@ -159,7 +162,7 @@ export async function listTasksForGantt(
 ) {
   const start = sql`coalesce(${tasks.startDate}, least(${tasks.createdAt}, ${tasks.dueDate}), ${tasks.dueDate})`;
   const end = sql`coalesce(${tasks.dueDate}, ${tasks.startDate})`;
-  return db
+  return tenantDb((tx) => tx
     .select({
       ...taskListColumns,
       startDate: tasks.startDate,
@@ -181,12 +184,12 @@ export async function listTasksForGantt(
       ),
     )
     .orderBy(sql`${start} asc`, asc(tasks.title))
-    .limit(500);
+    .limit(500));
 }
 
 /** Contagem de tarefas abertas por área, para o índice de filas. */
 export async function areaOpenCounts(scope?: SQL) {
-  const rows = await db
+  const rows = await tenantDb((tx) => tx
     .select({ area: tasks.area, count: sql<number>`count(*)::int` })
     .from(tasks)
     .where(and(scope, isNull(tasks.parentTaskId), inArray(tasks.status, [
@@ -197,31 +200,32 @@ export async function areaOpenCounts(scope?: SQL) {
       "bloqueada",
       "aguardando_cliente",
     ])))
-    .groupBy(tasks.area);
+    .groupBy(tasks.area));
   return new Map(rows.map((r) => [r.area, r.count]));
 }
 
 /** Detalhe completo de uma tarefa: dados, links, subtarefas e atividade. */
 export async function getTaskDetail(taskId: string) {
-  const [task] = await baseTaskQuery().where(eq(tasks.id, taskId)).limit(1);
+  return tenantDb(async (tx) => {
+  const [task] = await baseTaskQuery(tx).where(eq(tasks.id, taskId)).limit(1);
   if (!task) return null;
 
-  const [full] = await db
+  const [full] = await tx
     .select()
     .from(tasks)
     .where(eq(tasks.id, taskId))
     .limit(1);
 
   const [links, subtasks, activity] = await Promise.all([
-    db
+    tx
       .select()
       .from(taskLinks)
       .where(eq(taskLinks.taskId, taskId))
       .orderBy(desc(taskLinks.createdAt)),
-    baseTaskQuery()
+    baseTaskQuery(tx)
       .where(eq(tasks.parentTaskId, taskId))
       .orderBy(asc(tasks.createdAt)),
-    db
+    tx
       .select({
         id: taskActivity.id,
         action: taskActivity.action,
@@ -236,6 +240,7 @@ export async function getTaskDetail(taskId: string) {
   ]);
 
   return { task, full, links, subtasks, activity };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -248,7 +253,17 @@ export async function logTaskActivity(
   action: string,
   detail?: string,
 ) {
-  await db.insert(taskActivity).values({ taskId, userId, action, detail });
+  await tenantDb((tx) => insertActivity(tx, taskId, userId, action, detail));
+}
+
+async function insertActivity(
+  tx: TenantTx,
+  taskId: string,
+  userId: string | null,
+  action: string,
+  detail?: string,
+) {
+  await tx.insert(taskActivity).values({ taskId, userId, action, detail });
 }
 
 export interface TaskInput {
@@ -271,12 +286,14 @@ export interface TaskInput {
 }
 
 export async function createTask(input: TaskInput, createdBy: string) {
-  const [task] = await db
-    .insert(tasks)
-    .values({ ...input, createdBy })
-    .returning();
-  await logTaskActivity(task.id, createdBy, "criou", "Tarefa criada");
-  return task;
+  return tenantDb(async (tx) => {
+    const [task] = await tx
+      .insert(tasks)
+      .values({ ...input, createdBy })
+      .returning();
+    await insertActivity(tx, task.id, createdBy, "criou", "Tarefa criada");
+    return task;
+  });
 }
 
 export async function updateTask(
@@ -284,11 +301,13 @@ export async function updateTask(
   input: Partial<Omit<TaskInput, "parentTaskId">> & { agentStartedAt?: Date | null },
   userId: string,
 ) {
-  await db
-    .update(tasks)
-    .set({ ...input, updatedAt: new Date() })
-    .where(eq(tasks.id, taskId));
-  await logTaskActivity(taskId, userId, "editou", "Dados da tarefa atualizados");
+  await tenantDb(async (tx) => {
+    await tx
+      .update(tasks)
+      .set({ ...input, updatedAt: new Date() })
+      .where(eq(tasks.id, taskId));
+    await insertActivity(tx, taskId, userId, "editou", "Dados da tarefa atualizados");
+  });
 }
 
 /**
@@ -301,11 +320,9 @@ export async function changeTaskStatus(
   userId: string,
   opts: { skipPrerequisites?: boolean } = {},
 ): Promise<{ ok: boolean; error?: string }> {
-  const [task] = await db
-    .select()
-    .from(tasks)
-    .where(eq(tasks.id, taskId))
-    .limit(1);
+  const [task] = await tenantDb((tx) =>
+    tx.select().from(tasks).where(eq(tasks.id, taskId)).limit(1),
+  );
   if (!task) return { ok: false, error: "Tarefa não encontrada." };
 
   const current = task.status as TaskStatus;
@@ -336,26 +353,30 @@ export async function changeTaskStatus(
     dueDate = new Date(task.dueDate.getTime() + pausedMs);
   }
 
-  await db
-    .update(tasks)
-    .set({
-      status: next,
-      completedAt: next === "concluida" ? now : null,
-      waitingSince: next === "aguardando_cliente" ? now : null,
-      dueDate,
-      updatedAt: now,
-    })
-    .where(eq(tasks.id, taskId));
+  await tenantDb(async (tx) => {
+    await tx
+      .update(tasks)
+      .set({
+        status: next,
+        completedAt: next === "concluida" ? now : null,
+        waitingSince: next === "aguardando_cliente" ? now : null,
+        dueDate,
+        updatedAt: now,
+      })
+      .where(eq(tasks.id, taskId));
 
-  await logTaskActivity(taskId, userId, "mudou_status", `→ ${STATUS_META[next].label}`);
-  if (pausedMs >= 60_000) {
-    await logTaskActivity(
-      taskId,
-      userId,
-      "editou",
-      `Prazo estendido em ${formatPause(pausedMs)} (tempo aguardando o cliente)`,
-    );
-  }
+    await insertActivity(tx, taskId, userId, "mudou_status", `→ ${STATUS_META[next].label}`);
+    if (pausedMs >= 60_000) {
+      await insertActivity(
+        tx,
+        taskId,
+        userId,
+        "editou",
+        `Prazo estendido em ${formatPause(pausedMs)} (tempo aguardando o cliente)`,
+      );
+    }
+  });
+  // Fora da transação: o onboarding abre o próprio acesso ao banco.
   await onTaskStatusChanged(taskId, next);
   return { ok: true };
 }
@@ -375,23 +396,29 @@ export async function addTaskLink(
   title: string | null,
   userId: string,
 ) {
-  await db.insert(taskLinks).values({ taskId, url, title, createdBy: userId });
-  await logTaskActivity(taskId, userId, "adicionou_link", title ?? url);
+  await tenantDb(async (tx) => {
+    await tx.insert(taskLinks).values({ taskId, url, title, createdBy: userId });
+    await insertActivity(tx, taskId, userId, "adicionou_link", title ?? url);
+  });
 }
 
 export async function removeTaskLink(linkId: string, userId: string) {
-  const [link] = await db
-    .select()
-    .from(taskLinks)
-    .where(eq(taskLinks.id, linkId))
-    .limit(1);
-  if (!link) return;
-  await db.delete(taskLinks).where(eq(taskLinks.id, linkId));
-  await logTaskActivity(link.taskId, userId, "removeu_link", link.title ?? link.url);
+  await tenantDb(async (tx) => {
+    const [link] = await tx
+      .select()
+      .from(taskLinks)
+      .where(eq(taskLinks.id, linkId))
+      .limit(1);
+    if (!link) return;
+    await tx.delete(taskLinks).where(eq(taskLinks.id, linkId));
+    await insertActivity(tx, link.taskId, userId, "removeu_link", link.title ?? link.url);
+  });
 }
 
 export async function deleteTask(taskId: string) {
   // Subtarefas e links caem por cascade / referência; remove filhas explicitamente.
-  await db.delete(tasks).where(eq(tasks.parentTaskId, taskId));
-  await db.delete(tasks).where(eq(tasks.id, taskId));
+  await tenantDb(async (tx) => {
+    await tx.delete(tasks).where(eq(tasks.parentTaskId, taskId));
+    await tx.delete(tasks).where(eq(tasks.id, taskId));
+  });
 }

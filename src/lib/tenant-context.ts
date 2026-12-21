@@ -1,0 +1,47 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { OXFORD_ORG_ID } from "@/db/schema";
+import { getCurrentUser } from "./session";
+import { tenantStrict, withTenant, type TenantTx } from "./db/tenant";
+import { log } from "./log";
+
+/**
+ * De qual organização é a operação em curso?
+ *
+ * 1. Rotinas sem requisição (crons, agentes, portal do cliente) declaram a
+ *    organização com `runAsOrg(orgId, fn)`.
+ * 2. Dentro de uma requisição do Modo Interno, vale a organização do usuário
+ *    logado.
+ * 3. Sem nenhum dos dois: em modo estrito (testes), erro. Em produção, até a
+ *    2c, aviso no log e Oxford — a mesma garantia que o DEFAULT da coluna já
+ *    dá hoje — para a Oxford não parar por um caminho ainda não migrado.
+ *
+ * Funções que já recebem o usuário devem preferir
+ * `withTenant(user.organizationId, …)`: é explícito e não depende de contexto.
+ */
+const jobOrg = new AsyncLocalStorage<string>();
+
+export function runAsOrg<T>(organizationId: string, fn: () => Promise<T>): Promise<T> {
+  return jobOrg.run(organizationId, fn);
+}
+
+export async function currentOrgId(): Promise<string> {
+  const fromJob = jobOrg.getStore();
+  if (fromJob) return fromJob;
+
+  let fromUser: string | undefined;
+  try {
+    fromUser = (await getCurrentUser())?.organizationId;
+  } catch {
+    // Fora de uma requisição (headers() indisponível): sem usuário.
+  }
+  if (fromUser) return fromUser;
+
+  if (tenantStrict()) throw new Error("Operação sem organização definida.");
+  log.warn("operação sem organização no contexto; usando Oxford (legado)");
+  return OXFORD_ORG_ID;
+}
+
+/** `withTenant` com a organização do contexto atual. */
+export async function tenantDb<T>(fn: (tx: TenantTx) => Promise<T>): Promise<T> {
+  return withTenant(await currentOrgId(), fn);
+}
