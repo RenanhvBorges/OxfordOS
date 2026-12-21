@@ -5,12 +5,18 @@ import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import { is } from "drizzle-orm";
 import * as schema from "@/db/schema";
 import { GLOBAL_TABLES, OXFORD_ORG_ID } from "@/db/schema";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 
 /**
  * Simula o banco de produção ANTES da Fase 2 (migrações 0000–0023), com
  * dados, e aplica as migrações novas como o deploy faria.
  */
-const MIGRATIONS_BEFORE_ORGS = 24;
+const MIGRATIONS_DIR = path.join(process.cwd(), "src/db/migrations");
+const journal = JSON.parse(readFileSync(path.join(MIGRATIONS_DIR, "meta/_journal.json"), "utf8")) as {
+  entries: { idx: number; tag: string }[];
+};
+const MIGRATIONS_BEFORE_ORGS = journal.entries.findIndex((e) => e.tag === "0024_organizacoes");
 const sql = rawSql();
 const ids = {
   admin: "10000000-0000-0000-0000-000000000001",
@@ -19,6 +25,7 @@ const ids = {
 };
 
 before(async () => {
+  assert.ok(MIGRATIONS_BEFORE_ORGS > 0, "migração 0024_organizacoes não encontrada no journal");
   await resetAndMigrateFirst(MIGRATIONS_BEFORE_ORGS);
   const s = rawSql();
   try {
@@ -44,11 +51,16 @@ after(async () => {
   await sql.end();
 });
 
-const tenantTables = () =>
+const allTables = () =>
   (Object.values(schema) as unknown[])
     .filter((v): v is PgTable => is(v, PgTable))
-    .map((t) => getTableConfig(t).name)
-    .filter((n) => !(GLOBAL_TABLES as readonly string[]).includes(n));
+    .map((t) => getTableConfig(t).name);
+const tenantTables = () => allTables().filter((n) => !(GLOBAL_TABLES as readonly string[]).includes(n));
+
+test("todo nome em GLOBAL_TABLES é uma tabela real do schema", () => {
+  const nomes = new Set(allTables());
+  for (const g of GLOBAL_TABLES) assert.ok(nomes.has(g), `${g} não existe no schema`);
+});
 
 test("organização Oxford criada com o id fixo", async () => {
   const rows = await sql`select id, slug, status from organizations`;
@@ -107,7 +119,24 @@ test("logs imutáveis continuam imutáveis depois da migração", async () => {
   await assert.rejects(sql`update agent_action_log set status = 'x'`);
 });
 
-test("reaplicar as migrações não muda nada (idempotente)", async () => {
+test("o SQL de dados da 0025 é idempotente (rodar de novo não duplica nem altera)", async () => {
+  const antes = await sql`select organization_id, user_id, is_admin, is_active from organization_members order by user_id`;
+  const migracao = readFileSync(path.join(MIGRATIONS_DIR, "0025_org_oxford.sql"), "utf8");
+  let executados = 0;
+  for (const stmt of migracao.split("--> statement-breakpoint")) {
+    if (/^\s*(--.*\n\s*)*insert/i.test(stmt)) {
+      await sql.unsafe(stmt);
+      executados++;
+    }
+  }
+  assert.equal(executados, 2, "esperava os 2 INSERTs da 0025");
+  const [{ n }] = await sql`select count(*)::int as n from organizations`;
+  assert.equal(n, 1);
+  const depois = await sql`select organization_id, user_id, is_admin, is_active from organization_members order by user_id`;
+  assert.deepEqual(depois.map((r) => ({ ...r })), antes.map((r) => ({ ...r })));
+});
+
+test("o migrador não reaplica migrações já registradas", async () => {
   await migrateRemaining();
   const [{ n }] = await sql`select count(*)::int as n from organizations`;
   assert.equal(n, 1);

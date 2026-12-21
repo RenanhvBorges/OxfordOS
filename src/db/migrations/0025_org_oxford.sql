@@ -1,8 +1,11 @@
 -- As migrações pendentes rodam numa única transação (migrador do Drizzle).
 -- Se alguma tabela estiver travada por mais de 10 s, falha o build em vez de
 -- deixar o app esperando; a versão anterior continua no ar e o deploy pode ser
--- refeito. Vale só para esta transação.
+-- refeito. statement_timeout limita cada comando (ex.: validação de FK numa
+-- tabela grande) a 60 s pelo mesmo motivo. Valem só para esta transação.
 SET LOCAL lock_timeout = '10s';
+--> statement-breakpoint
+SET LOCAL statement_timeout = '60s';
 --> statement-breakpoint
 -- Organização Oxford (id fixo = OXFORD_ORG_ID em schema.ts) e filiação dos
 -- usuários existentes, copiando admin/ativo de users. Idempotente: pode rodar
