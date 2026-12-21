@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import { OXFORD_ORG_ID, organizationMembers, users } from "@/db/schema";
 import { systemDb } from "./db/system";
 import { log } from "./log";
@@ -30,7 +30,11 @@ export async function addMembership(
     .onConflictDoNothing();
 }
 
-/** Copia is_admin/is_active de `users` para todas as filiações do usuário. */
+/**
+ * Copia is_admin/is_active de `users` para todas as filiações do usuário.
+ * Correto enquanto cada colaborador tem uma só organização. Antes de existir
+ * a 2ª agência (2e), admin/ativo passam a ser por filiação e isto é revisto.
+ */
 export async function mirrorUserFlags(userId: string, exec: Exec = systemDb) {
   await exec
     .update(organizationMembers)
@@ -71,15 +75,9 @@ export async function resolveMembership(user: {
 
   const [first] = rows;
   if (first.isAdmin !== user.isAdmin || first.isActive !== user.isActive) {
-    await systemDb
-      .update(organizationMembers)
-      .set({ isAdmin: user.isAdmin, isActive: user.isActive })
-      .where(
-        and(
-          eq(organizationMembers.userId, user.id),
-          eq(organizationMembers.organizationId, first.organizationId),
-        ),
-      );
+    // Copia de `users` no próprio UPDATE (não do valor lido antes), para não
+    // regravar um valor velho se um admin mudar o usuário neste meio-tempo.
+    await mirrorUserFlags(user.id);
   }
   return first.organizationId;
 }

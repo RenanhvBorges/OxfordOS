@@ -32,8 +32,8 @@ As três rodam **na mesma transação** (o migrador do Drizzle agrupa as pendent
 - **`src/lib/db/system.ts` — `systemDb`**: acesso sem organização, só para autenticação, resolução de token, filiação, catálogo global e laços de cron.
 - **`CurrentUser.organizationId`** (`lib/session.ts`): vem de `organization_members`. Hoje sempre Oxford. Escolha entre várias orgs fica para o cadastro de agências.
 - **Filiação em espelho** (`lib/org-members.ts`): `users.is_admin/is_active` seguem como fonte de verdade; criar usuário grava a filiação na mesma transação; mudar admin/ativo copia para a filiação; no login, filiação ausente é recriada e divergente é corrigida. Por isso não houve migração de ressincronização.
-- **Lint**: importar `db` de `@/db` fora de `src/lib/db/` e `src/db/` é erro, exceto nos 53 arquivos de `eslint.db-legado.mjs`. Cada lote da refatoração remove arquivos da lista; meta: vazia antes da 2c.
-- **`0027_unicos_por_org.sql`** (gerada): índices únicos `(organization_id, key)` em `roles` e `(organization_id, platform)` em `platform_credentials`. Os únicos globais antigos **continuam** até a 2e, para o código no ar durante o deploy não quebrar (`ON CONFLICT (platform)` precisa deles). Tabelas pequenas: lock curto.
+- **Lint** (`eslint.config.mjs`): qualquer import de `@/db` (nomeado, namespace, relativo `../db`, `@/db/index` ou `import()` dinâmico) é erro fora de `src/lib/db/` e `src/db/`, exceto nos 53 arquivos de `eslint.db-legado.mjs`. `systemDb` só nos arquivos de `DB_SISTEMA` (hoje só `lib/org-members.ts`). Cada lote da refatoração remove arquivos do legado; meta: vazio antes da 2c. O lint é ajuda, não garantia: quem isola de verdade é o RLS (2c).
+- **`0027_unicos_por_org.sql`** (gerada): índices únicos `(organization_id, key)` em `roles` e `(organization_id, platform)` em `platform_credentials`. Os únicos globais antigos **continuam** até a 2e, para o código no ar durante o deploy não quebrar (`ON CONFLICT (platform)` precisa deles). Tabelas pequenas: lock curto. Ela não repete o `lock_timeout` da 0025 (migração gerada não é editada à mão): indo ao ar junto com a 0024–0026 herda os limites; sozinha, o risco é só esperar um lock nessas duas tabelas minúsculas.
 
 ## Testes
 
@@ -44,6 +44,9 @@ As três rodam **na mesma transação** (o migrador do Drizzle agrupa as pendent
 Quem pega tabela tenant esquecida: este teste (tabela no schema sem a coluna no banco) + o passo do CI que compara schema × migrações (coluna na migração sem `organizationIdColumn()` no schema).
 
 ## Pendências conhecidas (vão para 2b em diante)
+
+- **Para a 2c (RLS)**: depois de `set_config(..., true)` a conexão devolve `''` (não `NULL`) para `app.org_id`; a política tem de falhar fechada nos dois casos (`nullif(current_setting('app.org_id', true), '')::uuid`) e o teste deve cobrir vazio e ausente. Também testar que consulta com `db` global dentro de `withTenant` (em vez de `tx`) não enxerga nada.
+- **Custo**: `loadUserById` faz um SELECT a mais (filiação). Com `cache()` é uma vez por request; nos agentes, a cada chamada. Juntar num JOIN na refatoração, se o custo aparecer.
 
 - **Filiação defasada.** Depois da 2a, `users.is_admin`/`is_active` continuam sendo a fonte de verdade; usuários novos não ganham linha em `organization_members` e promoções/desativações não são copiadas. Nada lê essa tabela ainda. Na 2b, **antes** de trocar a leitura: gravar a filiação junto com o usuário (escrita dupla) e ressincronizar com `ON CONFLICT DO UPDATE` (não só ignorar), para um desativado não voltar ativo. Na 2e, uma só fonte de verdade.
 - **Default Oxford é temporário e perigoso.** Um INSERT que esqueça a org grava em silêncio na Oxford. Regra: **nenhuma organização além da Oxford em produção antes da 2e** (default removido, falha fechada). Na 2b, teste/lint que acuse INSERT tenant dependendo do default; na 2c, o `WITH CHECK` do RLS barra escrita na org errada.
