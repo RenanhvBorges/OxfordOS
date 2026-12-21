@@ -1,8 +1,11 @@
 import "dotenv/config";
 import { db } from "./index";
-import { users, roles, userRoles, clients, tasks } from "./schema";
+import { users, roles, userRoles, clients, tasks, OXFORD_ORG_ID } from "./schema";
 import { createCredentialUser } from "../lib/users";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
+
+// Dados de demonstração da Oxford; desde a 2e, gravar sem organização falha.
+const ORG = OXFORD_ORG_ID;
 
 /**
  * Semeia dados de demonstração para exercitar as fases (tarefas, Head, escopo).
@@ -31,11 +34,15 @@ async function ensureUser(
   }
   // Garante cargos
   for (const key of roleKeys) {
-    const [role] = await db.select().from(roles).where(eq(roles.key, key)).limit(1);
+    const [role] = await db
+      .select()
+      .from(roles)
+      .where(and(eq(roles.organizationId, ORG), eq(roles.key, key)))
+      .limit(1);
     if (role) {
       await db
         .insert(userRoles)
-        .values({ userId, roleId: role.id })
+        .values({ organizationId: ORG, userId, roleId: role.id })
         .onConflictDoNothing();
     }
   }
@@ -63,12 +70,13 @@ async function main() {
   let [client] = await db
     .select()
     .from(clients)
-    .where(eq(clients.name, "Bella Pele"))
+    .where(and(eq(clients.organizationId, ORG), eq(clients.name, "Bella Pele")))
     .limit(1);
   if (!client) {
     [client] = await db
       .insert(clients)
       .values({
+        organizationId: ORG,
         name: "Bella Pele",
         company: "Bella Pele Skincare",
         contactName: "Ana",
@@ -83,9 +91,9 @@ async function main() {
   const existingTasks = await db
     .select()
     .from(tasks)
-    .where(eq(tasks.clientId, client.id));
+    .where(and(eq(tasks.organizationId, ORG), eq(tasks.clientId, client.id)));
   if (existingTasks.length === 0) {
-    await db.insert(tasks).values([
+    const demoTasks: Omit<typeof tasks.$inferInsert, "organizationId">[] = [
       {
         title: "3 criativos estáticos — campanha de inverno",
         description: "Peças para feed e stories",
@@ -117,7 +125,8 @@ async function main() {
         status: "a_fazer",
         dueDate: new Date(Date.now() + 1 * 864e5),
       },
-    ]);
+    ];
+    await db.insert(tasks).values(demoTasks.map((t) => ({ ...t, organizationId: ORG })));
     console.log("✓ Tarefas demo criadas");
   } else {
     console.log("• Tarefas do cliente já existem — mantidas");

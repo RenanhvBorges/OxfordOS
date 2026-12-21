@@ -33,9 +33,14 @@ test("toda tabela do schema.ts existe no banco migrado (e vice-versa)", async ()
 });
 
 test("approval_log é imutável (UPDATE e DELETE bloqueados pelo banco)", async () => {
-  const [client] = await sql`insert into clients (name) values ('Cliente') returning id`;
-  const [deliv] = await sql`insert into deliverables (client_id, title) values (${client.id}, 'Peça') returning id`;
-  const [log] = await sql`insert into approval_log (deliverable_id, decision) values (${deliv.id}, 'aprovado') returning id`;
+  // Desde a 2e, sem organização na transação o insert precisa dizer a org.
+  const org = schema.OXFORD_ORG_ID;
+  const [client] = await sql`insert into clients (organization_id, name) values (${org}, 'Cliente') returning id`;
+  const [deliv] = await sql`
+    insert into deliverables (organization_id, client_id, title) values (${org}, ${client.id}, 'Peça') returning id`;
+  const [log] = await sql`
+    insert into approval_log (organization_id, deliverable_id, decision)
+    values (${org}, ${deliv.id}, 'aprovado') returning id`;
   await assert.rejects(sql`update approval_log set decision = 'reprovado' where id = ${log.id}`);
   await assert.rejects(sql`delete from approval_log where id = ${log.id}`);
 });
@@ -44,9 +49,10 @@ test("agent_action_log é imutável (UPDATE, DELETE e TRUNCATE bloqueados)", asy
   const id = "00000000-0000-0000-0000-0000000000aa";
   const [row] = await sql`
     insert into agent_action_log
-      (agent_id, agent_name, origin, owner_user_id, client_id, client_name, platform,
+      (organization_id, agent_id, agent_name, origin, owner_user_id, client_id, client_name, platform,
        account_id, object_type, object_id, action, status)
-    values (${id}, 'Agente', 'chat', ${id}, ${id}, 'Cliente', 'meta', 'act_1', 'campaign', 'c1', 'pausar', 'ok')
+    values (${schema.OXFORD_ORG_ID}, ${id}, 'Agente', 'chat', ${id}, ${id}, 'Cliente', 'meta', 'act_1',
+            'campaign', 'c1', 'pausar', 'ok')
     returning id`;
   await assert.rejects(sql`update agent_action_log set status = 'x' where id = ${row.id}`);
   await assert.rejects(sql`delete from agent_action_log where id = ${row.id}`);

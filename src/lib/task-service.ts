@@ -399,7 +399,9 @@ export async function addTaskLink(
   userId: string,
 ) {
   await tenantDb(async (tx, orgId) => {
-    await tx.insert(taskLinks).values({ taskId, url, title, createdBy: userId });
+    await tx
+      .insert(taskLinks)
+      .values({ organizationId: orgId, taskId, url, title, createdBy: userId });
     await insertActivity(tx, orgId, taskId, userId, "adicionou_link", title ?? url);
   });
 }

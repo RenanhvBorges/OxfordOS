@@ -19,8 +19,7 @@ const SENDABLE: DeliverableStatus[] = ["rascunho", "reprovado"];
 // Multi-tenant (Fase 2): funções do portal recebem a organização do cliente
 // logado (`CurrentClient.organizationId`) e filtram por ela explicitamente;
 // funções do Modo Interno usam a organização do colaborador (`tenantDb`).
-// Inserts gravam `organizationId` explícito: o DEFAULT da coluna ainda é a
-// Oxford durante a transição.
+// Inserts gravam `organizationId` explícito, sem depender do DEFAULT da coluna.
 
 // ---------------------------------------------------------------------------
 // Leituras

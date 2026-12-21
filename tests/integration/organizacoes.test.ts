@@ -109,8 +109,13 @@ test("toda tabela tenant tem organization_id NOT NULL com FK para organizations;
   }
 });
 
-test("código antigo (insert sem organization_id) continua gravando para a Oxford", async () => {
-  const [c] = await sql`insert into clients (name) values ('Novo') returning organization_id`;
+test("depois da 2e: insert sem organization_id pega a org da transação; sem org marcada falha", async () => {
+  // Falha fechada: sem app.org_id o default é NULL e o NOT NULL barra.
+  await assert.rejects(sql`insert into clients (name) values ('Sem contexto')`, { code: "23502" });
+  const [c] = await sql.begin(async (tx) => {
+    await tx`select set_config('app.org_id', ${OXFORD_ORG_ID}, true)`;
+    return tx`insert into clients (name) values ('Com contexto') returning organization_id`;
+  });
   assert.equal(c.organization_id, OXFORD_ORG_ID);
 });
 

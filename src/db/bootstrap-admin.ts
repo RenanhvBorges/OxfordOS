@@ -1,8 +1,8 @@
 import "dotenv/config";
 import { db } from "./index";
-import { roles, userRoles } from "./schema";
+import { roles, userRoles, OXFORD_ORG_ID } from "./schema";
 import { createCredentialUser } from "../lib/users";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 
 /**
  * Cria o PRIMEIRO admin do sistema (bootstrap), já que colaboradores só
@@ -36,11 +36,17 @@ async function main() {
   }
 
   // Atribui o cargo de CEO ao primeiro admin.
-  const [ceo] = await db.select().from(roles).where(eq(roles.key, "ceo")).limit(1);
+  // O primeiro admin é da Oxford (a filiação criada por createCredentialUser
+  // também é); desde a 2e, gravar sem organização falha.
+  const [ceo] = await db
+    .select()
+    .from(roles)
+    .where(and(eq(roles.organizationId, OXFORD_ORG_ID), eq(roles.key, "ceo")))
+    .limit(1);
   if (ceo) {
     await db
       .insert(userRoles)
-      .values({ userId: created.userId, roleId: ceo.id })
+      .values({ organizationId: OXFORD_ORG_ID, userId: created.userId, roleId: ceo.id })
       .onConflictDoNothing();
   }
 

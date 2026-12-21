@@ -1,6 +1,6 @@
 import "dotenv/config";
 import { db } from "./index";
-import { permissions, roles, rolePermissions } from "./schema";
+import { permissions, roles, rolePermissions, OXFORD_ORG_ID } from "./schema";
 import {
   PERMISSIONS,
   ROLES,
@@ -8,7 +8,11 @@ import {
   defaultPermissionsFor,
   type PermissionKey,
 } from "../lib/rbac";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
+
+// Os cargos e suas permissões são da organização. Este seed é o da Oxford;
+// desde a 2e, gravar sem organização falha (não cai mais na Oxford sozinho).
+const ORG = OXFORD_ORG_ID;
 
 /**
  * Seed idempotente: pode rodar quantas vezes for preciso.
@@ -51,7 +55,7 @@ async function main() {
     const existing = await db
       .select()
       .from(roles)
-      .where(eq(roles.key, roleDef.key))
+      .where(and(eq(roles.organizationId, ORG), eq(roles.key, roleDef.key)))
       .limit(1);
 
     let roleId: string;
@@ -61,6 +65,7 @@ async function main() {
       const [inserted] = await db
         .insert(roles)
         .values({
+          organizationId: ORG,
           key: roleDef.key,
           name: roleDef.name,
           description: roleDef.description,
@@ -83,7 +88,7 @@ async function main() {
           sector: roleDef.sector,
           isActive: roleDef.active !== false,
         })
-        .where(eq(roles.id, roleId));
+        .where(and(eq(roles.organizationId, ORG), eq(roles.id, roleId)));
     }
 
     // Só semeia permissões padrão em cargos recém-criados,
@@ -93,7 +98,7 @@ async function main() {
       const links = perms
         .map((k: PermissionKey) => permIdByKey.get(k))
         .filter((id): id is string => Boolean(id))
-        .map((permissionId) => ({ roleId, permissionId }));
+        .map((permissionId) => ({ organizationId: ORG, roleId, permissionId }));
 
       if (links.length > 0) {
         await db
