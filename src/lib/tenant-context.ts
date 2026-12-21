@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { OXFORD_ORG_ID } from "@/db/schema";
 import { getCurrentUser } from "./session";
+import { hasOtherOrganizations } from "./org-members";
 import { tenantStrict, withTenant, type TenantTx } from "./db/tenant";
 import { log } from "./log";
 
@@ -11,11 +12,11 @@ import { log } from "./log";
  *    `runAsOrg(orgId, fn)`.
  * 2. Dentro de uma requisição do Modo Interno, vale a organização do usuário
  *    logado.
- * 3. Sem nenhum dos dois: em modo estrito (testes), erro. Em produção, aviso
- *    no log e Oxford, para a Oxford não parar por um caminho ainda não
- *    migrado. Desde a 2e é o ÚNICO caminho que ainda cai na Oxford por
- *    omissão (o DEFAULT da coluna passou a ser a org da transação): sai na 2f,
- *    depois de conferir nos logs que o aviso não aparece.
+ * 3. Sem nenhum dos dois: erro em modo estrito (testes, ou `TENANT_STRICT=true`)
+ *    e sempre que existir outra organização além da Oxford (2f): presumir a
+ *    Oxford misturaria dados de agências. Só enquanto ela for a única vale o
+ *    legado: aviso no log e Oxford, para ela não parar por um caminho ainda
+ *    não migrado. Aviso zerado nos logs → ligar `TENANT_STRICT=true`.
  *
  * Funções que já recebem o usuário devem preferir
  * `withTenant(user.organizationId, …)`: é explícito e não depende de contexto.
@@ -42,7 +43,9 @@ export async function currentOrgId(): Promise<string> {
   }
   if (fromUser) return fromUser;
 
-  if (tenantStrict()) throw new Error("Operação sem organização definida.");
+  if (tenantStrict() || (await hasOtherOrganizations())) {
+    throw new Error("Operação sem organização definida.");
+  }
   log.warn("operação sem organização no contexto; usando Oxford (legado)");
   return OXFORD_ORG_ID;
 }

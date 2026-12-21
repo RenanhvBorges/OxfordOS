@@ -65,7 +65,18 @@ process.env.TENANT_STRICT ??= "true";
  * ele ganha login e senha (em produção, runbook da 2d).
  */
 async function enableAppRoleLogin(sql: postgres.Sql): Promise<void> {
-  await sql.unsafe(`ALTER ROLE oxfordos_app LOGIN PASSWORD '${APP_ROLE_PASSWORD}'`);
+  // O papel é do cluster inteiro: suítes simultâneas em bancos diferentes do
+  // mesmo Postgres podem alterá-lo ao mesmo tempo ("tuple concurrently
+  // updated", XX000). O valor é sempre o mesmo, então basta repetir.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await sql.unsafe(`ALTER ROLE oxfordos_app LOGIN PASSWORD '${APP_ROLE_PASSWORD}'`);
+      return;
+    } catch (err) {
+      if ((err as { code?: string }).code !== "XX000" || attempt >= 10) throw err;
+      await new Promise((r) => setTimeout(r, 50 * attempt));
+    }
+  }
 }
 
 /** Zera o banco de teste e aplica todas as migrações do zero. */

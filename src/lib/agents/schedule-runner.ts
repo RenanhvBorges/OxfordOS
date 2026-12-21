@@ -67,7 +67,7 @@ async function executeScheduleInOrg(
   // O dono precisa continuar ativo, com permissão e na organização do agente: se foi
   // desativado, perdeu o cargo ou mudou de organização, o agendamento é desligado em vez
   // de seguir gastando a chave de IA dele.
-  const owner = await loadUserById(agent.ownerId);
+  const owner = await loadUserById(agent.ownerId, orgId);
   if (!owner || !owner.isActive || owner.organizationId !== orgId || !can(owner, "agentes.gerenciar")) {
     await withTenant(orgId, (tx) =>
       tx

@@ -1,7 +1,7 @@
 import "server-only";
 import { withTenant, type TenantTx } from "@/lib/db/tenant";
 import { listOperatingOrgIds } from "./org-members";
-import { isMemberOfCurrentOrg } from "./queries";
+import { isActiveAdminOfCurrentOrg, isActiveMemberOfCurrentOrg } from "./queries";
 import {
   clients,
   supportTickets,
@@ -55,14 +55,14 @@ async function recipientsFor(tx: TenantTx, clientId: string): Promise<string[]> 
     const [pm] = await tx
       .select({ id: users.id })
       .from(users)
-      .where(and(eq(users.id, c.pmId), eq(users.isActive, true), isMemberOfCurrentOrg))
+      .where(and(eq(users.id, c.pmId), isActiveMemberOfCurrentOrg))
       .limit(1);
     if (pm) return [pm.id];
   }
   const admins = await tx
     .select({ id: users.id })
     .from(users)
-    .where(and(eq(users.isAdmin, true), eq(users.isActive, true), isMemberOfCurrentOrg));
+    .where(isActiveAdminOfCurrentOrg);
   return admins.map((a) => a.id);
 }
 

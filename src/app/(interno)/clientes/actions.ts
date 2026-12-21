@@ -6,7 +6,6 @@ import { withTenant } from "@/lib/db/tenant";
 import {
   clients,
   clientUsers,
-  clientMembers,
   clientMagicLinks,
   clientSessions,
   approvalLog,
@@ -16,6 +15,7 @@ import { canAccessClient } from "@/lib/scope";
 import {
   clientDeletionSummary,
   deleteClientCascade,
+  setClientTeam,
   type ClientDeletionSummary,
 } from "@/lib/client-service";
 import { sanitizeKpiKeys, sanitizeCharts, MAX_KPIS, MAX_CHARTS } from "@/lib/ads/kpis";
@@ -357,17 +357,7 @@ export async function setClientTeamAction(
   userIds: string[],
 ): Promise<ClientActionResult> {
   const user = await requireClientAccess(clientId, "clientes.editar");
-  const unique = [...new Set(userIds)];
-  await tenantDb(async (tx, organizationId) => {
-    await tx.delete(clientMembers).where(eq(clientMembers.clientId, clientId));
-    if (unique.length > 0) {
-      await tx
-        .insert(clientMembers)
-        .values(
-          unique.map((userId) => ({ organizationId, clientId, userId, addedBy: user.id })),
-        );
-    }
-  });
+  await setClientTeam(user.organizationId, clientId, userIds, user.id);
   revalidatePath(`/clientes/${clientId}`);
   revalidatePath("/");
   return { ok: true, message: "Equipe do cliente atualizada." };

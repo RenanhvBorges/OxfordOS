@@ -153,7 +153,7 @@ async function runLoadedAgentTask(
 
   try {
     // Pré-condições: dono ativo, agente ativo e com chave, cliente vinculado e acessível ao dono.
-    const owner = await loadUserById(agent.ownerId);
+    const owner = await loadUserById(agent.ownerId, orgId);
     if (!owner || !owner.isActive || owner.organizationId !== orgId || !can(owner, "agentes.gerenciar")) {
       return fail("O dono do agente está inativo ou sem permissão para usar agentes.");
     }

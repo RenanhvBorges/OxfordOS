@@ -123,7 +123,7 @@ export async function undoActionAction(agentId: string, logId: string): Promise<
   const auth = await agentsUserOrError();
   if (!auth.ok) return auth;
   if (typeof logId !== "string" || !/^[0-9a-f-]{36}$/i.test(logId)) return { ok: false, error: "Registro inválido." };
-  const res = await undoAgentAction(auth.user.id, logId);
+  const res = await undoAgentAction(auth.user.id, auth.user.organizationId, logId);
   revalidatePath(`/agentes/${agentId}`);
   return res.ok ? { ok: true, message: res.message } : { ok: false, error: res.error };
 }

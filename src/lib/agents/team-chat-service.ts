@@ -81,7 +81,7 @@ export async function listCallableAgents(user: CurrentUser, clientId: string): P
     let ok = false;
     if (ownerId === user.id) ok = can(user, "agentes.gerenciar");
     else {
-      const owner = await loadUserById(ownerId);
+      const owner = await loadUserById(ownerId, orgId);
       ok = Boolean(
         owner &&
           owner.isActive &&

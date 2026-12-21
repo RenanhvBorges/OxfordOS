@@ -1,11 +1,11 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { userRoles, invitations } from "@/db/schema";
+import { invitations } from "@/db/schema";
 import { requireAdmin } from "@/lib/session";
-import { createInvitation, syncAdminFlag } from "@/lib/invitations";
+import { createInvitation } from "@/lib/invitations";
 import { onlyActiveRoleIds } from "@/lib/queries";
-import { deleteMember, emailInUse, memberStatus, setMemberActive } from "@/lib/users";
+import { deleteMember, emailInUse, setMemberActive, setMemberRoles } from "@/lib/users";
 import { withTenant } from "@/lib/db/tenant";
 import { and, eq, isNull } from "drizzle-orm";
 
@@ -13,7 +13,7 @@ export type ActionResult = { ok: boolean; error?: string; message?: string };
 
 const MEMBER_ERROR = {
   nao_membro: "Colaborador não encontrado.",
-  outra_org: "Este colaborador também pertence a outra organização; não pode ser alterado daqui.",
+  ultimo_admin: "Este é o único administrador ativo. Defina outro administrador antes.",
 } as const;
 
 export async function inviteCollaboratorAction(
@@ -67,27 +67,8 @@ export async function updateUserRolesAction(
   requestedRoleIds: string[],
 ): Promise<ActionResult> {
   const admin = await requireAdmin();
-  const orgId = admin.organizationId;
-  // A troca de cargos recalcula users.is_admin (global): mesma trava.
-  const status = await memberStatus(orgId, userId);
+  const status = await setMemberRoles(admin.organizationId, userId, requestedRoleIds);
   if (status !== "ok") return { ok: false, error: MEMBER_ERROR[status] };
-  const roleIds = await onlyActiveRoleIds(requestedRoleIds);
-
-  // Substitui o conjunto de cargos do usuário nesta organização.
-  await withTenant(orgId, async (tx) => {
-    await tx
-      .delete(userRoles)
-      .where(and(eq(userRoles.userId, userId), eq(userRoles.organizationId, orgId)));
-    if (roleIds.length > 0) {
-      await tx
-        .insert(userRoles)
-        .values(roleIds.map((roleId) => ({ organizationId: orgId, userId, roleId })))
-        .onConflictDoNothing();
-    }
-  });
-
-  // Recalcula a flag de admin a partir dos novos cargos (decisão D8).
-  await syncAdminFlag(userId, orgId);
 
   revalidatePath("/admin/usuarios");
   return { ok: true, message: "Cargos atualizados." };

@@ -374,7 +374,7 @@ O OxfordOS passa a atender várias agências (organizações) na mesma instalaç
 |---|---|---|
 | 0 | Diagnóstico e plano | concluída |
 | 1 | Rede de segurança: testes, CI de PR, monitoramento de erros sem dados pessoais, migração só em produção | em revisão |
-| 2 | Multi-tenancy de dados (organização + RLS) | em andamento (2a–2e em revisão) |
+| 2 | Multi-tenancy de dados (organização + RLS) | em andamento (2a–2f em revisão) |
 | 3 | Estrutura e marca configuráveis | planejada |
 | 4 | Jobs e filas por organização | planejada |
 | 5 | Integrações por organização | planejada |

@@ -209,12 +209,13 @@ Acesse http://localhost:3000 e entre com o admin criado no passo 4.
   (nunca roda contra o Neon). Com `TEST_AS_APP_ROLE=true`, o app conecta como
   o papel `oxfordos_app` (sem `BYPASSRLS`) e a suíte roda sob o RLS.
   Não rode duas suítes ao mesmo tempo no mesmo banco: cada uma zera o schema.
-  No modo `TEST_AS_APP_ROLE`, evite também suítes simultâneas em bancos
-  diferentes do mesmo Postgres: o papel `oxfordos_app` é do cluster inteiro e
-  `ALTER ROLE` concorrente falha com `tuple concurrently updated`.
+  Em bancos diferentes do mesmo Postgres, pode.
 - Scripts de banco (`db:seed`, `db:bootstrap-admin`, `db:demo`) gravam a
   organização Oxford explícita. Desde a 2e, insert em tabela da organização sem
   `withTenant` (ou org informada) falha: não cai mais na Oxford.
+- `TENANT_STRICT=true` faz falhar qualquer operação sem organização no contexto
+  (os testes já usam). Em produção, ligue quando o aviso "operação sem
+  organização no contexto" não aparecer mais nos logs.
 - Usa o executor nativo do Node (`node --test`) com `tsx`, sem dependência
   extra de teste.
 - Testes nunca chamam APIs reais (Meta, Google, Shopify, IA).

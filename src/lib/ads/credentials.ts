@@ -62,9 +62,7 @@ export async function savePlatformCredential(params: {
     tx
       .insert(platformCredentials)
       .values(values)
-      // Alvo = índice único por organização (0027). A chave primária só em
-      // `platform` ainda existe e sai no próximo contrair, quando nenhum
-      // código no ar depender dela (ADR-0003).
+      // Alvo = chave primária (organização, plataforma), desde a 0033.
       .onConflictDoUpdate({
         target: [platformCredentials.organizationId, platformCredentials.platform],
         set: values,

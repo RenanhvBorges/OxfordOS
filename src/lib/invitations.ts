@@ -4,17 +4,24 @@ import {
   invitations,
   invitationRoles,
   roles,
-  users,
   userRoles,
 } from "@/db/schema";
-import { createCredentialUser } from "./users";
-import { ADMIN_ROLE_KEYS } from "./rbac";
-import { mirrorUserFlags } from "./org-members";
-import { orgOfInvitation, systemDb } from "./db/system";
+import { EMAIL_IN_USE, hasAdminRole, hashPassword, insertCredentialUser } from "./users";
+import { orgOfInvitation } from "./db/system";
 import { withTenant } from "./db/tenant";
 import { eq, and, isNull, gt, inArray } from "drizzle-orm";
 
 const INVITE_TTL_DAYS = 7;
+const INVALID_INVITE = "Convite inválido ou expirado.";
+
+/** Convite da organização com este token, não aceito e no prazo. */
+const openInvitation = (organizationId: string, token: string) =>
+  and(
+    eq(invitations.organizationId, organizationId),
+    eq(invitations.token, token),
+    isNull(invitations.acceptedAt),
+    gt(invitations.expiresAt, new Date()),
+  );
 
 /**
  * Cria um convite de colaborador (seção 6.1 do PRD). Não há envio de e-mail:
@@ -77,123 +84,90 @@ export async function getValidInvitation(token: string) {
   const orgId = await orgOfInvitation(token);
   if (!orgId) return null;
   const [invite] = await withTenant(orgId, (tx) =>
-    tx
-      .select()
-      .from(invitations)
-      .where(
-        and(
-          eq(invitations.organizationId, orgId),
-          eq(invitations.token, token),
-          isNull(invitations.acceptedAt),
-          gt(invitations.expiresAt, new Date()),
-        ),
-      )
-      .limit(1),
+    tx.select().from(invitations).where(openInvitation(orgId, token)).limit(1),
   );
   return invite ?? null;
 }
 
 /**
  * Aceita um convite: cria a conta (e-mail/senha) na organização do convite,
- * atribui os cargos escolhidos e marca o convite como aceito. Idempotência
- * garantida porque getValidInvitation ignora convites já aceitos (e um 2º
- * aceite simultâneo esbarra no e-mail já cadastrado).
+ * atribui os cargos escolhidos e marca o convite como aceito, tudo numa
+ * transação só. Se algo falhar no meio, nada fica gravado e o link continua
+ * valendo.
+ *
+ * O convite é relido com `FOR UPDATE`: um 2º aceite simultâneo espera o 1º
+ * terminar e então já o encontra aceito.
  */
 export async function acceptInvitation(params: {
   token: string;
   password: string;
-}) {
-  const invite = await getValidInvitation(params.token);
-  if (!invite) {
-    return { ok: false as const, error: "Convite inválido ou expirado." };
-  }
-  const orgId = invite.organizationId;
+}): Promise<{ ok: true; userId: string } | { ok: false; error: string }> {
+  // Conferido antes do hash da senha, que é caro, e de novo dentro da transação.
+  const found = await getValidInvitation(params.token);
+  if (!found) return { ok: false, error: INVALID_INVITE };
+  const orgId = found.organizationId;
+  const passwordHash = await hashPassword(params.password);
 
-  // Cria usuário + conta de credencial (e-mail já verificado: o link prova posse).
-  const created = await createCredentialUser({
-    email: invite.email,
-    name: invite.name,
-    password: params.password,
-    emailVerified: true,
-    organizationId: orgId,
-  });
-  if (!created.ok) {
-    return { ok: false as const, error: created.error };
-  }
-  const userId = created.userId;
+  try {
+    return await withTenant(orgId, async (tx) => {
+      const [invite] = await tx
+        .select()
+        .from(invitations)
+        .where(openInvitation(orgId, params.token))
+        .for("update");
+      if (!invite) return { ok: false as const, error: INVALID_INVITE };
 
-  await withTenant(orgId, async (tx) => {
-    // Cargos definidos no convite (só os da organização do convite).
-    const roleLinks = await tx
-      .select({ roleId: invitationRoles.roleId })
-      .from(invitationRoles)
-      .innerJoin(roles, eq(roles.id, invitationRoles.roleId))
-      .where(
-        and(
-          eq(invitationRoles.invitationId, invite.id),
-          eq(invitationRoles.organizationId, orgId),
-          eq(roles.organizationId, orgId),
-        ),
-      );
+      // Cargos definidos no convite (só os da organização do convite).
+      const inviteRoles = await tx
+        .select({ id: roles.id, key: roles.key })
+        .from(invitationRoles)
+        .innerJoin(roles, eq(roles.id, invitationRoles.roleId))
+        .where(
+          and(
+            eq(invitationRoles.invitationId, invite.id),
+            eq(invitationRoles.organizationId, orgId),
+            eq(roles.organizationId, orgId),
+          ),
+        );
 
-    if (roleLinks.length > 0) {
-      await tx
-        .insert(userRoles)
-        .values(
-          roleLinks.map((r) => ({
+      const created = await insertCredentialUser(tx, {
+        email: invite.email,
+        name: invite.name,
+        passwordHash,
+        emailVerified: true, // o link prova posse
+        isAdmin: hasAdminRole(inviteRoles.map((r) => r.key)),
+        organizationId: orgId,
+      });
+      if (!created.ok) return created;
+
+      if (inviteRoles.length > 0) {
+        await tx.insert(userRoles).values(
+          inviteRoles.map((r) => ({
             organizationId: orgId,
-            userId,
-            roleId: r.roleId,
+            userId: created.userId,
+            roleId: r.id,
             assignedBy: invite.invitedBy ?? undefined,
           })),
-        )
-        .onConflictDoNothing();
-    }
-  });
-
-  // Promove a admin se recebeu um cargo de admin (CEO/COO — decisão D8).
-  await syncAdminFlag(userId, orgId);
-
-  // Marca o convite como aceito por último (mesma ordem de antes da 2b5).
-  // Pendência: usuário, cargos e convite ainda não são uma transação só;
-  // se algo falhar no meio, sobra conta sem cargos (ver docs/escala).
-  await withTenant(orgId, (tx) =>
-    tx
-      .update(invitations)
-      .set({ acceptedAt: new Date() })
-      .where(and(eq(invitations.id, invite.id), eq(invitations.organizationId, orgId))),
-  );
-
-  return { ok: true as const, userId };
+        );
+      }
+      await tx
+        .update(invitations)
+        .set({ acceptedAt: new Date() })
+        .where(and(eq(invitations.id, invite.id), eq(invitations.organizationId, orgId)));
+      return created;
+    });
+  } catch (err) {
+    // Dois convites para o mesmo e-mail aceitos ao mesmo tempo: o banco barra o 2º.
+    if (isEmailTaken(err)) return { ok: false, error: EMAIL_IN_USE };
+    throw err;
+  }
 }
 
-/**
- * Recalcula a flag is_admin de um usuário a partir dos seus cargos na
- * organização. Chamado ao aceitar convite e sempre que o Admin altera cargos.
- */
-export async function syncAdminFlag(userId: string, organizationId: string) {
-  const roleRows = await withTenant(organizationId, (tx) =>
-    tx
-      .select({ key: roles.key })
-      .from(userRoles)
-      .innerJoin(roles, eq(roles.id, userRoles.roleId))
-      .where(
-        and(
-          eq(userRoles.userId, userId),
-          eq(userRoles.organizationId, organizationId),
-          eq(roles.organizationId, organizationId),
-        ),
-      ),
-  );
-
-  const isAdmin = roleRows.some((r) =>
-    (ADMIN_ROLE_KEYS as readonly string[]).includes(r.key),
-  );
-
-  // `users` e `organization_members` são globais: acesso de sistema.
-  await systemDb.transaction(async (tx) => {
-    await tx.update(users).set({ isAdmin }).where(eq(users.id, userId));
-    await mirrorUserFlags(userId, tx);
-  });
-  return isAdmin;
+/** Violação da unicidade de `users.email` (o Drizzle embrulha o erro do driver em `cause`). */
+function isEmailTaken(err: unknown): boolean {
+  const e = (err instanceof Error && err.cause ? err.cause : err) as {
+    code?: string;
+    constraint_name?: string;
+  };
+  return e?.code === "23505" && e.constraint_name === "users_email_unique";
 }

@@ -273,12 +273,15 @@ export async function runAgentAction(ctx: ActionContext, p: ActionParams): Promi
 
 // ---- Desfazer (só pessoas, pela interface) ----
 
-export async function undoAgentAction(userId: string, logId: string): Promise<{ ok: boolean; error?: string; message?: string }> {
+export async function undoAgentAction(
+  userId: string,
+  orgId: string,
+  logId: string,
+): Promise<{ ok: boolean; error?: string; message?: string }> {
   if (!actionsEnabled()) return { ok: false, error: "As ações nas plataformas estão desligadas." };
   if (isSampleMode()) return { ok: false, error: "Modo de exemplo ativo." };
-  const user = await loadUserById(userId);
+  const user = await loadUserById(userId, orgId);
   if (!user || !user.isActive) return { ok: false, error: "Sessão inválida." };
-  const orgId = user.organizationId;
   const ofLog = (id: string) => and(eq(agentActionLog.id, id), eq(agentActionLog.organizationId, orgId));
 
   // Escopo conferido antes da transação (canAccessClient abre a própria); dentro dela

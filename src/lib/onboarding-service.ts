@@ -11,6 +11,7 @@ import {
   tasks,
   taskActivity,
   userRoles,
+  organizationMembers,
   users,
   ONBOARDING_PHASE,
   ONBOARDING_ROLE,
@@ -213,10 +214,18 @@ async function clientTeamIn(
   const rows = await tx
     .select({ userId: clientMembers.userId, roleKey: roles.key })
     .from(clientMembers)
-    .innerJoin(users, eq(clientMembers.userId, users.id))
-    .innerJoin(userRoles, eq(userRoles.userId, users.id))
+    // Só quem está ativo nesta organização.
+    .innerJoin(
+      organizationMembers,
+      and(
+        eq(organizationMembers.userId, clientMembers.userId),
+        eq(organizationMembers.organizationId, organizationId),
+        eq(organizationMembers.isActive, true),
+      ),
+    )
+    .innerJoin(userRoles, eq(userRoles.userId, clientMembers.userId))
     .innerJoin(roles, eq(userRoles.roleId, roles.id))
-    .where(and(eq(clientMembers.clientId, clientId), eq(users.isActive, true)))
+    .where(eq(clientMembers.clientId, clientId))
     .orderBy(asc(clientMembers.createdAt));
   const pick = (key: string) => [
     ...new Set(rows.filter((r) => r.roleKey === key).map((r) => r.userId)),
