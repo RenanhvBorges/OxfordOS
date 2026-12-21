@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { db } from "@/db";
+import { withTenant } from "@/lib/db/tenant";
 import { clients } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { getCurrentUser, can } from "@/lib/session";
 import { canAccessClient } from "@/lib/scope";
 import {
@@ -31,11 +31,14 @@ export default async function ClientOnboardingPage({
   if (!can(user, "clientes.ver")) redirect("/");
   if (!(await canAccessClient(user, id))) redirect("/clientes");
 
-  const [client] = await db
-    .select({ id: clients.id, name: clients.name })
-    .from(clients)
-    .where(eq(clients.id, id))
-    .limit(1);
+  const orgId = user.organizationId;
+  const [client] = await withTenant(orgId, (tx) =>
+    tx
+      .select({ id: clients.id, name: clients.name })
+      .from(clients)
+      .where(and(eq(clients.id, id), eq(clients.organizationId, orgId)))
+      .limit(1),
+  );
   if (!client) notFound();
 
   const onboarding = await getOnboarding(id);

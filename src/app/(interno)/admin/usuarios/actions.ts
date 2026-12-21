@@ -1,15 +1,20 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { db } from "@/db";
-import { users, userRoles, invitations } from "@/db/schema";
+import { userRoles, invitations } from "@/db/schema";
 import { requireAdmin } from "@/lib/session";
 import { createInvitation, syncAdminFlag } from "@/lib/invitations";
 import { onlyActiveRoleIds } from "@/lib/queries";
-import { mirrorUserFlags } from "@/lib/org-members";
-import { and, eq, isNull, ne } from "drizzle-orm";
+import { deleteMember, emailInUse, memberStatus, setMemberActive } from "@/lib/users";
+import { withTenant } from "@/lib/db/tenant";
+import { and, eq, isNull } from "drizzle-orm";
 
 export type ActionResult = { ok: boolean; error?: string; message?: string };
+
+const MEMBER_ERROR = {
+  nao_membro: "Colaborador não encontrado.",
+  outra_org: "Este colaborador também pertence a outra organização; não pode ser alterado daqui.",
+} as const;
 
 export async function inviteCollaboratorAction(
   formData: FormData,
@@ -25,17 +30,13 @@ export async function inviteCollaboratorAction(
     return { ok: false, error: "Nome e e-mail são obrigatórios." };
   }
 
-  // Não convidar quem já é colaborador.
-  const existing = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(eq(users.email, email.toLowerCase()))
-    .limit(1);
-  if (existing.length > 0) {
+  // Não convidar quem já tem conta (o e-mail é único no sistema).
+  if (await emailInUse(email)) {
     return { ok: false, error: "Já existe um colaborador com este e-mail." };
   }
 
   await createInvitation({
+    organizationId: admin.organizationId,
     name,
     email,
     roleIds,
@@ -55,10 +56,8 @@ export async function setUserActiveAction(
   if (userId === admin.id && !isActive) {
     return { ok: false, error: "Você não pode desativar a si mesmo." };
   }
-  await db.transaction(async (tx) => {
-    await tx.update(users).set({ isActive }).where(eq(users.id, userId));
-    await mirrorUserFlags(userId, tx);
-  });
+  const status = await setMemberActive(admin.organizationId, userId, isActive);
+  if (status !== "ok") return { ok: false, error: MEMBER_ERROR[status] };
   revalidatePath("/admin/usuarios");
   return { ok: true };
 }
@@ -67,22 +66,28 @@ export async function updateUserRolesAction(
   userId: string,
   requestedRoleIds: string[],
 ): Promise<ActionResult> {
-  await requireAdmin();
+  const admin = await requireAdmin();
+  const orgId = admin.organizationId;
+  // A troca de cargos recalcula users.is_admin (global): mesma trava.
+  const status = await memberStatus(orgId, userId);
+  if (status !== "ok") return { ok: false, error: MEMBER_ERROR[status] };
   const roleIds = await onlyActiveRoleIds(requestedRoleIds);
 
-  // Substitui o conjunto de cargos do usuário.
-  await db.transaction(async (tx) => {
-    await tx.delete(userRoles).where(eq(userRoles.userId, userId));
+  // Substitui o conjunto de cargos do usuário nesta organização.
+  await withTenant(orgId, async (tx) => {
+    await tx
+      .delete(userRoles)
+      .where(and(eq(userRoles.userId, userId), eq(userRoles.organizationId, orgId)));
     if (roleIds.length > 0) {
       await tx
         .insert(userRoles)
-        .values(roleIds.map((roleId) => ({ userId, roleId })))
+        .values(roleIds.map((roleId) => ({ organizationId: orgId, userId, roleId })))
         .onConflictDoNothing();
     }
   });
 
   // Recalcula a flag de admin a partir dos novos cargos (decisão D8).
-  await syncAdminFlag(userId);
+  await syncAdminFlag(userId, orgId);
 
   revalidatePath("/admin/usuarios");
   return { ok: true, message: "Cargos atualizados." };
@@ -92,11 +97,20 @@ export async function updateUserRolesAction(
 export async function deleteInvitationAction(
   invitationId: string,
 ): Promise<ActionResult> {
-  await requireAdmin();
+  const admin = await requireAdmin();
+  const orgId = admin.organizationId;
   // Só convites ainda não aceitos; os cargos do convite caem em cascata.
-  await db
-    .delete(invitations)
-    .where(and(eq(invitations.id, invitationId), isNull(invitations.acceptedAt)));
+  await withTenant(orgId, (tx) =>
+    tx
+      .delete(invitations)
+      .where(
+        and(
+          eq(invitations.id, invitationId),
+          eq(invitations.organizationId, orgId),
+          isNull(invitations.acceptedAt),
+        ),
+      ),
+  );
   revalidatePath("/admin/usuarios");
   return { ok: true, message: "Convite excluído." };
 }
@@ -110,28 +124,9 @@ export async function deleteUserAction(userId: string): Promise<ActionResult> {
   if (userId === admin.id) {
     return { ok: false, error: "Você não pode excluir a si mesmo." };
   }
-  const [target] = await db
-    .select({ id: users.id, name: users.name, isAdmin: users.isAdmin })
-    .from(users)
-    .where(eq(users.id, userId))
-    .limit(1);
-  if (!target) return { ok: false, error: "Colaborador não encontrado." };
-
-  // Nunca deixar o sistema sem nenhum administrador ativo.
-  if (target.isAdmin) {
-    const others = await db
-      .select({ id: users.id })
-      .from(users)
-      .where(and(eq(users.isAdmin, true), eq(users.isActive, true), ne(users.id, userId)))
-      .limit(1);
-    if (others.length === 0) {
-      return { ok: false, error: "Este é o único administrador ativo; não pode ser excluído." };
-    }
-  }
-
-  // Tarefas dele ficam sem responsável (FK set null); a UI avisa antes.
-  await db.delete(users).where(eq(users.id, userId));
+  const res = await deleteMember(admin.organizationId, userId);
+  if (!res.ok) return res;
   revalidatePath("/admin/usuarios");
   revalidatePath("/");
-  return { ok: true, message: `Colaborador "${target.name}" excluído.` };
+  return { ok: true, message: `Colaborador "${res.name}" excluído.` };
 }

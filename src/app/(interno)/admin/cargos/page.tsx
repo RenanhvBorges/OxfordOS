@@ -1,5 +1,6 @@
 import { listRoles, listPermissions } from "@/lib/queries";
-import { db } from "@/db";
+import { tenantDb } from "@/lib/tenant-context";
+import { eq } from "drizzle-orm";
 import { rolePermissions } from "@/db/schema";
 import { CargosClient } from "./cargos-client";
 
@@ -7,7 +8,9 @@ export default async function CargosPage() {
   const [roles, permissions, allLinks] = await Promise.all([
     listRoles(),
     listPermissions(),
-    db.select().from(rolePermissions),
+    tenantDb((tx, orgId) =>
+      tx.select().from(rolePermissions).where(eq(rolePermissions.organizationId, orgId)),
+    ),
   ]);
 
   // Mapa cargo → conjunto de permissões atuais.

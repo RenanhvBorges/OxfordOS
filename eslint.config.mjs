@@ -20,7 +20,18 @@ const DB_SISTEMA_PATH = {
   message: "systemDb só em arquivos de DB_SISTEMA (eslint.config.mjs): auth, tokens, filiação, crons.",
 };
 // Arquivos autorizados a usar systemDb (acesso sem organização).
-const DB_SISTEMA = ["src/lib/org-members.ts", "src/lib/client-auth.ts"];
+const DB_SISTEMA = [
+  "src/lib/org-members.ts",
+  "src/lib/client-auth.ts",
+  // Tabelas globais do Better Auth (users, sessions, accounts) e filiação.
+  "src/lib/auth.ts",
+  "src/lib/session.ts",
+  "src/lib/users.ts",
+  // Token do convite: quem abre o link ainda não tem organização.
+  "src/lib/invitations.ts",
+  // Loja Shopify por domínio (OAuth e webhooks chegam sem organização).
+  "src/lib/shopify/store.ts",
+];
 
 const eslintConfig = defineConfig([
   ...nextVitals,

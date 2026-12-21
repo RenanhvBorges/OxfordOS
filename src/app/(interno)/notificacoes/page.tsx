@@ -21,7 +21,7 @@ const fmt = new Intl.DateTimeFormat("pt-BR", {
 export default async function NotificacoesPage() {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
-  const items = await listNotifications(user.id);
+  const items = await listNotifications(user);
   const unread = items.filter((n) => !n.readAt).length;
   // Notificações de agentes (href /agentes/<id>): mostra o avatar do agente do próprio usuário.
   const agentIds = items.flatMap((n) => (n.kind === "agente" && n.href ? [AGENT_HREF.exec(n.href)?.[1] ?? ""] : [])).filter(Boolean);

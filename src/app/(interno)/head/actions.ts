@@ -3,10 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { getCurrentUser } from "@/lib/session";
 import { headAreasFor } from "@/lib/org";
-import { resolveSos, createAudit } from "@/lib/head-service";
-import { db } from "@/db";
-import { sosRequests, tasks } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { resolveSos, createAudit, getSos } from "@/lib/head-service";
+import { tenantDb } from "@/lib/tenant-context";
+import { tasks } from "@/db/schema";
+import { and, eq } from "drizzle-orm";
 import type { QualityRating } from "@/db/schema";
 
 export type HeadActionResult = { ok: boolean; error?: string };
@@ -29,11 +29,7 @@ export async function resolveSosAction(
   if (!resolution.trim())
     return { ok: false, error: "Descreva como foi resolvido." };
 
-  const [sos] = await db
-    .select()
-    .from(sosRequests)
-    .where(eq(sosRequests.id, sosId))
-    .limit(1);
+  const sos = await getSos(sosId);
   if (!sos) return { ok: false, error: "SOS não encontrado." };
 
   const { ok } = await assertHeadOfArea(sos.area);
@@ -53,13 +49,20 @@ export async function createAuditAction(
   const user = await getCurrentUser();
   if (!user) return { ok: false, error: "Não autenticado." };
 
-  const [task] = await db.select().from(tasks).where(eq(tasks.id, taskId)).limit(1);
+  const [task] = await tenantDb((tx, orgId) =>
+    tx
+      .select({ area: tasks.area })
+      .from(tasks)
+      .where(and(eq(tasks.id, taskId), eq(tasks.organizationId, orgId)))
+      .limit(1),
+  );
   if (!task) return { ok: false, error: "Tarefa não encontrada." };
 
   const { ok } = await assertHeadOfArea(task.area);
   if (!ok) return { ok: false, error: "Você não é Head desta área." };
 
-  await createAudit({ taskId, auditorId: user.id, rating, notes: notes.trim() || null });
+  const saved = await createAudit({ taskId, auditorId: user.id, rating, notes: notes.trim() || null });
+  if (!saved) return { ok: false, error: "Tarefa não encontrada." };
   revalidatePath("/head");
   revalidatePath("/tarefas/" + taskId);
   return { ok: true };

@@ -2,9 +2,9 @@ import { notFound, redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/session";
 import { canAccessClient } from "@/lib/scope";
 import { listMessages, markChatRead } from "@/lib/chat-service";
-import { db } from "@/db";
+import { withTenant } from "@/lib/db/tenant";
 import { clients } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { listCallableAgents, listTypingAgents } from "@/lib/agents/team-chat-service";
 import { ChatPanel } from "./chat-panel";
 
@@ -22,19 +22,22 @@ export default async function ChatClientPage({
   // Escopo por cargo: fora dos seus clientes o chat "não existe".
   if (!(await canAccessClient(user, clientId))) notFound();
 
-  const [client] = await db
-    .select({ name: clients.name, isActive: clients.isActive })
-    .from(clients)
-    .where(eq(clients.id, clientId))
-    .limit(1);
+  const orgId = user.organizationId;
+  const [client] = await withTenant(orgId, (tx) =>
+    tx
+      .select({ name: clients.name, isActive: clients.isActive })
+      .from(clients)
+      .where(and(eq(clients.id, clientId), eq(clients.organizationId, orgId)))
+      .limit(1),
+  );
   if (!client) notFound();
 
   const [messages, callableAgents, typing] = await Promise.all([
-    listMessages(clientId),
+    listMessages(user, clientId),
     client.isActive ? listCallableAgents(user, clientId) : Promise.resolve([]),
     listTypingAgents(clientId),
   ]);
-  await markChatRead(user.id, clientId);
+  await markChatRead(user, clientId);
 
   return (
     <ChatPanel

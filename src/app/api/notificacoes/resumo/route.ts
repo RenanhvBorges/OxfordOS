@@ -17,8 +17,8 @@ export async function GET() {
   }
   await processSlaRemindersIfDue();
   const [unread, latest, chatUnread] = await Promise.all([
-    unreadCount(user.id),
-    listNotifications(user.id, 5),
+    unreadCount(user),
+    listNotifications(user, 5),
     totalChatUnread(user),
   ]);
   return NextResponse.json(

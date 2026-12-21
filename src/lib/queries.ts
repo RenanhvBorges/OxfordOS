@@ -1,5 +1,6 @@
 import "server-only";
 import { tenantDb } from "./tenant-context";
+import { withTenant, type TenantTx } from "./db/tenant";
 import {
   users,
   roles,
@@ -25,7 +26,7 @@ export const isMemberOfCurrentOrg = sql`exists (select 1 from ${organizationMemb
     and om.organization_id = nullif(current_setting('app.org_id', true), '')::uuid)`;
 
 export async function listCollaborators() {
-  const [rows, allUserRoles] = await tenantDb((tx) => Promise.all([
+  const [rows, allUserRoles] = await tenantDb((tx, orgId) => Promise.all([
     tx
       .select()
       .from(users)
@@ -40,7 +41,13 @@ export async function listCollaborators() {
     })
     .from(userRoles)
     .innerJoin(roles, eq(userRoles.roleId, roles.id))
-    .where(eq(roles.isActive, true)),
+    .where(
+      and(
+        eq(userRoles.organizationId, orgId),
+        eq(roles.organizationId, orgId),
+        eq(roles.isActive, true),
+      ),
+    ),
   ]));
 
   const rolesByUser = new Map<string, { key: string; name: string }[]>();
@@ -96,8 +103,12 @@ export async function listPermissions() {
   return tenantDb((tx) => tx.select().from(permissions).orderBy(asc(permissions.key)));
 }
 
-export async function listClients() {
-  const rows = await tenantDb((tx, orgId) => tx
+/**
+ * Clientes da organização. Com `organizationId` (ex.: do usuário já
+ * carregado), não depende do contexto da requisição.
+ */
+export async function listClients(organizationId?: string) {
+  const query = (tx: TenantTx, orgId: string) => tx
     .select({
       id: clients.id,
       name: clients.name,
@@ -112,8 +123,10 @@ export async function listClients() {
     .from(clients)
     .leftJoin(users, eq(clients.pmId, users.id))
     .where(eq(clients.organizationId, orgId))
-    .orderBy(asc(clients.name)));
-  return rows;
+    .orderBy(asc(clients.name));
+  return organizationId
+    ? withTenant(organizationId, (tx) => query(tx, organizationId))
+    : tenantDb(query);
 }
 
 /** Colaboradores ativos elegíveis a PM responsável de um cliente. */
@@ -128,14 +141,18 @@ export async function listActiveUsers() {
 }
 
 export async function getRoleWithPermissions(roleId: string) {
-  return tenantDb(async (tx) => {
-    const [role] = await tx.select().from(roles).where(eq(roles.id, roleId)).limit(1);
+  return tenantDb(async (tx, orgId) => {
+    const [role] = await tx
+      .select()
+      .from(roles)
+      .where(and(eq(roles.id, roleId), eq(roles.organizationId, orgId)))
+      .limit(1);
     if (!role) return null;
 
     const perms = await tx
       .select({ permissionId: rolePermissions.permissionId })
       .from(rolePermissions)
-      .where(eq(rolePermissions.roleId, roleId));
+      .where(and(eq(rolePermissions.roleId, roleId), eq(rolePermissions.organizationId, orgId)));
 
     return { role, permissionIds: new Set(perms.map((p) => p.permissionId)) };
   });

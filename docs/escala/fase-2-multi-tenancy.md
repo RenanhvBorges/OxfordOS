@@ -32,7 +32,7 @@ As três rodam **na mesma transação** (o migrador do Drizzle agrupa as pendent
 - **`src/lib/db/system.ts` — `systemDb`**: acesso sem organização, só para autenticação, resolução de token, filiação, catálogo global e laços de cron.
 - **`CurrentUser.organizationId`** (`lib/session.ts`): vem de `organization_members`. Hoje sempre Oxford. Escolha entre várias orgs fica para o cadastro de agências.
 - **Filiação em espelho** (`lib/org-members.ts`): `users.is_admin/is_active` seguem como fonte de verdade; criar usuário grava a filiação na mesma transação; mudar admin/ativo copia para a filiação; no login, filiação ausente é recriada e divergente é corrigida. Por isso não houve migração de ressincronização.
-- **Lint** (`eslint.config.mjs`): qualquer import de `@/db` (nomeado, namespace, relativo `../db`, `@/db/index` ou `import()` dinâmico) é erro fora de `src/lib/db/` e `src/db/`, exceto nos 53 arquivos de `eslint.db-legado.mjs`. `systemDb` só nos arquivos de `DB_SISTEMA` (hoje só `lib/org-members.ts`). Cada lote da refatoração remove arquivos do legado; meta: vazio antes da 2c. O lint é ajuda, não garantia: quem isola de verdade é o RLS (2c).
+- **Lint** (`eslint.config.mjs`): qualquer import de `@/db` (nomeado, namespace, relativo `../db`, `@/db/index` ou `import()` dinâmico) é erro fora de `src/lib/db/` e `src/db/`, exceto nos 53 arquivos de `eslint.db-legado.mjs`. `systemDb` só nos arquivos de `DB_SISTEMA` (lista em `eslint.config.mjs`: filiação, autenticação, portal, convites e loja Shopify por domínio). Cada lote da refatoração remove arquivos do legado; meta: vazio antes da 2c. O lint é ajuda, não garantia: quem isola de verdade é o RLS (2c).
 - **`0027_unicos_por_org.sql`** (gerada): índices únicos `(organization_id, key)` em `roles` e `(organization_id, platform)` em `platform_credentials`. Os únicos globais antigos **continuam** até a 2e, para o código no ar durante o deploy não quebrar (`ON CONFLICT (platform)` precisa deles). Tabelas pequenas: lock curto. Ela não repete o `lock_timeout` da 0025 (migração gerada não é editada à mão): indo ao ar junto com a 0024–0026 herda os limites; sozinha, o risco é só esperar um lock nessas duas tabelas minúsculas.
 
 ## 2b2 — tarefas e clientes
@@ -83,6 +83,41 @@ As três rodam **na mesma transação** (o migrador do Drizzle agrupa as pendent
 - **Ainda legados e usados aqui**: `notification-service` (avisos gravados pelo DEFAULT Oxford; o destinatário é o id certo) — próximo lote.
 - Verificado rodando o app localmente (build de produção, `ADS_MODE=sample`): chamados, onboarding, admin de onboarding e detalhe do cliente no interno; chamados, onboarding e desempenho no portal; o chamado de outra organização dá 404 nos dois lados e nenhum dado dela aparece; nenhum aviso de organização no log.
 
+## 2b5 — restante do legado fora dos agentes
+
+Saem do legado 20 arquivos; restam 14, todos em `src/lib/agents/` (vão na 2b6, junto com os agendadores dos agentes).
+
+- **Notificações** (`notification-service`): `notifyUsers(organizationId, userIds, …)` exige a organização. Quem chama já sabe de qual agência é o evento (chamado, onboarding, agente), e o DEFAULT Oxford deixa de decidir por ele. A leitura (contador, lista, marcar lidas) recebe o usuário logado e filtra por usuário **e** organização.
+- **Sessão** (`session.ts`): `users` é global e é lida via `systemDb`. Cargos e permissões são lidos em `withTenant(organização do usuário)`, com filtro explícito. Um vínculo com cargo de outra organização, que seria dado errado, não dá permissão.
+- **Better Auth** (`auth.ts`) e **criação de conta** (`users.ts`) usam `systemDb`, porque as tabelas são globais. `createCredentialUser` aceita a organização da filiação: no convite vale a do convite; no bootstrap e no seed, a Oxford.
+- **Admin de usuários**: `users` é global, então o RLS não protege essa tabela. A trava é a filiação: ativar, desativar, excluir e trocar cargos só valem para membros da organização do admin (`isMemberOf`). Duas outras regras:
+  - "Último admin ativo" passa a contar só a organização.
+  - Não se exclui conta que também pertence a outra organização.
+- **Cargos**: só um cargo da organização pode ser editado, e só com permissões que existem no catálogo global.
+- **Convites**: a busca pelo token é de sistema, porque quem abre o link ainda não tem organização. A criação e o aceite rodam na organização do convite: só entram cargos dela, a filiação nasce nela e os vínculos de cargo gravam com ela.
+- **Head** (SOS e auditoria), **saúde da carteira** e **vendas × campanhas**: consultas com filtro explícito de organização. Abrir SOS ou auditoria em tarefa de outra organização não grava nada. Resolver um SOS virou UPDATE condicional: um só resolve, mesmo com dois cliques.
+- **Chat interno**: leitura e escrita na organização do usuário. Mensagem, leitura e "lido até aqui" ficam na mesma transação. O selo de agente só aparece se o agente for da mesma organização.
+- **Integrações do cliente** (salvar/remover) e **loja Shopify**: escrita em `withTenant` com filtro de organização. A busca da loja por domínio (OAuth e webhooks chegam sem organização) é de sistema, e cada linha encontrada é alterada na própria organização.
+- **Credenciais globais da Oxford** (`ads/credentials.ts`): a tabela é acessada em `withTenant(OXFORD_ORG_ID)`, com filtro e insert explícitos. Quem chama já passou pela trava `usesOxfordConnections` (2b4).
+- `DB_SISTEMA` ganhou `auth.ts`, `session.ts`, `users.ts`, `invitations.ts` e `shopify/store.ts`. Nos três últimos, `systemDb` só faz a busca sem organização (token, domínio, filiação); o resto usa `withTenant`.
+- `listClients(organizationId?)`: o escopo (`listVisibleClients`) passa a organização do usuário, sem depender do contexto da requisição. `listCollaborators` e `getRoleWithPermissions` também ganharam filtro de organização.
+- **Ajustes das revisões (2b5)**:
+  - Ativar/desativar e trocar cargos também recusam conta que pertence a outra organização. Motivo: `users.is_active`/`is_admin` ainda valem para todas as filiações (até a 2e).
+  - Abrir SOS em tarefa de outra organização agora responde erro, em vez de "ok" sem gravar.
+  - O aceite do convite voltou à ordem antiga: o convite só é marcado como aceito depois de o admin ser promovido.
+  - Filiação ausente: a migração 0025 copiou todos os usuários, e desde a 2b1 todo usuário novo nasce com filiação. Ninguém fica "não encontrado" nas ações de admin.
+- **Pendências registradas (2b5)**:
+  - O aceite do convite ainda não é uma transação só (usuário → cargos → admin → convite). Se falhar no meio, sobra conta sem cargos e o convite fica preso em "e-mail já existe". Já era assim antes; corrigir junto com a filiação como fonte de verdade (2e).
+  - "Último admin" e exclusão ficam em consultas separadas. Dois admins excluindo um ao outro ao mesmo tempo poderiam zerar os admins. Já era assim; fechar com transação + `FOR UPDATE` na 2e.
+  - E-mail e loja Shopify são únicos no sistema inteiro. Um admin descobre que um e-mail ou uma loja já existe em outra agência, e ninguém convida quem já tem conta em outra agência. Decidir na Fase 3 (cadastro de agências): convite para conta existente.
+  - `ads/credentials.ts` não se protege sozinho. Depende de quem chama checar `usesOxfordConnections`. Na Fase 5 a credencial passa a receber a organização e falhar fechado.
+  - Em `session.ts`, `users.ts`, `invitations.ts` e `shopify/store.ts` o lint libera `systemDb` no arquivo inteiro. Revisão humana: `systemDb` só nas buscas sem organização (token, domínio, filiação, contas).
+- Verificado rodando o app localmente (build de produção, uma 2ª organização com cliente, tarefa, SOS, mensagem de chat e notificação):
+  - Telas abertas: início, gestão, Head, chat, notificações, admin de usuários e de cargos, onboarding do cliente, e os resumos de notificações e de chat.
+  - Nada da outra organização aparece.
+  - O chat e o onboarding do cliente dela dão 404, 403 ou redirecionam.
+  - Nenhum aviso de organização no log.
+
 ## Testes
 
 `tests/integration/organizacoes.test.ts` monta o banco como era antes (migrações 0000–0023), com dados (inclusive nos logs imutáveis), aplica as novas e confere: Oxford criada, membros copiados, toda linha com a Oxford, coluna NOT NULL + FK em toda tabela tenant, inserção "à moda antiga" vai para a Oxford, logs continuam imutáveis, o SQL de dados da 0025 roda duas vezes sem mudar nada (teste confirmado: sem `ON CONFLICT` ele falha) e todo nome em `GLOBAL_TABLES` existe no schema.
@@ -94,6 +129,8 @@ As três rodam **na mesma transação** (o migrador do Drizzle agrupa as pendent
 `tests/integration/portal.test.ts` (2b3): link abre sessão na org do contato e a sessão devolve a org certa; link temporário é de uso único; entregável criado/enviado pela agência B nasce na B (e colaborador de outra org não envia); cliente da B só lista os próprios entregáveis; decisão sobre entregável de outro cliente/org não grava nada; log de aprovação e atividade nascem na B; histórico filtrado por org.
 
 `tests/integration/tenant-servicos.test.ts` (2b4): chamado da B nasce na B e avisa só os admins da B; listagem/leitura/mensagem não cruzam organização nem cliente; criar chamado com cliente de outra org falha sem gravar; aviso de prazo por organização (e idempotente); métricas personalizadas por org; sincronização (modo exemplo, sem API real) grava na org da integração e recusa outra org/cliente; onboarding usa o modelo da própria org e o portal só vê o seu.
+
+`tests/integration/tenant-legado.test.ts` (2b5): cargo de outra organização não dá permissão na sessão; notificações gravadas e lidas só na org; chat não lê, escreve nem apaga em cliente de outra org; admin não ativa, desativa nem exclui membro de outra org, e "último admin" conta só a org; convite só leva cargos da org e o aceite filia nela; SOS e auditoria recusam tarefa de outra org; saúde da carteira e vendas só da org; credencial global gravada como da Oxford. Teste de mutação: tirar a trava de filiação ou o filtro de org dos cargos faz o teste falhar.
 
 Quem pega tabela tenant esquecida: este teste (tabela no schema sem a coluna no banco) + o passo do CI que compara schema × migrações (coluna na migração sem `organizationIdColumn()` no schema).
 

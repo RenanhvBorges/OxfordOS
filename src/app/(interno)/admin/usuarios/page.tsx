@@ -3,9 +3,9 @@ import {
   listPendingInvitations,
   listRoles,
 } from "@/lib/queries";
-import { db } from "@/db";
+import { tenantDb } from "@/lib/tenant-context";
 import { tasks } from "@/db/schema";
-import { and, count, isNotNull, ne } from "drizzle-orm";
+import { and, count, eq, isNotNull, ne } from "drizzle-orm";
 import { UsuariosClient } from "./users-client";
 
 export default async function UsuariosPage() {
@@ -13,11 +13,19 @@ export default async function UsuariosPage() {
     listCollaborators(),
     listPendingInvitations(),
     listRoles(),
-    db
-      .select({ userId: tasks.assigneeId, n: count() })
-      .from(tasks)
-      .where(and(isNotNull(tasks.assigneeId), ne(tasks.status, "concluida")))
-      .groupBy(tasks.assigneeId),
+    tenantDb((tx, orgId) =>
+      tx
+        .select({ userId: tasks.assigneeId, n: count() })
+        .from(tasks)
+        .where(
+          and(
+            eq(tasks.organizationId, orgId),
+            isNotNull(tasks.assigneeId),
+            ne(tasks.status, "concluida"),
+          ),
+        )
+        .groupBy(tasks.assigneeId),
+    ),
   ]);
   const openTasks = new Map(openTaskRows.map((r) => [r.userId, r.n]));
 

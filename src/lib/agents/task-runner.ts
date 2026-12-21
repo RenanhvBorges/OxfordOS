@@ -112,7 +112,7 @@ async function runLoadedAgentTask(
   const title = `${agent.name}: ${task.title}`;
   const href = `/tarefas/${task.id}`;
   const notify = (suffix: string, body: string) =>
-    notifyUsers([agent.ownerId], { kind: "agente", title: `${title} — ${suffix}`, body, href }).catch((e) =>
+    notifyUsers(agent.organizationId, [agent.ownerId], { kind: "agente", title: `${title} — ${suffix}`, body, href }).catch((e) =>
       log.error("[agentes] notificação falhou", { err: e }),
     );
   const fail = async (error: string, runId?: string): Promise<Outcome> => {

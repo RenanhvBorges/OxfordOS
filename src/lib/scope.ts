@@ -112,7 +112,7 @@ export async function visibleClientIdsFor(
 
 /** Clientes (com PM) que o usuário pode enxergar — para listas e seletores. */
 export async function listVisibleClients(user: CurrentUser) {
-  const [all, ids] = await Promise.all([listClients(), visibleClientIdsFor(user)]);
+  const [all, ids] = await Promise.all([listClients(user.organizationId), visibleClientIdsFor(user)]);
   return ids === "all" ? all : all.filter((c) => ids.includes(c.id));
 }
 
