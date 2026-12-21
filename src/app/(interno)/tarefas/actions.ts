@@ -22,7 +22,8 @@ import {
   logTaskActivity,
   type TaskInput,
 } from "@/lib/task-service";
-import type { TaskStatus } from "@/db/schema";
+import { TASK_AREA, TASK_STATUS, RECURRENCE, type TaskStatus } from "@/db/schema";
+import { LIMITS, firstTooLong, isOneOf, safeHttpsUrl } from "@/lib/validation";
 
 export type TaskActionResult = {
   ok: boolean;
@@ -60,6 +61,29 @@ function parseTaskForm(formData: FormData): TaskInput {
 }
 
 /**
+ * Valida enums e tamanhos de uma tarefa vinda do formulário (os campos podem
+ * chegar forjados: um `recurrence` fora da lista travava o motor de
+ * recorrência). Devolve a mensagem de erro ou null.
+ */
+function validateTaskInput(input: TaskInput): string | null {
+  if (!input.title) return "O título (What) é obrigatório.";
+  if (!isOneOf(input.area, TASK_AREA)) return "Área inválida.";
+  if (!isOneOf(input.recurrence, RECURRENCE)) return "Recorrência inválida.";
+  if (input.startDate && input.dueDate && input.startDate > input.dueDate) {
+    return "O início não pode ser depois do prazo.";
+  }
+  const tooLong = firstTooLong({
+    "Título": { value: input.title, max: LIMITS.title },
+    "Descrição": { value: input.description, max: LIMITS.long },
+    "Objetivo": { value: input.objective, max: LIMITS.long },
+    "Briefing": { value: input.briefing, max: LIMITS.long },
+    "Plataforma": { value: input.platform, max: LIMITS.short },
+    "Verba": { value: input.budget, max: LIMITS.short },
+  });
+  return tooLong ? `O campo "${tooLong}" está longo demais.` : null;
+}
+
+/**
  * Regra de mutação: admin, responsável, criador, ou quem tem tarefas.editar
  * E enxerga a tarefa (PM só mexe nas tarefas dos seus clientes).
  */
@@ -81,10 +105,6 @@ export async function createTaskAction(
   }
 
   const input = parseTaskForm(formData);
-  if (!input.title) return { ok: false, error: "O título (What) é obrigatório." };
-  if (input.startDate && input.dueDate && input.startDate > input.dueDate) {
-    return { ok: false, error: "O início não pode ser depois do prazo." };
-  }
 
   // Subtarefa: exige poder mexer na tarefa-mãe e herda o "onde" dela.
   if (input.parentTaskId) {
@@ -97,6 +117,9 @@ export async function createTaskAction(
     input.clientId = input.clientId ?? parent.clientId;
     if (!formData.get("area")) input.area = parent.area;
   }
+
+  const invalid = validateTaskInput(input);
+  if (invalid) return { ok: false, error: invalid };
 
   if (input.clientId && !(await canAccessClient(user, input.clientId))) {
     return { ok: false, error: "Você não tem acesso a este cliente." };
@@ -137,10 +160,8 @@ export async function updateTaskAction(
 
   const { parentTaskId: _ignored, ...input } = parseTaskForm(formData);
   void _ignored; // a edição nunca move a tarefa de/para outra tarefa-mãe
-  if (!input.title) return { ok: false, error: "O título (What) é obrigatório." };
-  if (input.startDate && input.dueDate && input.startDate > input.dueDate) {
-    return { ok: false, error: "O início não pode ser depois do prazo." };
-  }
+  const invalid = validateTaskInput({ ...input, parentTaskId: null });
+  if (invalid) return { ok: false, error: invalid };
 
   if (
     input.clientId &&
@@ -264,6 +285,7 @@ export async function changeStatusAction(
   next: TaskStatus,
   reason?: string,
 ): Promise<TaskActionResult> {
+  if (!isOneOf(next, TASK_STATUS)) return { ok: false, error: "Status inválido." };
   const { user, allowed } = await canMutate(taskId);
   if (!user) return { ok: false, error: "Não autenticado." };
   if (!allowed) return { ok: false, error: "Sem permissão." };
@@ -272,6 +294,9 @@ export async function changeStatusAction(
   const motivo = reason?.trim() ?? "";
   if (next === "reprovada" && !motivo) {
     return { ok: false, error: "Informe o motivo da reprovação." };
+  }
+  if (motivo.length > LIMITS.comment) {
+    return { ok: false, error: "O motivo está longo demais." };
   }
 
   // Admin pode furar a ordem das etapas de onboarding.
@@ -295,9 +320,15 @@ export async function addLinkAction(
   const { user, allowed } = await canMutate(taskId);
   if (!user) return { ok: false, error: "Não autenticado." };
   if (!allowed) return { ok: false, error: "Sem permissão." };
-  if (!url.trim()) return { ok: false, error: "Informe uma URL." };
+  const safeUrl = safeHttpsUrl(url);
+  if (!safeUrl) {
+    return { ok: false, error: "Informe um link válido começando com https://." };
+  }
+  if (title.trim().length > LIMITS.short) {
+    return { ok: false, error: "O título do link está longo demais." };
+  }
 
-  await addTaskLink(taskId, url.trim(), title.trim() || null, user.id);
+  await addTaskLink(taskId, safeUrl, title.trim() || null, user.id);
   revalidatePath("/tarefas/" + taskId);
   return { ok: true };
 }
@@ -309,7 +340,8 @@ export async function removeLinkAction(
   const { user, allowed } = await canMutate(taskId);
   if (!user) return { ok: false, error: "Não autenticado." };
   if (!allowed) return { ok: false, error: "Sem permissão." };
-  await removeTaskLink(linkId, user.id);
+  // O link precisa ser DESTA tarefa: a permissão foi checada nela.
+  await removeTaskLink(linkId, taskId, user.id);
   revalidatePath("/tarefas/" + taskId);
   return { ok: true };
 }

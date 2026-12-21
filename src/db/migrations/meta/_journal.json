@@ -169,6 +169,20 @@
       "when": 1796264006089,
       "tag": "0023_acoes_agentes",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796649304519,
+      "tag": "0024_agency_and_rate_limit",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796649305047,
+      "tag": "0025_hash_tokens",
+      "breakpoints": true
     }
   ]
 }

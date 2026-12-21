@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/session";
 import { SideNav, type NavItem } from "@/components/nav";
+import { getAgencyName } from "@/lib/agency";
 
 // Guard: só admins acessam /admin/*.
 export default async function AdminLayout({
@@ -10,12 +11,14 @@ export default async function AdminLayout({
 }) {
   const user = await getCurrentUser();
   if (!user?.isAdmin) redirect("/");
+  const agencyName = await getAgencyName();
 
   const items: NavItem[] = [
     { href: "/admin/usuarios", label: "Colaboradores" },
     { href: "/admin/cargos", label: "Cargos e permissões" },
     { href: "/admin/onboarding", label: "Onboarding" },
     { href: "/admin/integracoes", label: "Integrações" },
+    { href: "/admin/agencia", label: "Agência" },
   ];
 
   return (
@@ -26,7 +29,7 @@ export default async function AdminLayout({
           Administração
         </h1>
         <p className="mt-1 text-sm text-ink-500">
-          Gestão de colaboradores, cargos e clientes da Oxford.
+          Gestão de colaboradores, cargos e integrações da {agencyName}.
         </p>
       </div>
       <div className="flex gap-8">

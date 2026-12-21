@@ -85,12 +85,36 @@ equipe usa o sistema (no máximo a cada 30 min) — não há agendador externo.
 
 ### Atualização de banco ao publicar
 
-As migrações rodam **automaticamente em todo deploy**: `npm run build`
-executa `src/db/migrate-on-build.ts` antes do `next build`, usando o banco
-da integração Neon (`DATABASE_URL_UNPOOLED`/`DATABASE_URL`). Se uma migração
-falhar, o build falha e a versão anterior continua no ar. Sem banco
-configurado (build local), o passo é pulado. `npm run build:app` builda sem
-migrar.
+As migrações rodam **automaticamente nos deploys de produção**: `npm run
+build` executa `src/db/migrate-on-build.ts` antes do `next build`, usando o
+banco da integração Neon (`DATABASE_URL_UNPOOLED`/`DATABASE_URL`). Se uma
+migração falhar, o build falha e a versão anterior continua no ar. Deploys de
+**Preview não migram** (a menos que `PREVIEW_DATABASE_ISOLATED=true`, para
+Previews com banco próprio). Sem banco configurado (build local), o passo é
+pulado. `npm run build:app` builda sem migrar.
+
+## Uma instância por agência
+
+Cada agência cliente tem a **própria hospedagem (Vercel) e o próprio banco
+(Neon)**, rodando o mesmo código. Passo a passo em
+[docs/IMPLANTACAO.md](./docs/IMPLANTACAO.md). Resumo:
+
+```bash
+npm run agency:setup -- --agencia "Agência X" --admin-nome "Fulana" --admin-email fulana@agenciax.com
+```
+
+## Segurança (resumo)
+
+- Tokens de convite, magic link e sessão do portal ficam no banco só como
+  hash SHA-256; o link é mostrado uma única vez, quando é gerado.
+- Login com rate limit persistente no banco (10 tentativas por IP a cada 15
+  min) e senha mínima de 10 caracteres; troca de senha em **Minha conta**.
+- Credenciais de anúncios cifradas com AES-256-GCM (`ENCRYPTION_KEY`, com
+  suporte a rotação via `ENCRYPTION_KEY_PREVIOUS`).
+- Cabeçalhos de segurança (CSP, HSTS, anti-iframe) em `next.config.ts`.
+- Links de tarefas e entregáveis aceitam só `https://`.
+- Erros do servidor viram log JSON (`server_error`) e, opcionalmente, alerta
+  via `ERROR_WEBHOOK_URL` (`src/instrumentation.ts`).
 
 ## Escopo atual: setor de Operações
 
@@ -159,6 +183,7 @@ npm run db:seed
 
 # 4. Cria o primeiro admin (não há convite inicial sem um admin)
 npm run db:bootstrap-admin -- "Seu Nome" voce@oxford.com suaSenhaForte
+#    (ou, para uma agência: npm run agency:setup — ver docs/IMPLANTACAO.md)
 
 # 5. Sobe a aplicação
 npm run dev
@@ -177,6 +202,7 @@ Acesse http://localhost:3000 e entre com o admin criado no passo 4.
 | `npm run db:seed` | Semeia cargos e permissões (idempotente) |
 | `npm run db:studio` | Drizzle Studio (inspeção do banco) |
 | `npm run db:bootstrap-admin` | Cria o primeiro admin |
+| `npm run agency:setup` | Implanta/revisa o banco de uma agência (migra, semeia, nome, 1º admin) |
 | `npm run tasks:recurrence` | Gera ocorrências de tarefas recorrentes (o app já faz isso sozinho) |
 | `npm run db:demo` | Semeia dados de demonstração (usuários, cliente, tarefas) |
 | `npm run ads:sync` | Coleta métricas de todas as integrações (equivale ao botão "Sincronizar todos") |
@@ -349,7 +375,9 @@ portal do cliente são **gerados na UI e copiados manualmente** por quem tem
 permissão, para entregar pelo canal que preferir (WhatsApp etc.):
 
 - **Colaboradores**: Admin convida em `/admin/usuarios`; o link do convite
-  aparece em "Convites pendentes" com um botão "Copiar link".
+  é mostrado e copiado na hora da criação (o banco guarda só o hash). Perdeu
+  o link? Em "Convites pendentes", "Gerar novo link" invalida o anterior;
+  "Cancelar" revoga o convite.
 - **Contatos do cliente**: na página do projeto (`/clientes/[id]`), o painel
   "Contatos do portal" tem "Copiar link de acesso" — gera um magic link
   (válido por 30 min) e copia para a área de transferência.

@@ -379,19 +379,20 @@ export async function addTaskLink(
   await logTaskActivity(taskId, userId, "adicionou_link", title ?? url);
 }
 
-export async function removeTaskLink(linkId: string, userId: string) {
+/** Remove um link, desde que pertença à tarefa informada. */
+export async function removeTaskLink(linkId: string, taskId: string, userId: string) {
   const [link] = await db
-    .select()
-    .from(taskLinks)
-    .where(eq(taskLinks.id, linkId))
-    .limit(1);
+    .delete(taskLinks)
+    .where(and(eq(taskLinks.id, linkId), eq(taskLinks.taskId, taskId)))
+    .returning();
   if (!link) return;
-  await db.delete(taskLinks).where(eq(taskLinks.id, linkId));
   await logTaskActivity(link.taskId, userId, "removeu_link", link.title ?? link.url);
 }
 
 export async function deleteTask(taskId: string) {
   // Subtarefas e links caem por cascade / referência; remove filhas explicitamente.
-  await db.delete(tasks).where(eq(tasks.parentTaskId, taskId));
-  await db.delete(tasks).where(eq(tasks.id, taskId));
+  await db.transaction(async (tx) => {
+    await tx.delete(tasks).where(eq(tasks.parentTaskId, taskId));
+    await tx.delete(tasks).where(eq(tasks.id, taskId));
+  });
 }

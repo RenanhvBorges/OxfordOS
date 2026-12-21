@@ -37,10 +37,10 @@ export function AcceptInviteForm({ token }: { token: string }) {
           type="password"
           autoComplete="new-password"
           required
-          minLength={8}
+          minLength={10}
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          placeholder="Mínimo 8 caracteres"
+          placeholder="Mínimo 10 caracteres"
         />
       </div>
       <div>

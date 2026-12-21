@@ -20,19 +20,36 @@ export const auth = betterAuth({
       sessions: schema.sessions,
       accounts: schema.accounts,
       verifications: schema.verifications,
+      rateLimits: schema.rateLimits,
     },
   }),
   emailAndPassword: {
     enabled: true,
     // Sem auto-cadastro: contas nascem só pelo aceite de convite.
     disableSignUp: true,
-    minPasswordLength: 8,
+    minPasswordLength: 10,
+    maxPasswordLength: 128,
   },
   session: {
     expiresIn: 60 * 60 * 24 * 7, // 7 dias
     updateAge: 60 * 60 * 24, // renova a cada 1 dia de uso
   },
+  // Rate limit no banco (na Vercel, memória não é compartilhada entre
+  // instâncias). Ativo só em produção (padrão do Better Auth).
+  rateLimit: {
+    storage: "database",
+    window: 60,
+    max: 100,
+    customRules: {
+      // Força bruta de senha: 10 tentativas por IP a cada 15 minutos.
+      "/sign-in/email": { window: 15 * 60, max: 10 },
+    },
+  },
   advanced: {
+    ipAddress: {
+      // A Vercel sobrescreve estes cabeçalhos com o IP real do visitante.
+      ipAddressHeaders: ["x-forwarded-for", "x-real-ip"],
+    },
     database: {
       // Deixa o Postgres gerar os UUIDs (colunas com defaultRandom()).
       generateId: false,

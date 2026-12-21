@@ -1,10 +1,12 @@
 import Image from "next/image";
+import { getAgencyName } from "@/lib/agency";
 
-export default function AuthLayout({
+export default async function AuthLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  const agencyName = await getAgencyName();
   return (
     <main className="flex min-h-screen flex-col bg-brand-500 md:flex-row">
       {/* Painel de marca — Oxford Blue full-bleed com logo branco */}
@@ -20,7 +22,7 @@ export default function AuthLayout({
         <div className="hidden md:block">
           <p className="eyebrow text-white/60">Sistema operacional interno</p>
           <h1 className="mt-4 font-display text-5xl leading-tight text-white">
-            A operação da Oxford,
+            A operação da {agencyName},
             <br />
             em um só lugar.
           </h1>
@@ -30,7 +32,7 @@ export default function AuthLayout({
           </p>
         </div>
         <p className="mt-8 hidden text-sm text-white/50 md:block">
-          © {new Date().getFullYear()} Oxford Soluções Digitais
+          OxfordOS · desenvolvido pela Oxford Soluções Digitais
         </p>
       </section>
 

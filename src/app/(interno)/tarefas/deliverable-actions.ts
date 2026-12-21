@@ -2,10 +2,11 @@
 
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
-import { tasks } from "@/db/schema";
+import { tasks, deliverables } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { getCurrentUser, can } from "@/lib/session";
-import { canViewTask } from "@/lib/scope";
+import { canAccessClient, canViewTask } from "@/lib/scope";
+import { LIMITS, safeHttpsUrl } from "@/lib/validation";
 import {
   createDeliverable,
   sendDeliverableForApproval,
@@ -41,14 +42,26 @@ export async function createDeliverableAction(
 
   const title = String(formData.get("title") ?? "").trim();
   if (!title) return { ok: false, error: "Dê um título voltado ao cliente." };
+  if (title.length > LIMITS.title) return { ok: false, error: "Título longo demais." };
   const description = String(formData.get("description") ?? "").trim() || null;
+  if (description && description.length > LIMITS.long) {
+    return { ok: false, error: "Descrição longa demais." };
+  }
 
-  // Links: pares url/título repetidos no form.
+  // Links: pares url/título repetidos no form. O cliente vai clicar neles,
+  // então só https válido (barra phishing com javascript:, data: etc.).
   const urls = formData.getAll("linkUrl").map(String);
   const titles = formData.getAll("linkTitle").map(String);
-  const links = urls
-    .map((url, i) => ({ url: url.trim(), title: titles[i]?.trim() || null }))
+  const raw = urls
+    .map((url, i) => ({ url: url.trim(), title: titles[i]?.trim().slice(0, LIMITS.short) || null }))
     .filter((l) => l.url);
+  if (raw.length > 20) return { ok: false, error: "Máximo de 20 links por entregável." };
+  const links: { url: string; title: string | null }[] = [];
+  for (const l of raw) {
+    const url = safeHttpsUrl(l.url);
+    if (!url) return { ok: false, error: `Link inválido (use https://): ${l.url.slice(0, 80)}` };
+    links.push({ url, title: l.title });
+  }
 
   await createDeliverable({
     clientId: task.clientId,
@@ -72,6 +85,21 @@ export async function sendDeliverableAction(
   if (!user) return { ok: false, error: "Não autenticado." };
   if (!(can(user, "entregaveis.enviar_cliente") || user.isAdmin)) {
     return { ok: false, error: "Sem permissão para enviar ao cliente." };
+  }
+
+  // Escopo: só envia entregável de cliente/tarefa que o usuário enxerga
+  // (antes bastava a permissão, e um PM enviava entregáveis de qualquer cliente).
+  const [d] = await db
+    .select()
+    .from(deliverables)
+    .where(eq(deliverables.id, deliverableId))
+    .limit(1);
+  if (!d || d.taskId !== taskId || !(await canAccessClient(user, d.clientId))) {
+    return { ok: false, error: "Entregável não encontrado." };
+  }
+  const [task] = await db.select().from(tasks).where(eq(tasks.id, taskId)).limit(1);
+  if (!task || !(await canViewTask(user, task))) {
+    return { ok: false, error: "Entregável não encontrado." };
   }
 
   const res = await sendDeliverableForApproval(deliverableId, user.id);

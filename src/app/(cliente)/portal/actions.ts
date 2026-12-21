@@ -23,6 +23,12 @@ export async function decideAction(
   const client = await getCurrentClient();
   if (!client) return { ok: false, error: "Sessão expirada. Entre novamente." };
 
+  if (decision !== "aprovado" && decision !== "reprovado") {
+    return { ok: false, error: "Decisão inválida." };
+  }
+  if (comment.length > 2000) {
+    return { ok: false, error: "O comentário está longo demais (máx. 2.000 caracteres)." };
+  }
   if (decision === "reprovado" && !comment.trim()) {
     return { ok: false, error: "Informe o motivo da reprovação." };
   }

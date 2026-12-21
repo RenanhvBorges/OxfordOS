@@ -1,7 +1,6 @@
 import "server-only";
 import { cache } from "react";
 import { cookies } from "next/headers";
-import { createHash, randomBytes } from "crypto";
 import { decrypt, encrypt } from "./crypto";
 import { db } from "@/db";
 import {
@@ -13,6 +12,7 @@ import {
 import { eq, and, gt, isNull } from "drizzle-orm";
 import { CLIENT_COOKIE } from "./client-cookie";
 import { getRequestOrigin } from "./request-origin";
+import { generateToken, hashToken } from "./tokens";
 
 /**
  * Autenticação do Modo Cliente — isolada da autenticação de colaboradores
@@ -37,8 +37,6 @@ export interface CurrentClient {
   clientName: string;
 }
 
-const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
-
 /**
  * Link de acesso ao portal de um contato. É PERMANENTE: não expira e pode ser
  * aberto quantas vezes for preciso (cada abertura inicia uma sessão). Chamar
@@ -58,7 +56,7 @@ export async function generateClientAccessLink(clientUserId: string) {
   if (cu.accessTokenCipher) {
     token = decrypt(cu.accessTokenCipher);
   } else {
-    token = randomBytes(32).toString("hex");
+    token = generateToken().token;
     await db
       .update(clientUsers)
       .set({ accessTokenHash: hashToken(token), accessTokenCipher: encrypt(token) })
@@ -70,13 +68,16 @@ export async function generateClientAccessLink(clientUserId: string) {
   return { ok: true as const, url };
 }
 
-/** Cria a sessão do cliente e grava o cookie. */
+/**
+ * Cria a sessão do cliente e grava o cookie. O banco guarda só o hash do
+ * token de sessão: um vazamento do banco não permite sequestrar sessões.
+ */
 async function startClientSession(clientUserId: string) {
-  const sessionToken = randomBytes(32).toString("hex");
+  const { token: sessionToken, hash } = generateToken();
   const expiresAt = new Date(Date.now() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000);
   await db.insert(clientSessions).values({
     clientUserId,
-    token: sessionToken,
+    token: hash,
     expiresAt,
   });
 
@@ -107,24 +108,20 @@ export async function consumeMagicLink(token: string) {
     return { ok: true as const };
   }
 
-  // 2) Link temporário antigo.
+  // 2) Link temporário antigo (guardado como hash). Valida e marca como usado
+  // no mesmo UPDATE: dois cliques simultâneos não abrem duas sessões.
   const [link] = await db
-    .select()
-    .from(clientMagicLinks)
+    .update(clientMagicLinks)
+    .set({ usedAt: new Date() })
     .where(
       and(
-        eq(clientMagicLinks.token, token),
+        eq(clientMagicLinks.token, hashToken(token)),
         isNull(clientMagicLinks.usedAt),
         gt(clientMagicLinks.expiresAt, new Date()),
       ),
     )
-    .limit(1);
+    .returning();
   if (!link) return { ok: false as const, error: "Link inválido." };
-
-  await db
-    .update(clientMagicLinks)
-    .set({ usedAt: new Date() })
-    .where(eq(clientMagicLinks.id, link.id));
   await startClientSession(link.clientUserId);
   return { ok: true as const };
 }
@@ -148,7 +145,7 @@ export const getCurrentClient = cache(async (): Promise<CurrentClient | null> =>
     .from(clientSessions)
     .innerJoin(clientUsers, eq(clientSessions.clientUserId, clientUsers.id))
     .innerJoin(clients, eq(clientUsers.clientId, clients.id))
-    .where(eq(clientSessions.token, token))
+    .where(eq(clientSessions.token, hashToken(token)))
     .limit(1);
 
   if (!row || !row.isActive || row.expiresAt < new Date()) return null;
@@ -165,7 +162,7 @@ export async function clientLogout() {
   const jar = await cookies();
   const token = jar.get(CLIENT_COOKIE)?.value;
   if (token) {
-    await db.delete(clientSessions).where(eq(clientSessions.token, token));
+    await db.delete(clientSessions).where(eq(clientSessions.token, hashToken(token)));
     jar.delete(CLIENT_COOKIE);
   }
 }
