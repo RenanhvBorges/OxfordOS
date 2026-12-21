@@ -1,7 +1,9 @@
+import { requireAdminPage } from "@/lib/session";
 import { listTemplateSteps } from "@/lib/onboarding-service";
 import { TemplateEditor } from "./template-editor";
 
 export default async function AdminOnboardingPage() {
+  await requireAdminPage();
   const steps = await listTemplateSteps();
   return (
     <TemplateEditor

@@ -1,9 +1,11 @@
+import { requireAdminPage } from "@/lib/session";
 import { listRoles, listPermissions } from "@/lib/queries";
 import { db } from "@/db";
 import { rolePermissions } from "@/db/schema";
 import { CargosClient } from "./cargos-client";
 
 export default async function CargosPage() {
+  await requireAdminPage();
   const [roles, permissions, allLinks] = await Promise.all([
     listRoles(),
     listPermissions(),

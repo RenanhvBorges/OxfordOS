@@ -1,5 +1,6 @@
 import { cache } from "react";
 import { headers } from "next/headers";
+import { redirect } from "next/navigation";
 import { auth } from "./auth";
 import { db } from "@/db";
 import {
@@ -101,6 +102,18 @@ export async function requireAdmin(): Promise<CurrentUser> {
   if (!user.isAdmin) {
     throw new Error("Acesso restrito a administradores.");
   }
+  return user;
+}
+
+/**
+ * Garante que o usuário é admin. Uso em páginas de /admin, antes de buscar
+ * qualquer dado. O layout não basta: o Next não o reexecuta a cada navegação
+ * (docs: guides/authentication, "Layouts and auth checks").
+ */
+export async function requireAdminPage(): Promise<CurrentUser> {
+  const user = await getCurrentUser();
+  if (!user || !user.isActive) redirect("/login");
+  if (!user.isAdmin) redirect("/");
   return user;
 }
 
