@@ -8,7 +8,7 @@
 | 2b1 — fundação | `withTenant`, `systemDb`, organização no usuário logado, filiação em espelho, lint contra `db` cru (com lista de legado), índices únicos por org | Não |
 | 2b2… — refatoração por domínio | trocar `db` por `withTenant`/`systemDb` em lotes (tarefas, clientes, portal, chat, agentes, ads) e esvaziar a lista de legado | Não para a Oxford |
 | 2c — RLS | `ENABLE` (sem `FORCE`, ver 2c) + políticas, papel `oxfordos_app`, buscas de sistema, testes de isolamento A×B | Não (app ainda conecta como dono) |
-| 2d — troca de conexão | dono ativa o papel app e troca `DATABASE_URL` | É o passo de risco; rollback = voltar a variável |
+| 2d — troca de conexão | app lê `APP_DATABASE_URL` (papel `oxfordos_app`); migrações seguem no dono; conferência do papel na partida. O dono ativa o login e cria a variável | Só quando a variável existir; rollback = apagá-la e refazer o deploy |
 | 2e — contrair | default de `organization_id` passa a exigir contexto (falha fechada) | Inserção sem organização passa a falhar |
 
 ## 2a — o que as migrações fazem
@@ -175,7 +175,7 @@ Migrações `0028_rls_papel_app` (custom, revisada à mão) e `0029_rls_politica
   - Se um dia ligarem `FORCE`, as buscas de sistema passam a devolver vazio sem erro. O teste de schema acusa o `FORCE`.
   - O deploy aborta se não conseguir trava em 10 s (`lock_timeout`). Nesse caso o build falha, a versão anterior segue no ar e basta refazer o deploy.
 - **Pendências da revisão de segurança (para a 2d)**:
-  - Sem `FORCE`, qualquer conexão que sobre com o papel dono (scripts, `DATABASE_URL_UNPOOLED`) ignora o isolamento sem aviso. O runbook da 2d deve conferir, em produção, que o app roda como `oxfordos_app`, por exemplo com uma checagem no boot ou um `select current_user` no SQL Editor. O teste do papel só cobre o CI.
+  - Sem `FORCE`, qualquer conexão que sobre com o papel dono (scripts, `DATABASE_URL_UNPOOLED`) ignora o isolamento sem aviso. ~~Conferir em produção que o app roda como `oxfordos_app`~~ — feito na 2d: conferência na partida (`role-check.ts`) + passo 4 do runbook.
   - O ensaio no Neon deve confirmar que dono das funções = dono das tabelas = papel das migrações.
   - Smoke da 2d como `oxfordos_app` também nos callbacks e no webhook da Shopify, que não têm teste de integração.
   - O token da sessão do portal (`client_sessions.token`) é guardado em texto puro, enquanto o link permanente é hash. Isso vem de antes da 2c; hashear num PR futuro.
@@ -201,6 +201,82 @@ Migrações `0028_rls_papel_app` (custom, revisada à mão) e `0029_rls_politica
 - Reverter o deploy (Vercel → Instant Rollback) volta o código, mas **não desfaz as migrações**. Não precisa: com o app conectando como dono e sem `FORCE`, RLS e funções não mudam nada para o código antigo.
 - O código antigo lê token por `systemDb` como dono, o que continua funcionando.
 - Se algo inesperado aparecer, há uma saída de emergência por SQL, a aplicar só com revisão: `ALTER TABLE … DISABLE ROW LEVEL SECURITY` nas tabelas. Ela exige migração nova; nunca editar a 0028/0029.
+
+## 2d — troca de conexão (o RLS passa a valer)
+
+O código desta etapa **não muda nada sozinho**: sem a variável nova, o app conecta como antes. O isolamento passa a valer quando o dono cria `APP_DATABASE_URL` na Vercel (runbook abaixo).
+
+- **`APP_DATABASE_URL`** (`src/db/connection-urls.ts`, usada por `src/db/index.ts`): quando existe, o app conecta com ela (papel `oxfordos_app`, pelo pooler); senão, com `DATABASE_URL`.
+  - **Por que uma variável nova em vez de trocar `DATABASE_URL`:**
+    - As migrações, o `drizzle-kit` e os scripts (seed, admin inicial) precisam do papel dono e continuam lendo `DATABASE_URL`/`DATABASE_URL_UNPOOLED` sem mudança.
+    - Não mexe nas variáveis que a integração Neon criou. Se ela as gerencia ou sobrescreve, **a confirmar**; com a variável nova, isso não importa.
+    - O rollback é apagar uma variável.
+    - Dá para ligar primeiro só num preview.
+- **Migrações recusam o papel do app** (`migrationDatabaseUrl`): se `DATABASE_URL`/`DATABASE_URL_UNPOOLED` apontarem para `oxfordos_app`, o build para com mensagem clara, sem mostrar a URL. Sem a trava, falharia no meio com "permission denied".
+- **Conferência na partida** (`src/lib/db/role-check.ts`, chamada pelo `instrumentation.ts`, sem `await`):
+  - Com `APP_DATABASE_URL` definida, consulta o papel da conexão.
+  - Se ele for superusuário, tiver `BYPASSRLS` ou for dono das tabelas, o RLS não isolaria: registra `log.error` "Conexão do app ignora o RLS", que vai ao Sentry, e o app continua no ar (a Oxford não pode parar).
+  - Se o papel for restrito, registra `log.info` "App conectado com papel restrito (RLS ativo)".
+  - Só loga o nome do papel, nunca a URL ou a senha.
+  - Também pega papel que herda a posse do dono (`pg_has_role`), espera no máximo 5 s pelo banco e avisa se `APP_DATABASE_URL` estiver definida mas vazia (o app cairia no dono). Falha ao carregar o módulo não impede a partida.
+  - Atende à pendência da revisão de segurança da 2c.
+- **Testes**: o modo `TEST_AS_APP_ROLE=true` agora usa o mesmo arranjo de produção: `DATABASE_URL` com o dono e `APP_DATABASE_URL` com o papel do app. Há testes de unidade da escolha de conexão e um teste de integração da conferência do papel, que roda nos dois modos.
+- **Verificado localmente**:
+  - Com `DATABASE_URL`=dono e `APP_DATABASE_URL`=`oxfordos_app`, abriram o portal (link permanente), o login, as telas internas e o cron de agentes.
+  - O Postgres mostrou as conexões do app como `oxfordos_app`, e o log trouxe "papel restrito".
+  - Com `APP_DATABASE_URL` apontando para o dono, o app seguiu no ar e registrou o erro, com os motivos superusuário, BYPASSRLS e dono.
+  - A migração com o papel do app parou com a mensagem esperada.
+- **Fontes**:
+  - Neon, `content/docs/manage/roles.md` (repositório `neondatabase/website`):
+    - papéis são por branch e copiados para branches filhas;
+    - papel criado por SQL não ganha `neon_superuser`;
+    - senha só em texto puro, com entropia mínima de 60 bits;
+    - fluxo "Create a restricted role without exposing its password" e "Set a first password on a role created with SQL";
+    - senha definida por SQL fica em `pg_stat_statements` e no histórico do SQL Editor.
+  - Vercel (docs "Manage environment variables across environments" e "Managing environment variables"):
+    - variável por ambiente, e a de Preview pode valer só para um branch;
+    - mudança só vale após novo deploy.
+  - Instant Rollback aponta o tráfego para um deploy anterior sem rebuild.
+
+### Runbook da 2d (dono) — fazer só depois da 2c em produção
+
+Pré-requisito: a stack até a 2c mesclada e publicada, com o log do build mostrando "Migrações aplicadas", e a 2d mesclada (sem a variável, nada muda). Não invente nem cole a senha em chat, ticket ou commit: ela vai só para o gerenciador de senhas e para a variável da Vercel.
+
+**A. Ensaio numa branch do Neon (recomendado)**
+1. Neon Console → **Branches** → *Create branch* a partir da produção (`ensaio-fase-2d`). Os papéis, inclusive `oxfordos_app`, são copiados para a branch filha.
+2. Conectado à branch com o papel dono, de preferência pelo `psql` com o histórico desligado (`HISTFILE=/dev/null psql "<string direta do dono>"`), rode:
+   - `ALTER ROLE oxfordos_app WITH PASSWORD '<senha temporária forte>';` — o papel segue sem login. Use 16+ caracteres com maiúsculas, minúsculas, números e símbolos; o Neon recusa senha fraca.
+   - `GRANT CONNECT ON DATABASE <nome do banco> TO oxfordos_app;` — o exemplo da doc do Neon inclui esse passo.
+
+   Pelo SQL Editor também funciona, mas ele guarda o comando no histórico, e o `pg_stat_statements` também registra a senha (doc do Neon). Como a senha temporária é trocada no passo 3, os registros ficam só com uma senha que já não vale (raciocínio meu, não está na doc). Não use o `\password` do psql: o Neon recusa senha em hash.
+3. Console → **Roles** → `oxfordos_app` → **Reset password**. O Neon gera a senha real, que nunca passa por SQL. Guarde-a no gerenciador de senhas.
+4. `ALTER ROLE oxfordos_app LOGIN;`
+5. Console → **Connect** → branch de ensaio, papel `oxfordos_app`, **pooled** (host com `-pooler`) → copie a string.
+6. Na sua máquina, no checkout da 2d, rode `npm run dev` com `DATABASE_URL` = string **direta do dono** na branch e `APP_DATABASE_URL` = string do passo 5, passadas no comando e não gravadas no `.env`.
+   - No terminal deve aparecer "App conectado com papel restrito (RLS ativo)".
+   - Navegue: login, tarefas, um cliente, o portal (link de um contato).
+   - Isso confirma o que falta confirmar: papel criado por SQL entrando pelo pooler.
+7. Apague a branch de ensaio.
+
+**B. Produção**
+1. Repita os passos A2–A5 na branch de **produção**. A troca de senha vale só para a branch em que é feita.
+2. **Canário em preview.** Vercel → Settings → Environment Variables → `APP_DATABASE_URL` = string pooled do `oxfordos_app`, marcada como *Sensitive*, ambiente **Preview**, só o branch da 2d. Refaça o deploy desse preview e confira o mesmo roteiro do A6 e o log de runtime.
+   - O preview usa o banco de produção, como já acontece hoje, e grava dados reais: use dados de teste.
+3. **Produção.** Adicione `APP_DATABASE_URL` no ambiente **Production** (*Sensitive*) e faça **Redeploy** do último deploy de produção.
+4. Conferir:
+   - nos logs de runtime da Vercel, "App conectado com papel restrito (RLS ativo)", sem "Conexão do app ignora o RLS";
+   - no SQL Editor, `select usename, count(*) from pg_stat_activity where datname = current_database() group by 1;` deve listar `oxfordos_app`. A doc do Neon diz que o PgBouncer mantém um pool por usuário e banco, então as conexões do pooler devem aparecer com o papel do app; **a confirmar** no ensaio;
+   - no uso real, login, tarefas, portal, chamados, e o próximo cron (agentes, avisos) rodando sem erro.
+5. Acompanhar por 24 h no Sentry/logs: erro com código `42501` ("row-level security" ou "permission denied") indica caminho que acessa dado sem marcar a organização. Se aparecer, faça o rollback e me mande o trecho do log, sem dados de cliente.
+
+**Rollback da 2d**
+- **Imediato:** Vercel → Deployments → *Instant Rollback* para o deploy anterior à variável. Ele não refaz o build. Que o deploy antigo continue com as variáveis do seu build é dedução (a doc diz que mudança de variável só vale em novo deploy): **a confirmar**.
+- **Definitivo, e sem dúvida:** apague `APP_DATABASE_URL` em Production e faça Redeploy. O app volta ao papel dono, exatamente como antes da 2d. Não precisa mexer no banco.
+- Senha vazada: Console → Reset password do `oxfordos_app`, atualize a variável e faça Redeploy. As conexões já abertas pelo pooler só caem quando fecham ou com restart do compute (doc do Neon).
+
+### Cuidados depois da 2d
+- **`.env` local**: não coloque `APP_DATABASE_URL` no `.env` usado pelos scripts (`db:seed`, `db:bootstrap-admin`, `db:demo`). Eles gravam sem organização e precisam do dono. Com o papel do app, falham no `WITH CHECK`, o que é falha fechada, não vazamento.
+- A partir daqui, **toda consulta nova precisa marcar a organização** (`withTenant`/`tenantDb`). Sem isso, ela volta vazia ou falha em produção. O CI já roda a suíte como `oxfordos_app`.
 
 ## Testes
 
@@ -237,7 +313,7 @@ Quem pega tabela tenant esquecida: este teste (tabela no schema sem a coluna no 
 ## Pendências conhecidas (vão para 2b em diante)
 
 - ~~Para a 2c (RLS): falhar fechado com `app.org_id` ausente ou `''`~~ — feito na 2c (`nullif`, coberto em `rls.test.ts`). Consulta com `db` global dentro de `withTenant` (em vez de `tx`) usa outra conexão, sem a org: sob o papel do app não enxerga nada (falha fechada, não vaza).
-- **Para a 2d**: trocar o `DATABASE_URL` de produção para `oxfordos_app` (login e senha criados à mão pelo dono no Neon). Antes, confirmar no Neon que um papel criado por SQL entra pelo pooler (**a confirmar**) e manter as migrações rodando com o papel dono (variável separada para migração).
+- ~~Para a 2d: trocar a conexão do app mantendo as migrações no dono~~ — feito na 2d com `APP_DATABASE_URL`. Falta o dono executar o runbook (papel do SQL entrando pelo pooler: **a confirmar** no ensaio).
 - **Custo**: `loadUserById` faz um SELECT a mais (filiação). Com `cache()` é uma vez por request; nos agentes, a cada chamada. Juntar num JOIN na refatoração, se o custo aparecer.
 
 - **Filiação defasada.** Depois da 2a, `users.is_admin`/`is_active` continuam sendo a fonte de verdade; usuários novos não ganham linha em `organization_members` e promoções/desativações não são copiadas. Nada lê essa tabela ainda. Na 2b, **antes** de trocar a leitura: gravar a filiação junto com o usuário (escrita dupla) e ressincronizar com `ON CONFLICT DO UPDATE` (não só ignorar), para um desativado não voltar ativo. Na 2e, uma só fonte de verdade.

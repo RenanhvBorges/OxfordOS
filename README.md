@@ -92,6 +92,14 @@ falhar, o build falha e a versão anterior continua no ar. Sem banco
 configurado (build local), o passo é pulado. `npm run build:app` builda sem
 migrar.
 
+**Conexão do app × migrações (multi-tenancy, Fase 2d):** com a variável
+`APP_DATABASE_URL` definida, o app conecta com ela (papel restrito
+`oxfordos_app`, sujeito ao RLS); as migrações continuam com o papel dono de
+`DATABASE_URL_UNPOOLED`/`DATABASE_URL` e recusam o papel do app. Sem
+`APP_DATABASE_URL`, o app usa `DATABASE_URL`, como antes. Não coloque
+`APP_DATABASE_URL` no `.env` local usado pelos scripts de seed. Runbook em
+`docs/escala/fase-2-multi-tenancy.md` (seção 2d).
+
 **Deploys de preview não migram** (`VERCEL_ENV=preview`): sem um banco
 próprio por preview, eles apontariam para o banco de produção e aplicariam
 migrações de código ainda não aprovado. Quando a integração Neon estiver

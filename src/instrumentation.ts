@@ -7,9 +7,19 @@ import { baseSentryOptions } from "@/lib/observability/sentry-options";
  */
 export async function register() {
   const dsn = process.env.SENTRY_DSN;
-  if (!dsn) return;
   // Mesmas opções para os runtimes nodejs e edge.
-  Sentry.init(baseSentryOptions(dsn));
+  if (dsn) Sentry.init(baseSentryOptions(dsn));
+
+  // Fase 2d: confere se a conexão do app obedece ao RLS. Só no runtime Node
+  // (o banco não roda no edge) e sem `await`: register precisa terminar antes
+  // de o servidor atender, e a partida não pode esperar nem depender do banco.
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    import("@/lib/db/role-check")
+      .then((m) => m.checkDbRoleAtStartup())
+      .catch(() => {
+        // A conferência é só um aviso: nunca impede a partida.
+      });
+  }
 }
 
 // Erros de Server Components, Route Handlers, Server Actions e proxy.
