@@ -321,6 +321,9 @@ export async function runRecurrenceAction(): Promise<TaskActionResult> {
   if (!user?.isAdmin) return { ok: false, error: "Ação restrita a admins." };
   const res = await materializeRecurrences();
   revalidatePath("/");
+  if (res.failedOrgs > 0) {
+    return { ok: false, error: "Não foi possível gerar as recorrências agora. Tente de novo em instantes." };
+  }
   return {
     ok: true,
     message: `${res.created} ocorrência(s) gerada(s) em ${res.series} série(s).`,

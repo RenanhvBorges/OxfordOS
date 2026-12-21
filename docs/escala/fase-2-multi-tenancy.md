@@ -44,6 +44,9 @@ As três rodam **na mesma transação** (o migrador do Drizzle agrupa as pendent
 - **Pessoas por organização**: `users` é global e não terá RLS; as listas de colaboradores (`listCollaborators`, `listActiveUsers`) agora filtram por `organization_members` da organização atual.
 - **Recorrência por organização**: percorre as organizações em operação (`trial`/`ativa`), cada uma na sua transação; a ocorrência herda a organização do modelo; falha numa não para as outras.
 - Ganhos de consistência: criar tarefa + registro de atividade, mudar status + atividade, revogar acesso do portal (links, token e sessões) agora são atômicos.
+- Agentes: `runAgentTask` roda no contexto da organização da tarefa (`runAsOrg`), então o cron não cai no aviso/Oxford.
+- Recorrência: filtro explícito por `organization_id` (não depende só do RLS); falha de uma org é contada e faz a próxima navegação tentar de novo; o botão manual avisa a falha.
+- Pendência: inserts ainda não passam `organizationId` (dependem do DEFAULT Oxford). Com uma só org é idêntico; a 2e troca o DEFAULT para ler `app.org_id` (falha fechada sem contexto), o que cobre todos sem mexer em cada insert.
 - `deliverable-service.ts` fica para o lote do portal (é usado pelo Modo Cliente, que define a organização pela sessão do cliente).
 - Verificado também rodando o app localmente (build de produção + Postgres local com seed): login, início, nova tarefa, detalhe da tarefa, clientes, detalhe do cliente, filas e admin (usuários/cargos) respondem 200 e mostram os dados, sem avisos de organização no log.
 

@@ -19,15 +19,18 @@ import { log } from "@/lib/log";
 export async function materializeRecurrences(
   leadDays = 1,
   capPerSeries = 60,
-): Promise<{ created: number; series: number }> {
-  const total = { created: 0, series: 0 };
+): Promise<{ created: number; series: number; failedOrgs: number }> {
+  const total = { created: 0, series: 0, failedOrgs: 0 };
   // Cada organização na sua transação: uma falha não afeta as outras.
-  for (const orgId of await listOperatingOrgIds()) {
+  const orgIds = await listOperatingOrgIds();
+  if (orgIds.length === 0) log.warn("recorrência: nenhuma organização em operação");
+  for (const orgId of orgIds) {
     try {
-      const r = await withTenant(orgId, (tx) => materializeForOrg(tx, leadDays, capPerSeries));
+      const r = await withTenant(orgId, (tx) => materializeForOrg(tx, orgId, leadDays, capPerSeries));
       total.created += r.created;
       total.series += r.series;
     } catch (err) {
+      total.failedOrgs++;
       log.error("Recorrência falhou para uma organização", { err, orgId });
     }
   }
@@ -36,6 +39,7 @@ export async function materializeRecurrences(
 
 async function materializeForOrg(
   tx: TenantTx,
+  orgId: string,
   leadDays: number,
   capPerSeries: number,
 ): Promise<{ created: number; series: number }> {
@@ -46,7 +50,14 @@ async function materializeForOrg(
   const templates = await tx
     .select()
     .from(tasks)
-    .where(and(ne(tasks.recurrence, "nenhuma"), isNull(tasks.parentTaskId)));
+    // Filtro explícito por organização: não depende só do RLS.
+    .where(
+      and(
+        eq(tasks.organizationId, orgId),
+        ne(tasks.recurrence, "nenhuma"),
+        isNull(tasks.parentTaskId),
+      ),
+    );
 
   let created = 0;
   let seriesTouched = 0;
@@ -131,7 +142,8 @@ export async function materializeRecurrencesIfDue() {
   if (now - lastRunAt < MIN_INTERVAL_MS) return;
   lastRunAt = now;
   try {
-    await materializeRecurrences();
+    const r = await materializeRecurrences();
+    if (r.failedOrgs > 0) lastRunAt = 0; // alguma org falhou: tenta de novo na próxima navegação
   } catch (err) {
     lastRunAt = 0; // tenta de novo na próxima navegação
     log.error("Recorrência falhou", { err });

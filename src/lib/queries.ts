@@ -146,7 +146,7 @@ export async function listClientMembers(clientId: string) {
     .innerJoin(users, eq(clientMembers.userId, users.id))
     .leftJoin(userRoles, eq(userRoles.userId, users.id))
     .leftJoin(roles, eq(userRoles.roleId, roles.id))
-    .where(eq(clientMembers.clientId, clientId))
+    .where(and(eq(clientMembers.clientId, clientId), isMemberOfCurrentOrg))
     .orderBy(asc(users.name)));
   return groupRoles(rows);
 }
@@ -158,7 +158,9 @@ export async function listTeamCandidates() {
     .from(users)
     .innerJoin(userRoles, eq(userRoles.userId, users.id))
     .innerJoin(roles, eq(userRoles.roleId, roles.id))
-    .where(and(eq(users.isActive, true), inArray(roles.key, [...TEAM_ROLE_KEYS])))
+    .where(
+      and(eq(users.isActive, true), inArray(roles.key, [...TEAM_ROLE_KEYS]), isMemberOfCurrentOrg),
+    )
     .orderBy(asc(users.name)));
   return groupRoles(rows);
 }
