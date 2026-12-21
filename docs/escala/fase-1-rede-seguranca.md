@@ -6,7 +6,7 @@
 
 | Item | Onde | Por quê |
 |---|---|---|
-| Migração só no deploy de produção | `src/db/migrate-on-build.ts` (`shouldMigrate`) | Preview apontava para o banco de produção e migrava código não aprovado (risco R1 do diagnóstico) |
+| Migração só no deploy de produção | `src/db/migrate-policy.ts` (usado por `migrate-on-build.ts`) | Preview apontava para o banco de produção e migrava código não aprovado (risco R1 do diagnóstico) |
 | Testes de unidade (48) | `tests/unit/` | Regras de permissão/escopo, cifra, horas úteis, datas, tarefas, cron, higiene de logs |
 | Testes de integração (10) | `tests/integration/` | Migrações aplicam do zero; tabelas do `schema.ts` = banco; logs imutáveis; escopo PM/gestor/operador com banco real |
 | CI de PR | `.github/workflows/ci.yml` | Lint, tipos, testes, schema × migrações, build, sem segredos |
