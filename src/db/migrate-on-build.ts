@@ -3,6 +3,7 @@ import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import { shouldMigrate } from "./migrate-policy";
+import { migrationDatabaseUrl } from "./connection-urls";
 
 /**
  * Aplica as migrações pendentes antes do `next build`. Assim o banco sempre
@@ -13,6 +14,8 @@ import { shouldMigrate } from "./migrate-policy";
  * - Sem DATABASE_URL (ex: build local sem banco): pula, sem erro.
  * - Usa a conexão direta (DATABASE_URL_UNPOOLED, da integração Neon) quando
  *   existe: DDL é mais seguro fora do pooler.
+ * - Sempre com o papel dono, nunca APP_DATABASE_URL (Fase 2d): o papel do app
+ *   não altera o schema. Se a conexão apontar para ele, o build para.
  * - Falha de migração derruba o build: melhor não publicar código novo
  *   contra um banco desatualizado (a versão anterior continua no ar).
  * - Migrações já aplicadas são ignoradas (tabela drizzle.__drizzle_migrations).
@@ -23,7 +26,8 @@ async function main() {
     console.log(`↷ Migrações: ${decision.reason} — pulando.`);
     return;
   }
-  const url = process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
+  const { url, error } = migrationDatabaseUrl(process.env);
+  if (error) throw new Error(error);
   if (!url) {
     console.log("↷ Migrações: DATABASE_URL ausente — pulando.");
     return;

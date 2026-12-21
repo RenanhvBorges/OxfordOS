@@ -33,9 +33,10 @@ export function testDatabaseUrl(): string {
 process.env.DATABASE_URL = testDatabaseUrl();
 
 /**
- * Modo "papel do app" (Fase 2c): com TEST_AS_APP_ROLE=true, o app (`@/db`)
- * conecta como `oxfordos_app` — sem BYPASSRLS e sem ser dono das tabelas,
- * como em produção a partir da 2d —, então toda consulta passa pelo RLS.
+ * Modo "papel do app" (Fase 2c/2d): com TEST_AS_APP_ROLE=true, o app (`@/db`)
+ * conecta como `oxfordos_app` (via APP_DATABASE_URL) — sem BYPASSRLS e sem
+ * ser dono das tabelas, como em produção a partir da 2d —, então toda
+ * consulta passa pelo RLS.
  * Migrações e asserções em SQL puro (`rawSql`) continuam como superusuário.
  * Senha só de teste, definida em `resetAndMigrate` no banco local.
  */
@@ -50,7 +51,11 @@ export function appRoleDatabaseUrl(): string {
   return url.toString();
 }
 
-if (asAppRole) process.env.DATABASE_URL = appRoleDatabaseUrl();
+// Como em produção a partir da 2d: DATABASE_URL fica com o dono (migrações) e
+// o app conecta por APP_DATABASE_URL. Fora do modo, garante que não vaze uma
+// APP_DATABASE_URL do ambiente para o teste.
+if (asAppRole) process.env.APP_DATABASE_URL = appRoleDatabaseUrl();
+else delete process.env.APP_DATABASE_URL;
 // Nos testes, operação sem organização ou withTenant aninhado é erro (em
 // produção, durante a transição, só aviso).
 process.env.TENANT_STRICT ??= "true";
