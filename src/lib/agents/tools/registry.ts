@@ -16,6 +16,7 @@ import { isActionKey, ACTION_CATALOG, type ActionKey } from "../actions/catalog"
 import { runAgentAction } from "../actions/executor";
 import { liveState, readCampaigns } from "./platform-tools";
 import { isSampleMode } from "@/lib/ads";
+import { log } from "@/lib/log";
 
 /**
  * Ferramentas que o agente recebe numa execução. As regras são impostas AQUI, no código:
@@ -400,7 +401,7 @@ export async function buildToolset(ctx: ToolContext): Promise<Toolset | null> {
       try {
         outcome = await dispatch(name, input);
       } catch (err) {
-        console.error("[agentes] falha em ferramenta", name, err);
+        log.error("[agentes] falha em ferramenta", { tool: name, err });
         outcome = { ok: false, output: "Erro interno ao executar a ferramenta." };
       }
     }
@@ -423,7 +424,7 @@ export async function buildToolset(ctx: ToolContext): Promise<Toolset | null> {
         durationMs: Date.now() - started,
       });
     } catch (err) {
-      console.error("[agentes] falha ao registrar passo", err);
+      log.error("[agentes] falha ao registrar passo", { err });
     }
     return outcome;
   }

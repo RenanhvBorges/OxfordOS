@@ -13,6 +13,7 @@ import { notifyUsers } from "./notification-service";
 import { parseCategory } from "./ticket-meta";
 import { visibleClientIdsFor } from "./scope";
 import type { CurrentUser } from "./session";
+import { log } from "@/lib/log";
 
 /**
  * Chamados do portal: o cliente pede algo à Oxford e o PM responde em até
@@ -286,7 +287,7 @@ export async function processSlaRemindersIfDue() {
     await processSlaReminders();
   } catch (err) {
     lastSlaRun = 0;
-    console.error("Avisos de prazo falharam:", err);
+    log.error("Avisos de prazo falharam", { err });
   }
 }
 

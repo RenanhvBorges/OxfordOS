@@ -8,7 +8,7 @@ import {
   defaultPermissionsFor,
   type PermissionKey,
 } from "../lib/rbac";
-import { eq, and } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 
 /**
  * Seed idempotente: pode rodar quantas vezes for preciso.

@@ -2,6 +2,7 @@ import { db } from "@/db";
 import { tasks, taskActivity, type Recurrence } from "@/db/schema";
 import { and, eq, isNull, ne, max } from "drizzle-orm";
 import { nextDue } from "./tasks";
+import { log } from "@/lib/log";
 
 /**
  * Motor de recorrência (decisão D6).
@@ -111,6 +112,6 @@ export async function materializeRecurrencesIfDue() {
     await materializeRecurrences();
   } catch (err) {
     lastRunAt = 0; // tenta de novo na próxima navegação
-    console.error("Recorrência falhou:", err);
+    log.error("Recorrência falhou", { err });
   }
 }

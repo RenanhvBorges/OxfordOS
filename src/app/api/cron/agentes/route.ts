@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { timingSafeEqual } from "crypto";
 import { processDueSchedules } from "@/lib/agents/schedule-runner";
 import { processDueAgentTasks } from "@/lib/agents/task-runner";
+import { log } from "@/lib/log";
 
 export const dynamic = "force-dynamic";
 // Cada chamada roda até 3 agendamentos em paralelo; o provedor pode levar dezenas de segundos.
@@ -32,8 +33,8 @@ export async function GET(req: NextRequest) {
   try {
     // Independentes: uma falha em tarefas não impede os agendamentos (e vice-versa).
     const [schedules, agentTasks] = await Promise.allSettled([processDueSchedules(), processDueAgentTasks()]);
-    if (schedules.status === "rejected") console.error("[agentes] agendador falhou", schedules.reason);
-    if (agentTasks.status === "rejected") console.error("[agentes] tarefas de agente falharam", agentTasks.reason);
+    if (schedules.status === "rejected") log.error("[agentes] agendador falhou", { err: schedules.reason });
+    if (agentTasks.status === "rejected") log.error("[agentes] tarefas de agente falharam", { err: agentTasks.reason });
     if (schedules.status === "rejected" && agentTasks.status === "rejected") throw new Error("ambos falharam");
     return NextResponse.json({
       ok: true,
@@ -41,7 +42,7 @@ export async function GET(req: NextRequest) {
       tasks: agentTasks.status === "fulfilled" ? agentTasks.value.ran : 0,
     });
   } catch (err) {
-    console.error("[agentes] agendador falhou", err);
+    log.error("[agentes] agendador falhou", { err });
     return NextResponse.json({ error: "Falha ao processar agendamentos." }, { status: 500 });
   }
 }
