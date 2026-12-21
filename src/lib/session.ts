@@ -10,6 +10,7 @@ import {
   permissions,
 } from "@/db/schema";
 import { and, eq, inArray } from "drizzle-orm";
+import { resolveMembership } from "./org-members";
 
 export interface CurrentUser {
   id: string;
@@ -17,6 +18,8 @@ export interface CurrentUser {
   email: string;
   isAdmin: boolean;
   isActive: boolean;
+  /** Organização (agência) do usuário. Hoje sempre a Oxford. */
+  organizationId: string;
   roleKeys: string[];
   /** União das permissões de todos os cargos (seção 7 do PRD). */
   permissions: Set<string>;
@@ -48,6 +51,8 @@ export async function loadUserById(userId: string): Promise<CurrentUser | null> 
     .limit(1);
   if (!u) return null;
 
+  const organizationId = await resolveMembership(u);
+
   // Cargos do usuário
   const roleRows = await db
     .select({ id: roles.id, key: roles.key })
@@ -74,6 +79,7 @@ export async function loadUserById(userId: string): Promise<CurrentUser | null> 
     email: u.email,
     isAdmin: u.isAdmin,
     isActive: u.isActive,
+    organizationId,
     roleKeys: roleRows.map((r) => r.key),
     permissions: new Set(permKeys),
   };

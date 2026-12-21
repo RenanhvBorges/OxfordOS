@@ -1,0 +1,2 @@
+CREATE UNIQUE INDEX "platform_credentials_org_platform_idx" ON "platform_credentials" USING btree ("organization_id","platform");--> statement-breakpoint
+CREATE UNIQUE INDEX "roles_org_key_idx" ON "roles" USING btree ("organization_id","key");

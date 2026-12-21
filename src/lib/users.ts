@@ -2,6 +2,7 @@ import { db } from "@/db";
 import { users, accounts } from "@/db/schema";
 import { auth } from "./auth";
 import { eq } from "drizzle-orm";
+import { addMembership } from "./org-members";
 
 /**
  * Cria uma conta de colaborador com e-mail/senha diretamente (usuário +
@@ -29,16 +30,25 @@ export async function createCredentialUser(params: {
     return { ok: false, error: "Já existe um usuário com este e-mail." };
   }
 
-  const [user] = await db
-    .insert(users)
-    .values({
-      email,
-      name: params.name.trim(),
-      emailVerified: params.emailVerified ?? false,
-      isAdmin: params.isAdmin ?? false,
-      isActive: true,
-    })
-    .returning();
+  // Usuário e filiação nascem juntos (mesma transação).
+  const user = await db.transaction(async (tx) => {
+    const [created] = await tx
+      .insert(users)
+      .values({
+        email,
+        name: params.name.trim(),
+        emailVerified: params.emailVerified ?? false,
+        isAdmin: params.isAdmin ?? false,
+        isActive: true,
+      })
+      .returning();
+    await addMembership(tx, {
+      userId: created.id,
+      isAdmin: created.isAdmin,
+      isActive: created.isActive,
+    });
+    return created;
+  });
 
   // Hash de senha via contexto do Better Auth (mesmo algoritmo do login).
   const ctx = await auth.$context;

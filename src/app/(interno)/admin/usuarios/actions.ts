@@ -6,6 +6,7 @@ import { users, userRoles, invitations } from "@/db/schema";
 import { requireAdmin } from "@/lib/session";
 import { createInvitation, syncAdminFlag } from "@/lib/invitations";
 import { onlyActiveRoleIds } from "@/lib/queries";
+import { mirrorUserFlags } from "@/lib/org-members";
 import { and, eq, isNull, ne } from "drizzle-orm";
 
 export type ActionResult = { ok: boolean; error?: string; message?: string };
@@ -54,7 +55,10 @@ export async function setUserActiveAction(
   if (userId === admin.id && !isActive) {
     return { ok: false, error: "Você não pode desativar a si mesmo." };
   }
-  await db.update(users).set({ isActive }).where(eq(users.id, userId));
+  await db.transaction(async (tx) => {
+    await tx.update(users).set({ isActive }).where(eq(users.id, userId));
+    await mirrorUserFlags(userId, tx);
+  });
   revalidatePath("/admin/usuarios");
   return { ok: true };
 }

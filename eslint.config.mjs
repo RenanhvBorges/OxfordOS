@@ -1,10 +1,51 @@
 import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
+import { DB_LEGADO } from "./eslint.db-legado.mjs";
+
+const MSG =
+  "Use withTenant (@/lib/db/tenant). Acesso sem organização só por systemDb, em arquivo listado em DB_SISTEMA. Ver docs/escala/fase-2-multi-tenancy.md.";
+// Bloqueia QUALQUER import de "@/db" (nomeado, namespace ou `import()`); o
+// schema continua liberado por "@/db/schema".
+const DB_CRU = { name: "@/db", message: MSG };
+// Caminhos relativos ou com /index que apontam para o mesmo módulo.
+const DB_CRU_PATTERN = { regex: "(^|/)db(/index(\\.ts)?)?$", message: MSG };
+// `import("@/db")` dinâmico não é pego por no-restricted-imports.
+const DB_DINAMICO = {
+  selector: "ImportExpression[source.value=/(^|\\/)db(\\/index(\\.ts)?)?$/]",
+  message: MSG,
+};
+const DB_SISTEMA_PATH = {
+  name: "@/lib/db/system",
+  message: "systemDb só em arquivos de DB_SISTEMA (eslint.config.mjs): auth, tokens, filiação, crons.",
+};
+// Arquivos autorizados a usar systemDb (acesso sem organização).
+const DB_SISTEMA = ["src/lib/org-members.ts"];
 
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
+  // Multi-tenant (Fase 2): o app acessa o banco só por `withTenant`
+  // (lib/db/tenant.ts) ou, nos poucos casos de sistema, `systemDb`
+  // (lib/db/system.ts). Exceções: a própria camada de banco, scripts de
+  // src/db, os arquivos de sistema e a lista de legado em refatoração.
+  // Defesa em profundidade: quem isola de verdade é o RLS (sub-PR 2c).
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/lib/db/**", "src/db/**", ...DB_SISTEMA, ...DB_LEGADO],
+    rules: {
+      "no-restricted-imports": ["error", { paths: [DB_CRU, DB_SISTEMA_PATH], patterns: [DB_CRU_PATTERN] }],
+      "no-restricted-syntax": ["error", DB_DINAMICO],
+    },
+  },
+  // Arquivos de sistema: podem usar `systemDb`, mas não o `db` cru.
+  {
+    files: DB_SISTEMA,
+    rules: {
+      "no-restricted-imports": ["error", { paths: [DB_CRU], patterns: [DB_CRU_PATTERN] }],
+      "no-restricted-syntax": ["error", DB_DINAMICO],
+    },
+  },
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:

@@ -202,21 +202,28 @@ export const sectorEnum = [
   "financeiro",
 ] as const;
 
-export const roles = pgTable("roles", {
-  organizationId: organizationIdColumn(),
-  id: uuid("id").primaryKey().defaultRandom(),
-  // Chave estável usada em código/seed (ex: "pm", "gestor_trafego").
-  key: text("key").notNull().unique(),
-  name: text("name").notNull(),
-  description: text("description"),
-  sector: text("sector").notNull(),
-  // Cargos de sistema não podem ser removidos pelo Admin (só ter permissões ajustadas).
-  isSystem: boolean("is_system").notNull().default(true),
-  // Cargo desativado não concede acesso e some das telas de Admin (foco em
-  // Operações: cargos de outros setores ficam desativados por enquanto).
-  isActive: boolean("is_active").notNull().default(true),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+export const roles = pgTable(
+  "roles",
+  {
+    organizationId: organizationIdColumn(),
+    id: uuid("id").primaryKey().defaultRandom(),
+    // Chave estável usada em código/seed (ex: "pm", "gestor_trafego").
+    key: text("key").notNull().unique(),
+    name: text("name").notNull(),
+    description: text("description"),
+    sector: text("sector").notNull(),
+    // Cargos de sistema não podem ser removidos pelo Admin (só ter permissões ajustadas).
+    isSystem: boolean("is_system").notNull().default(true),
+    // Cargo desativado não concede acesso e some das telas de Admin (foco em
+    // Operações: cargos de outros setores ficam desativados por enquanto).
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  // Expandir (2b): chave única por organização. A unicidade global de `key`
+  // continua até o sub-PR 2e (contrair), para o código em produção durante o
+  // deploy seguir funcionando.
+  (t) => [uniqueIndex("roles_org_key_idx").on(t.organizationId, t.key)],
+);
 
 // Catálogo fechado de permissões, organizado por módulo (seção 7 do PRD).
 export const permissions = pgTable("permissions", {
@@ -968,17 +975,23 @@ export const clientIntegrations = pgTable(
  * da conta de administrador (MCC). A credencial própria de uma integração,
  * se houver, tem prioridade. Sempre CIFRADA.
  */
-export const platformCredentials = pgTable("platform_credentials", {
-  organizationId: organizationIdColumn(),
-  platform: text("platform").primaryKey(),
-  credentialCipher: text("credential_cipher").notNull(),
-  // Identificação legível da conta conectada (ex: nome do usuário/MCC).
-  accountLabel: text("account_label"),
-  updatedBy: uuid("updated_by").references(() => users.id, {
-    onDelete: "set null",
-  }),
-  updatedAt: timestamp("updated_at").notNull().defaultNow(),
-});
+export const platformCredentials = pgTable(
+  "platform_credentials",
+  {
+    organizationId: organizationIdColumn(),
+    platform: text("platform").primaryKey(),
+    credentialCipher: text("credential_cipher").notNull(),
+    // Identificação legível da conta conectada (ex: nome do usuário/MCC).
+    accountLabel: text("account_label"),
+    updatedBy: uuid("updated_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  // Expandir (2b): uma credencial por plataforma POR organização. A chave
+  // primária só em `platform` sai no sub-PR 2e (contrair).
+  (t) => [uniqueIndex("platform_credentials_org_platform_idx").on(t.organizationId, t.platform)],
+);
 
 /**
  * Snapshot de métricas coletadas (cache — requisito §9). O dashboard sempre

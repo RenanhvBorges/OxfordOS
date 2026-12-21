@@ -1,4 +1,5 @@
 import type { CurrentUser } from "@/lib/session";
+import { OXFORD_ORG_ID } from "@/db/schema";
 
 /** Usuário de teste: ativo, sem cargos nem permissões, salvo o que for passado. */
 export function makeUser(over: Partial<Omit<CurrentUser, "permissions">> & { permissions?: string[] } = {}): CurrentUser {
@@ -11,6 +12,7 @@ export function makeUser(over: Partial<Omit<CurrentUser, "permissions">> & { per
     isActive: true,
     roleKeys: [],
     ...rest,
+    organizationId: rest.organizationId ?? OXFORD_ORG_ID,
     permissions: new Set(permissions),
   };
 }
