@@ -11,6 +11,7 @@ export function makeUser(over: Partial<Omit<CurrentUser, "permissions">> & { per
     isActive: true,
     roleKeys: [],
     ...rest,
+    organizationId: rest.organizationId ?? "00000000-0000-0000-0000-000000000001",
     permissions: new Set(permissions),
   };
 }

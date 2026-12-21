@@ -1,0 +1,32 @@
+import { sql } from "drizzle-orm";
+import { db } from "@/db";
+
+/** Transação do Drizzle usada dentro de `withTenant`. */
+export type TenantTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Executa `fn` numa transação marcada com a organização (`app.org_id`).
+ *
+ * Por quê: o isolamento entre agências vai ser garantido pelo próprio banco
+ * (RLS, sub-PR 2c), que lê `app.org_id` em cada consulta. `set_config(..., true)`
+ * vale só até o fim da transação — exigência do pooler do Neon (PgBouncer em
+ * modo transação), onde um `SET` de sessão vazaria para outra requisição.
+ *
+ * Enquanto o RLS não estiver ligado (2b), a marcação não muda nada: o
+ * comportamento da Oxford é idêntico. Mantenha a transação curta: nunca
+ * chame API externa (Meta, Google, IA) dentro de `fn`.
+ */
+export async function withTenant<T>(
+  organizationId: string,
+  fn: (tx: TenantTx) => Promise<T>,
+): Promise<T> {
+  if (!UUID.test(organizationId)) {
+    throw new Error("withTenant: organização inválida.");
+  }
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select set_config('app.org_id', ${organizationId}, true)`);
+    return fn(tx);
+  });
+}

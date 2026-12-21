@@ -43,7 +43,7 @@ Next.js 16 (App Router) · React 19 · TypeScript strict · PostgreSQL + Drizzle
 8. `.env*` nunca é commitado (exceto `.env.example`). Não ler nem imprimir segredos.
 9. **Logs**: no servidor use `log` de `lib/log.ts` (nunca `console.*` com objetos de erro crus). Sem e-mail, token ou credencial em log; pessoa só por id.
 10. Migrações só rodam no deploy de **produção**; preview não migra (salvo `MIGRATE_ON_PREVIEW=true` com banco próprio do preview).
-11. **Multi-tenant**: toda tabela nova é da organização e usa `organizationId: organizationIdColumn()` em `schema.ts`, salvo se for global (lista `GLOBAL_TABLES`). Plano e ADRs em `docs/escala/`.
+11. **Multi-tenant**: toda tabela nova é da organização e usa `organizationId: organizationIdColumn()` em `schema.ts`, salvo se for global (lista `GLOBAL_TABLES`). Plano e ADRs em `docs/escala/`. Acesso ao banco: `withTenant(orgId, tx => …)` (`lib/db/tenant.ts`, org em `user.organizationId`) ou `systemDb` (`lib/db/system.ts`, só auth/tokens/filiação/crons); importar `db` cru é barrado pelo lint (lista de legado em `eslint.db-legado.mjs` só diminui).
 
 ## Como trabalhar comigo (dono do projeto)
 

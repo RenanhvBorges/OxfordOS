@@ -9,6 +9,7 @@ import {
 } from "@/db/schema";
 import { createCredentialUser } from "./users";
 import { ADMIN_ROLE_KEYS } from "./rbac";
+import { mirrorUserFlags } from "./org-members";
 import { eq, and, isNull, gt } from "drizzle-orm";
 
 const INVITE_TTL_DAYS = 7;
@@ -137,6 +138,9 @@ export async function syncAdminFlag(userId: string) {
     (ADMIN_ROLE_KEYS as readonly string[]).includes(ur.role.key),
   );
 
-  await db.update(users).set({ isAdmin }).where(eq(users.id, userId));
+  await db.transaction(async (tx) => {
+    await tx.update(users).set({ isAdmin }).where(eq(users.id, userId));
+    await mirrorUserFlags(userId, tx);
+  });
   return isAdmin;
 }

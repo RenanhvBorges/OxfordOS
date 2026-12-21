@@ -5,7 +5,8 @@
 | Sub-PR | Conteúdo | Muda comportamento? |
 |---|---|---|
 | **2a — expandir** (este) | `organizations`, `organization_members`, org Oxford com id fixo, `organization_id` (default Oxford) + FK em 42 tabelas | Não |
-| 2b — código | sessão com organização ativa, `withTenant`, `lib/db/system.ts`, refatorar os 56 arquivos, lint contra `db` cru, unicidades por org | Não para a Oxford |
+| 2b1 — fundação | `withTenant`, `systemDb`, organização no usuário logado, filiação em espelho, lint contra `db` cru (com lista de legado), índices únicos por org | Não |
+| 2b2… — refatoração por domínio | trocar `db` por `withTenant`/`systemDb` em lotes (tarefas, clientes, portal, chat, agentes, ads) e esvaziar a lista de legado | Não para a Oxford |
 | 2c — RLS | `ENABLE` + `FORCE` + políticas, papel `oxfordos_app`, testes de isolamento A×B | Não (app ainda conecta como dono) |
 | 2d — troca de conexão | dono ativa o papel app e troca `DATABASE_URL` | É o passo de risco; rollback = voltar a variável |
 | 2e — contrair | default de `organization_id` passa a exigir contexto (falha fechada) | Inserção sem organização passa a falhar |
@@ -25,9 +26,20 @@
 
 As três rodam **na mesma transação** (o migrador do Drizzle agrupa as pendentes): ou entram todas, ou nenhuma.
 
+## 2b1 — fundação no código
+
+- **`src/lib/db/tenant.ts` — `withTenant(orgId, tx => …)`**: abre transação e marca `app.org_id` com `set_config(..., true)` (só vale na transação; exigência do pooler do Neon). Sem RLS ainda, não muda nada. Regra: transação curta, nunca chamar API externa dentro.
+- **`src/lib/db/system.ts` — `systemDb`**: acesso sem organização, só para autenticação, resolução de token, filiação, catálogo global e laços de cron.
+- **`CurrentUser.organizationId`** (`lib/session.ts`): vem de `organization_members`. Hoje sempre Oxford. Escolha entre várias orgs fica para o cadastro de agências.
+- **Filiação em espelho** (`lib/org-members.ts`): `users.is_admin/is_active` seguem como fonte de verdade; criar usuário grava a filiação na mesma transação; mudar admin/ativo copia para a filiação; no login, filiação ausente é recriada e divergente é corrigida. Por isso não houve migração de ressincronização.
+- **Lint**: importar `db` de `@/db` fora de `src/lib/db/` e `src/db/` é erro, exceto nos 53 arquivos de `eslint.db-legado.mjs`. Cada lote da refatoração remove arquivos da lista; meta: vazia antes da 2c.
+- **`0027_unicos_por_org.sql`** (gerada): índices únicos `(organization_id, key)` em `roles` e `(organization_id, platform)` em `platform_credentials`. Os únicos globais antigos **continuam** até a 2e, para o código no ar durante o deploy não quebrar (`ON CONFLICT (platform)` precisa deles). Tabelas pequenas: lock curto.
+
 ## Testes
 
 `tests/integration/organizacoes.test.ts` monta o banco como era antes (migrações 0000–0023), com dados (inclusive nos logs imutáveis), aplica as novas e confere: Oxford criada, membros copiados, toda linha com a Oxford, coluna NOT NULL + FK em toda tabela tenant, inserção "à moda antiga" vai para a Oxford, logs continuam imutáveis, o SQL de dados da 0025 roda duas vezes sem mudar nada (teste confirmado: sem `ON CONFLICT` ele falha) e todo nome em `GLOBAL_TABLES` existe no schema.
+
+`tests/integration/tenant.test.ts` (2b1): `withTenant` marca a org só dentro da transação e não vaza para outras conexões do pool, desfaz tudo em erro, recusa id inválido; usuário novo nasce membro; filiação ausente/divergente é corrigida (desativado não fica ativo); espelho de flags; índices por org.
 
 Quem pega tabela tenant esquecida: este teste (tabela no schema sem a coluna no banco) + o passo do CI que compara schema × migrações (coluna na migração sem `organizationIdColumn()` no schema).
 
