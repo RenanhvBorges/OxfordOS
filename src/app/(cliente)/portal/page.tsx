@@ -8,7 +8,9 @@ export default async function PortalHomePage() {
   const client = await getCurrentClient();
   if (!client) redirect("/portal/login");
 
-  const pending = await listDeliverablesForClient(client.clientId, ["pendente"]);
+  const pending = await listDeliverablesForClient(client.organizationId, client.clientId, [
+    "pendente",
+  ]);
 
   return (
     <div className="space-y-6">

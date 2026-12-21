@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
-import { eq } from "drizzle-orm";
-import { db } from "@/db";
+import { and, eq } from "drizzle-orm";
 import { clients } from "@/db/schema";
+import { withTenant } from "@/lib/db/tenant";
 import { getCurrentClient } from "@/lib/client-auth";
 import { buildPerformanceBlocks } from "@/lib/metrics-service";
 import { resolveDashboardConfig } from "@/lib/ads/kpis";
@@ -23,11 +23,15 @@ export default async function PortalDesempenhoPage() {
 
   const [blocks, [row], allMetrics] = await Promise.all([
     buildPerformanceBlocks(client.clientId),
-    db
-      .select({ dashboardConfig: clients.dashboardConfig })
-      .from(clients)
-      .where(eq(clients.id, client.clientId))
-      .limit(1),
+    withTenant(client.organizationId, (tx) =>
+      tx
+        .select({ dashboardConfig: clients.dashboardConfig })
+        .from(clients)
+        .where(
+          and(eq(clients.id, client.clientId), eq(clients.organizationId, client.organizationId)),
+        )
+        .limit(1),
+    ),
     listCustomMetrics(),
   ]);
   const cfg = resolveDashboardConfig(row?.dashboardConfig);
