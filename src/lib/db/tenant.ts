@@ -37,11 +37,19 @@ export function tenantStrict(): boolean {
 export async function withTenant<T>(
   organizationId: string,
   fn: (tx: TenantTx) => Promise<T>,
+  opts: {
+    /**
+     * Transação independente DE PROPÓSITO, aberta dentro de outra (outra conexão,
+     * commit próprio). Único uso: o log de intenção dos agentes, que precisa ficar
+     * gravado mesmo se a transação de fora cair (actions/executor.ts).
+     */
+    independent?: boolean;
+  } = {},
 ): Promise<T> {
   if (!UUID.test(organizationId)) {
     throw new Error("withTenant: organização inválida.");
   }
-  if (insideTenantTx.getStore()) {
+  if (insideTenantTx.getStore() && !opts.independent) {
     if (tenantStrict()) throw new Error("withTenant aninhado: use o tx recebido.");
     log.warn("withTenant aninhado (usa outra conexão do pool)");
   }

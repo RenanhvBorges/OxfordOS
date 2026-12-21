@@ -1,5 +1,5 @@
 import "server-only";
-import { db } from "@/db";
+import { tenantDb } from "@/lib/tenant-context";
 import { aiProviders, AI_PROVIDER, type AiProviderKind } from "@/db/schema";
 import { and, desc, eq } from "drizzle-orm";
 import { decrypt, encrypt, maskCredential } from "@/lib/crypto";
@@ -10,6 +10,10 @@ import { FALLBACK_MODELS } from "./meta";
  * Chaves de API dos provedores de IA. Cada usuário só vê e usa as próprias.
  * A chave é validada (listagem de modelos) antes de salvar e nunca volta ao
  * navegador: só a máscara com os 4 últimos caracteres.
+ *
+ * Multi-tenant: a organização vem do contexto (usuário logado ou `runAsOrg`
+ * dos agendadores) e entra em todo filtro e insert. A validação da chave na
+ * API do provedor fica fora de transação.
  */
 
 export interface ProviderDTO {
@@ -37,11 +41,13 @@ function toDTO(row: typeof aiProviders.$inferSelect): ProviderDTO {
 }
 
 export async function listProviders(ownerId: string): Promise<ProviderDTO[]> {
-  const rows = await db
-    .select()
-    .from(aiProviders)
-    .where(eq(aiProviders.ownerId, ownerId))
-    .orderBy(desc(aiProviders.createdAt));
+  const rows = await tenantDb((tx, orgId) =>
+    tx
+      .select()
+      .from(aiProviders)
+      .where(and(eq(aiProviders.ownerId, ownerId), eq(aiProviders.organizationId, orgId)))
+      .orderBy(desc(aiProviders.createdAt)),
+  );
   return rows.map(toDTO);
 }
 
@@ -67,20 +73,25 @@ export async function createProvider(
     };
   }
 
-  await db.insert(aiProviders).values({
-    ownerId,
-    provider: kind,
-    label,
-    apiKeyCipher: encrypt(apiKey),
-  });
+  await tenantDb((tx, orgId) =>
+    tx.insert(aiProviders).values({
+      organizationId: orgId,
+      ownerId,
+      provider: kind,
+      label,
+      apiKeyCipher: encrypt(apiKey),
+    }),
+  );
   return { ok: true, message: "Chave validada e salva." };
 }
 
 export async function deleteProvider(ownerId: string, id: string): Promise<Result> {
-  const res = await db
-    .delete(aiProviders)
-    .where(and(eq(aiProviders.id, id), eq(aiProviders.ownerId, ownerId)))
-    .returning({ id: aiProviders.id });
+  const res = await tenantDb((tx, orgId) =>
+    tx
+      .delete(aiProviders)
+      .where(and(eq(aiProviders.id, id), eq(aiProviders.ownerId, ownerId), eq(aiProviders.organizationId, orgId)))
+      .returning({ id: aiProviders.id }),
+  );
   if (res.length === 0) return { ok: false, error: "Chave não encontrada." };
   return { ok: true, message: "Chave removida. Agentes que a usavam ficaram sem provedor." };
 }
@@ -90,11 +101,13 @@ export async function resolveProviderKey(
   ownerId: string,
   id: string,
 ): Promise<{ provider: AiProviderKind; apiKey: string } | null> {
-  const [row] = await db
-    .select()
-    .from(aiProviders)
-    .where(and(eq(aiProviders.id, id), eq(aiProviders.ownerId, ownerId)))
-    .limit(1);
+  const [row] = await tenantDb((tx, orgId) =>
+    tx
+      .select()
+      .from(aiProviders)
+      .where(and(eq(aiProviders.id, id), eq(aiProviders.ownerId, ownerId), eq(aiProviders.organizationId, orgId)))
+      .limit(1),
+  );
   if (!row) return null;
   try {
     return { provider: row.provider as AiProviderKind, apiKey: decrypt(row.apiKeyCipher) };

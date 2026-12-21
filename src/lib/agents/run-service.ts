@@ -1,5 +1,6 @@
 import "server-only";
-import { db } from "@/db";
+import { withTenant, type TenantTx } from "@/lib/db/tenant";
+import { tenantDb } from "@/lib/tenant-context";
 import { agentRuns, agentRunSteps, agentSchedules, aiAgents, users, type AgentRunStatus } from "@/db/schema";
 import { and, asc, desc, eq, gte, inArray, isNotNull, lt, not, sql } from "drizzle-orm";
 import { getProvider, ProviderError, type ChatTurn } from "./providers";
@@ -17,13 +18,16 @@ const TOOL_DEADLINE_MS = 100_000;
  * ou erro — e um erro do provedor nunca derruba a página: volta como mensagem
  * legível. As conversas (teste, chat privado, chat da equipe) ficam em
  * conversation-service.ts e team-chat-service.ts.
+ *
+ * Multi-tenant: a execução é da organização do agente (`agent.organizationId`),
+ * explícita em toda gravação. A chamada ao provedor de IA fica fora de transação.
  */
 
 /** Execução "executando" há mais tempo que isso foi interrompida (ex: timeout). */
 const STALE_MS = 10 * 60 * 1000;
 
 export type AgentRow = typeof aiAgents.$inferSelect;
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type Tx = TenantTx;
 
 export function buildSystem(agent: AgentRow, context: string): string {
   const parts = [agent.instructions.trim()];
@@ -68,8 +72,9 @@ export async function startRun(args: {
   const limits = parseLimits(args.agent.limits);
   const ownerId = args.agent.ownerId;
   const thirdParty = Boolean(args.team && args.team.callerId !== ownerId);
+  const orgId = args.agent.organizationId;
 
-  return db.transaction(async (tx) => {
+  return withTenant(orgId, async (tx) => {
     // Sempre nesta ordem (agente, depois pessoa): evita impasse entre transações.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${args.agent.id}))`);
     if (args.team) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"u:" + args.team.callerId}))`);
@@ -78,7 +83,13 @@ export async function startRun(args: {
     await tx
       .update(agentRuns)
       .set({ status: "erro", error: "Execução interrompida (tempo esgotado).", finishedAt: new Date() })
-      .where(and(eq(agentRuns.status, "executando"), lt(agentRuns.startedAt, new Date(Date.now() - STALE_RUN_MS))));
+      .where(
+        and(
+          eq(agentRuns.organizationId, orgId),
+          eq(agentRuns.status, "executando"),
+          lt(agentRuns.startedAt, new Date(Date.now() - STALE_RUN_MS)),
+        ),
+      );
 
     const day = new Date(Date.now() - 24 * 60 * 60 * 1000);
     // Chamada de colega no chat da equipe = origem chat, com cliente, feita por quem não é o dono.
@@ -95,6 +106,7 @@ export async function startRun(args: {
         .from(agentRuns)
         .where(
           and(
+            eq(agentRuns.organizationId, orgId),
             eq(agentRuns.triggeredBy, args.team.callerId),
             eq(agentRuns.origin, "chat"),
             isNotNull(agentRuns.clientId),
@@ -110,7 +122,9 @@ export async function startRun(args: {
       const [{ n }] = await tx
         .select({ n: sql<number>`count(*)::int` })
         .from(agentRuns)
-        .where(and(eq(agentRuns.agentId, args.agent.id), gte(agentRuns.startedAt, day), isTeamCall));
+        .where(
+          and(eq(agentRuns.organizationId, orgId), eq(agentRuns.agentId, args.agent.id), gte(agentRuns.startedAt, day), isTeamCall),
+        );
       if (n >= limits.maxTeamRunsPerDay) {
         return { limit: `Este agente atingiu o limite de ${limits.maxTeamRunsPerDay} chamadas da equipe por dia.` };
       }
@@ -118,7 +132,14 @@ export async function startRun(args: {
       const [{ n }] = await tx
         .select({ n: sql<number>`count(*)::int` })
         .from(agentRuns)
-        .where(and(eq(agentRuns.agentId, args.agent.id), gte(agentRuns.startedAt, day), not(isTeamCall!)));
+        .where(
+          and(
+            eq(agentRuns.organizationId, orgId),
+            eq(agentRuns.agentId, args.agent.id),
+            gte(agentRuns.startedAt, day),
+            not(isTeamCall!),
+          ),
+        );
       if (n >= limits.maxRunsPerDay) return { limit: limitMessage(args.agent) };
     }
 
@@ -126,6 +147,7 @@ export async function startRun(args: {
     const [row] = await tx
       .insert(agentRuns)
       .values({
+        organizationId: orgId,
         agentId: args.agent.id,
         triggeredBy: args.triggeredBy,
         scheduleId: args.scheduleId ?? null,
@@ -181,26 +203,30 @@ export async function executeRun(args: {
       });
     }
     const text = (result.text || "(resposta vazia)") + note;
-    await db
-      .update(agentRuns)
-      .set({
-        status: "concluida",
-        output: text,
-        tokensIn: result.tokensIn,
-        tokensOut: result.tokensOut,
-        finishedAt: new Date(),
-      })
-      .where(eq(agentRuns.id, args.runId));
+    await closeRun(args.agent.organizationId, args.runId, {
+      status: "concluida",
+      output: text,
+      tokensIn: result.tokensIn,
+      tokensOut: result.tokensOut,
+      finishedAt: new Date(),
+    });
     return { ok: true, text };
   } catch (err) {
     const error = err instanceof ProviderError ? err.message : "Erro inesperado ao executar o agente.";
     if (!(err instanceof ProviderError)) log.error("[agentes] falha na execução", { runId: args.runId, err });
-    await db
-      .update(agentRuns)
-      .set({ status: "erro", error, finishedAt: new Date() })
-      .where(eq(agentRuns.id, args.runId));
+    await closeRun(args.agent.organizationId, args.runId, { status: "erro", error, finishedAt: new Date() });
     return { ok: false, error };
   }
+}
+
+/** Fecha a execução na organização do agente (transação curta, depois do provedor). */
+function closeRun(orgId: string, runId: string, values: Partial<typeof agentRuns.$inferInsert>) {
+  return withTenant(orgId, (tx) =>
+    tx
+      .update(agentRuns)
+      .set(values)
+      .where(and(eq(agentRuns.id, runId), eq(agentRuns.organizationId, orgId))),
+  );
 }
 
 export interface RunDTO {
@@ -225,22 +251,37 @@ export interface RunDTO {
 }
 
 export async function listRuns(ownerId: string, agentId: string, limit = 50): Promise<RunDTO[]> {
-  const rows = await db
-    .select({ r: agentRuns, scheduleName: agentSchedules.name, triggeredByName: users.name })
-    .from(agentRuns)
-    .innerJoin(aiAgents, eq(aiAgents.id, agentRuns.agentId))
-    .leftJoin(agentSchedules, eq(agentSchedules.id, agentRuns.scheduleId))
-    .leftJoin(users, eq(users.id, agentRuns.triggeredBy))
-    .where(and(eq(agentRuns.agentId, agentId), eq(aiAgents.ownerId, ownerId)))
-    .orderBy(desc(agentRuns.startedAt))
-    .limit(limit);
-  const stepRows = rows.length
-    ? await db
-        .select()
-        .from(agentRunSteps)
-        .where(inArray(agentRunSteps.runId, rows.map((x) => x.r.id)))
-        .orderBy(asc(agentRunSteps.idx))
-    : [];
+  const { rows, stepRows } = await tenantDb(async (tx, orgId) => {
+    const rows = await tx
+      .select({ r: agentRuns, scheduleName: agentSchedules.name, triggeredByName: users.name })
+      .from(agentRuns)
+      .innerJoin(aiAgents, eq(aiAgents.id, agentRuns.agentId))
+      .leftJoin(agentSchedules, eq(agentSchedules.id, agentRuns.scheduleId))
+      .leftJoin(users, eq(users.id, agentRuns.triggeredBy))
+      .where(
+        and(
+          eq(agentRuns.organizationId, orgId),
+          eq(agentRuns.agentId, agentId),
+          eq(aiAgents.ownerId, ownerId),
+          eq(aiAgents.organizationId, orgId),
+        ),
+      )
+      .orderBy(desc(agentRuns.startedAt))
+      .limit(limit);
+    const stepRows = rows.length
+      ? await tx
+          .select()
+          .from(agentRunSteps)
+          .where(
+            and(
+              eq(agentRunSteps.organizationId, orgId),
+              inArray(agentRunSteps.runId, rows.map((x) => x.r.id)),
+            ),
+          )
+          .orderBy(asc(agentRunSteps.idx))
+      : [];
+    return { rows, stepRows };
+  });
   const now = Date.now();
   return rows.map(({ r, scheduleName, triggeredByName }) => {
     const stale = r.status === "executando" && now - r.startedAt.getTime() > STALE_MS;

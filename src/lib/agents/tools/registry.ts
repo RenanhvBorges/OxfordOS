@@ -1,5 +1,5 @@
 import "server-only";
-import { db } from "@/db";
+import { withTenant } from "@/lib/db/tenant";
 import { agentClients, agentRunSteps, clients } from "@/db/schema";
 import { and, eq } from "drizzle-orm";
 import { loadUserById } from "@/lib/session";
@@ -11,7 +11,7 @@ import { getDocument, listDocuments, writeDirectivesDraft, writeDocument, type D
 import { getMemory, saveMemory } from "../memory-service";
 import { isUuid } from "../meta";
 import { TOOL_CATALOG } from "./catalog";
-import { actionsEnabled } from "../access";
+import { actionsEnabled } from "../flags";
 import { isActionKey, ACTION_CATALOG, type ActionKey } from "../actions/catalog";
 import { runAgentAction } from "../actions/executor";
 import { liveState, readCampaigns } from "./platform-tools";
@@ -59,15 +59,25 @@ interface LinkedClient {
 }
 
 async function linkedClients(agent: AgentRow): Promise<LinkedClient[]> {
-  const rows = await db
-    .select({ id: clients.id, name: clients.name })
-    .from(agentClients)
-    .innerJoin(clients, eq(clients.id, agentClients.clientId))
-    .where(and(eq(agentClients.agentId, agent.id), eq(clients.isActive, true)));
+  const orgId = agent.organizationId;
+  const rows = await withTenant(orgId, (tx) =>
+    tx
+      .select({ id: clients.id, name: clients.name })
+      .from(agentClients)
+      .innerJoin(clients, eq(clients.id, agentClients.clientId))
+      .where(
+        and(
+          eq(agentClients.organizationId, orgId),
+          eq(clients.organizationId, orgId),
+          eq(agentClients.agentId, agent.id),
+          eq(clients.isActive, true),
+        ),
+      ),
+  );
   if (rows.length === 0) return [];
   // O agente atua com o alcance do dono: se ele perdeu o acesso ao cliente, o agente também perde.
   const owner = await loadUserById(agent.ownerId);
-  if (!owner) return [];
+  if (!owner || owner.organizationId !== orgId) return [];
   const visible = await visibleClientIdsFor(owner);
   return visible === "all" ? rows : rows.filter((c) => visible.includes(c.id));
 }
@@ -308,8 +318,8 @@ export async function buildToolset(ctx: ToolContext): Promise<Toolset | null> {
     if (!c.ok) return fail(c.error);
     const clientId = c.client.id;
 
-    if (name === "ler_campanhas") return readCampaigns(clientId, a);
-    if (name === "plataforma_estado") return liveState(clientId, a, liveCounter);
+    if (name === "ler_campanhas") return readCampaigns(ctx.agent.organizationId, clientId, a);
+    if (name === "plataforma_estado") return liveState(ctx.agent.organizationId, clientId, a, liveCounter);
     if (name === "pausar_objeto" || name === "ativar_objeto" || name === "alterar_orcamento_diario") {
       const action: ActionKey = name === "pausar_objeto" ? "pausar" : name === "ativar_objeto" ? "ativar" : "orcamento";
       return runAgentAction(
@@ -414,7 +424,9 @@ export async function buildToolset(ctx: ToolContext): Promise<Toolset | null> {
       } catch {
         inputText = "";
       }
-      await db.insert(agentRunSteps).values({
+      const orgId = ctx.agent.organizationId;
+      await withTenant(orgId, (tx) => tx.insert(agentRunSteps).values({
+        organizationId: orgId,
         runId: ctx.runId,
         idx: idx++,
         tool: name.slice(0, 60),
@@ -422,7 +434,7 @@ export async function buildToolset(ctx: ToolContext): Promise<Toolset | null> {
         output: cut(outcome.output, MAX_LOG_CHARS),
         ok: outcome.ok,
         durationMs: Date.now() - started,
-      });
+      }));
     } catch (err) {
       log.error("[agentes] falha ao registrar passo", { err });
     }

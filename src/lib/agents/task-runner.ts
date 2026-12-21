@@ -1,5 +1,6 @@
 import "server-only";
-import { db } from "@/db";
+import { withTenant } from "@/lib/db/tenant";
+import { listOperatingOrgIds } from "@/lib/org-members";
 import { agentClients, agentRuns, aiAgents, clients, tasks } from "@/db/schema";
 import { and, asc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { notifyUsers } from "@/lib/notification-service";
@@ -7,7 +8,7 @@ import { canAccessClient } from "@/lib/scope";
 import { changeTaskStatus, logTaskActivity } from "@/lib/task-service";
 import { can, loadUserById } from "@/lib/session";
 import { runAsOrg } from "@/lib/tenant-context";
-import { agentsEnabled } from "./access";
+import { agentsEnabled } from "./flags";
 import { resolveProviderKey } from "./provider-service";
 import { buildSystem, executeRun, startRun } from "./run-service";
 import { stripMarkdown } from "./schedule-format";
@@ -19,6 +20,10 @@ import { log } from "@/lib/log";
  * (PRD §12.4): qualquer falha vira registro na atividade da tarefa e no log do agente,
  * nunca derruba o endpoint do cron nem outras execuções. Independe dos agendamentos
  * do agente: o gatilho é a data de início da tarefa.
+ *
+ * Multi-tenant: quem chama informa a organização (usuário logado ou laço do cron por
+ * organização); consultas com withTenant(orgId) e filtro explícito, e a execução dentro
+ * de runAsOrg(orgId) para as ferramentas e os serviços de tarefa acharem a organização.
  */
 
 /** Quantas tarefas uma chamada do cron processa (cabe no tempo da função). */
@@ -58,26 +63,33 @@ const TASK_CONTEXT =
  * A reivindicação (UPDATE condicional em agent_started_at) garante que duas chamadas
  * simultâneas não executem a mesma tarefa duas vezes.
  */
-export async function runAgentTask(taskId: string, opts: { manualBy: string | null }): Promise<Outcome> {
+export async function runAgentTask(
+  orgId: string,
+  taskId: string,
+  opts: { manualBy: string | null },
+): Promise<Outcome> {
   if (!agentsEnabled()) return { ok: false, error: "Os agentes de IA estão desligados." };
-  const row = await loadAgentTask(taskId);
+  const row = await loadAgentTask(orgId, taskId);
   if (!row) return { ok: false, error: "Tarefa não encontrada ou sem agente responsável." };
   // Roda no contexto da organização da tarefa (o cron não tem usuário logado).
-  return runAsOrg(row.task.organizationId, () => runLoadedAgentTask(row, taskId, opts));
+  return runAsOrg(orgId, () => runLoadedAgentTask(orgId, row, taskId, opts));
 }
 
-async function loadAgentTask(taskId: string) {
-  const [row] = await db
-    .select({ task: tasks, agent: aiAgents, clientName: clients.name, clientActive: clients.isActive })
-    .from(tasks)
-    .innerJoin(aiAgents, eq(aiAgents.id, tasks.assigneeAgentId))
-    .leftJoin(clients, eq(clients.id, tasks.clientId))
-    .where(eq(tasks.id, taskId))
-    .limit(1);
+async function loadAgentTask(orgId: string, taskId: string) {
+  const [row] = await withTenant(orgId, (tx) =>
+    tx
+      .select({ task: tasks, agent: aiAgents, clientName: clients.name, clientActive: clients.isActive })
+      .from(tasks)
+      .innerJoin(aiAgents, and(eq(aiAgents.id, tasks.assigneeAgentId), eq(aiAgents.organizationId, orgId)))
+      .leftJoin(clients, and(eq(clients.id, tasks.clientId), eq(clients.organizationId, orgId)))
+      .where(and(eq(tasks.organizationId, orgId), eq(tasks.id, taskId)))
+      .limit(1),
+  );
   return row ?? null;
 }
 
 async function runLoadedAgentTask(
+  orgId: string,
   row: NonNullable<Awaited<ReturnType<typeof loadAgentTask>>>,
   taskId: string,
   opts: { manualBy: string | null },
@@ -89,22 +101,25 @@ async function runLoadedAgentTask(
   }
 
   // Reivindica: cron só pega tarefas nunca executadas; manual respeita um intervalo mínimo.
-  const claim = await db
-    .update(tasks)
-    // now() do banco nos dois lados da comparação (sem depender do relógio/fuso do servidor).
-    .set({ agentStartedAt: sql`now()` })
-    .where(
-      and(
-        eq(tasks.id, taskId),
-        eq(tasks.assigneeAgentId, agent.id),
-        // O status é conferido na própria reivindicação (pode ter mudado desde a leitura).
-        inArray(tasks.status, ["a_fazer", "em_execucao"]),
-        opts.manualBy
-          ? or(isNull(tasks.agentStartedAt), sql`${tasks.agentStartedAt} < now() - interval '${sql.raw(String(MANUAL_COOLDOWN_MS / 1000))} seconds'`)
-          : isNull(tasks.agentStartedAt),
-      ),
-    )
-    .returning({ id: tasks.id });
+  const claim = await withTenant(orgId, (tx) =>
+    tx
+      .update(tasks)
+      // now() do banco nos dois lados da comparação (sem depender do relógio/fuso do servidor).
+      .set({ agentStartedAt: sql`now()` })
+      .where(
+        and(
+          eq(tasks.organizationId, orgId),
+          eq(tasks.id, taskId),
+          eq(tasks.assigneeAgentId, agent.id),
+          // O status é conferido na própria reivindicação (pode ter mudado desde a leitura).
+          inArray(tasks.status, ["a_fazer", "em_execucao"]),
+          opts.manualBy
+            ? or(isNull(tasks.agentStartedAt), sql`${tasks.agentStartedAt} < now() - interval '${sql.raw(String(MANUAL_COOLDOWN_MS / 1000))} seconds'`)
+            : isNull(tasks.agentStartedAt),
+        ),
+      )
+      .returning({ id: tasks.id }),
+  );
   if (!claim.length) {
     return { ok: false, error: opts.manualBy ? "A tarefa acabou de executar. Aguarde alguns minutos." : "Já reivindicada." };
   }
@@ -117,16 +132,19 @@ async function runLoadedAgentTask(
     );
   const fail = async (error: string, runId?: string): Promise<Outcome> => {
     if (!runId) {
-      await db.insert(agentRuns).values({
-        agentId: agent.id,
-        triggeredBy: opts.manualBy,
-        origin: "tarefa",
-        status: "erro",
-        model: agent.model,
-        input: task.title,
-        error,
-        finishedAt: new Date(),
-      });
+      await withTenant(orgId, (tx) =>
+        tx.insert(agentRuns).values({
+          organizationId: orgId,
+          agentId: agent.id,
+          triggeredBy: opts.manualBy,
+          origin: "tarefa",
+          status: "erro",
+          model: agent.model,
+          input: task.title,
+          error,
+          finishedAt: new Date(),
+        }),
+      );
     }
     await logTaskActivity(task.id, null, "agente_falhou", error);
     await notify("falhou", error);
@@ -136,17 +154,26 @@ async function runLoadedAgentTask(
   try {
     // Pré-condições: dono ativo, agente ativo e com chave, cliente vinculado e acessível ao dono.
     const owner = await loadUserById(agent.ownerId);
-    if (!owner || !owner.isActive || !can(owner, "agentes.gerenciar")) {
+    if (!owner || !owner.isActive || owner.organizationId !== orgId || !can(owner, "agentes.gerenciar")) {
       return fail("O dono do agente está inativo ou sem permissão para usar agentes.");
     }
     if (!agent.isActive) return fail("O agente está pausado.");
     if (!agent.providerId) return fail("O agente não tem chave de IA.");
     if (!task.clientId || !row.clientActive) return fail("A tarefa precisa de um cliente ativo para o agente atuar.");
-    const [link] = await db
-      .select({ c: agentClients.clientId })
-      .from(agentClients)
-      .where(and(eq(agentClients.agentId, agent.id), eq(agentClients.clientId, task.clientId)))
-      .limit(1);
+    const clientId = task.clientId;
+    const [link] = await withTenant(orgId, (tx) =>
+      tx
+        .select({ c: agentClients.clientId })
+        .from(agentClients)
+        .where(
+          and(
+            eq(agentClients.organizationId, orgId),
+            eq(agentClients.agentId, agent.id),
+            eq(agentClients.clientId, clientId),
+          ),
+        )
+        .limit(1),
+    );
     if (!link || !(await canAccessClient(owner, task.clientId))) {
       return fail("O agente não está vinculado a este cliente (ou o dono perdeu o acesso a ele).");
     }
@@ -211,22 +238,38 @@ async function runLoadedAgentTask(
 /**
  * Chamado pelo cron: tarefas abertas ("a fazer") de agente, nunca executadas, cuja data de
  * início já chegou (ou que não têm data de início). Cada uma é reivindicada dentro de runAgentTask.
+ * Percorre as organizações em operação até somar BATCH tarefas (mesma regra dos agendamentos).
  */
 export async function processDueAgentTasks(): Promise<{ skipped?: boolean; ran: number }> {
   if (!agentsEnabled()) return { skipped: true, ran: 0 };
-  const due = await db
-    .select({ id: tasks.id })
-    .from(tasks)
-    .innerJoin(aiAgents, and(eq(aiAgents.id, tasks.assigneeAgentId), eq(aiAgents.isActive, true)))
-    .where(
-      and(
-        eq(tasks.status, "a_fazer"),
-        isNull(tasks.agentStartedAt),
-        or(isNull(tasks.startDate), lte(tasks.startDate, new Date())),
-      ),
-    )
-    .orderBy(asc(sql`coalesce(${tasks.startDate}, ${tasks.createdAt})`))
-    .limit(BATCH);
-  const results = await Promise.allSettled(due.map((d) => runAgentTask(d.id, { manualBy: null })));
+  const due: { orgId: string; id: string }[] = [];
+  for (const orgId of await listOperatingOrgIds()) {
+    if (due.length >= BATCH) break;
+    try {
+      const rows = await withTenant(orgId, (tx) =>
+        tx
+          .select({ id: tasks.id })
+          .from(tasks)
+          .innerJoin(
+            aiAgents,
+            and(eq(aiAgents.id, tasks.assigneeAgentId), eq(aiAgents.organizationId, orgId), eq(aiAgents.isActive, true)),
+          )
+          .where(
+            and(
+              eq(tasks.organizationId, orgId),
+              eq(tasks.status, "a_fazer"),
+              isNull(tasks.agentStartedAt),
+              or(isNull(tasks.startDate), lte(tasks.startDate, new Date())),
+            ),
+          )
+          .orderBy(asc(sql`coalesce(${tasks.startDate}, ${tasks.createdAt})`))
+          .limit(BATCH - due.length),
+      );
+      due.push(...rows.map((r) => ({ orgId, id: r.id })));
+    } catch (err) {
+      log.error("[agentes] tarefas de agente falharam numa organização", { orgId, err });
+    }
+  }
+  const results = await Promise.allSettled(due.map((d) => runAgentTask(d.orgId, d.id, { manualBy: null })));
   return { ran: results.filter((r) => r.status === "fulfilled" && r.value.ok).length };
 }

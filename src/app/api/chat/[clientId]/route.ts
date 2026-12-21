@@ -27,6 +27,6 @@ export async function GET(
     await markChatRead(user, clientId);
   }
   // Agentes respondendo agora neste chat (indicador "digitando…").
-  const typing = await listTypingAgents(clientId);
+  const typing = await listTypingAgents(user, clientId);
   return NextResponse.json({ messages, typing }, { headers: { "Cache-Control": "no-store" } });
 }

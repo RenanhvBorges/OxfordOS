@@ -346,9 +346,15 @@ export async function rerunAgentTaskAction(taskId: string): Promise<TaskActionRe
   const user = await getCurrentUser();
   if (!user || !user.isActive) return { ok: false, error: "Não autenticado." };
   if (!can(user, "agentes.gerenciar")) return { ok: false, error: "Sem permissão para usar agentes." };
-  const [task] = await tenantDb((tx) => tx.select().from(tasks).where(eq(tasks.id, taskId)).limit(1));
+  const [task] = await tenantDb((tx, orgId) =>
+    tx
+      .select()
+      .from(tasks)
+      .where(and(eq(tasks.organizationId, orgId), eq(tasks.id, taskId)))
+      .limit(1),
+  );
   if (!task || !(await canViewTask(user, task))) return { ok: false, error: "Tarefa não encontrada." };
-  const res = await runAgentTask(taskId, { manualBy: user.id });
+  const res = await runAgentTask(user.organizationId, taskId, { manualBy: user.id });
   revalidatePath("/tarefas/" + taskId);
   revalidatePath("/");
   return res.ok ? { ok: true, message: "Agente executou a tarefa." } : res;

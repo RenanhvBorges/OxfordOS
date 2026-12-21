@@ -1,6 +1,6 @@
 import "server-only";
-import { db } from "@/db";
-import { clientDocuments, clientDocumentVersions } from "@/db/schema";
+import { tenantDb } from "@/lib/tenant-context";
+import { clientDocuments, clientDocumentVersions, clients } from "@/db/schema";
 import { and, asc, count, desc, eq, lt, sql } from "drizzle-orm";
 import {
   DIRECTIVES_DRAFT_PATH,
@@ -16,6 +16,10 @@ import {
  * Este serviço NÃO checa permissão: quem chama (tela ou ferramenta de agente) deve
  * validar antes que o ator pode acessar o cliente. Aqui ficam só as regras do dado:
  * tamanho, limites, versões e trava de edição simultânea.
+ *
+ * Multi-tenant: roda na organização corrente (tenantDb: usuário logado ou runAsOrg do
+ * agente) e filtra organization_id; cliente de outra organização some (lista vazia,
+ * leitura nula, gravação recusada).
  */
 
 export interface DocActor {
@@ -38,27 +42,31 @@ export interface DocFull extends DocSummary {
 }
 
 export async function listDocuments(clientId: string): Promise<DocSummary[]> {
-  const rows = await db
-    .select({
-      id: clientDocuments.id,
-      path: clientDocuments.path,
-      size: sql<number>`length(${clientDocuments.content})::int`,
-      version: clientDocuments.version,
-      updatedAt: clientDocuments.updatedAt,
-      updatedByName: clientDocuments.updatedByName,
-    })
-    .from(clientDocuments)
-    .where(eq(clientDocuments.clientId, clientId))
-    .orderBy(asc(clientDocuments.path));
+  const rows = await tenantDb((tx, orgId) =>
+    tx
+      .select({
+        id: clientDocuments.id,
+        path: clientDocuments.path,
+        size: sql<number>`length(${clientDocuments.content})::int`,
+        version: clientDocuments.version,
+        updatedAt: clientDocuments.updatedAt,
+        updatedByName: clientDocuments.updatedByName,
+      })
+      .from(clientDocuments)
+      .where(and(eq(clientDocuments.organizationId, orgId), eq(clientDocuments.clientId, clientId)))
+      .orderBy(asc(clientDocuments.path)),
+  );
   return rows.map((r) => ({ ...r, updatedAt: r.updatedAt.toISOString() }));
 }
 
 export async function getDocument(clientId: string, path: string): Promise<DocFull | null> {
-  const [r] = await db
-    .select()
-    .from(clientDocuments)
-    .where(and(eq(clientDocuments.clientId, clientId), eq(clientDocuments.path, path)))
-    .limit(1);
+  const [r] = await tenantDb((tx, orgId) =>
+    tx
+      .select()
+      .from(clientDocuments)
+      .where(and(eq(clientDocuments.organizationId, orgId), eq(clientDocuments.clientId, clientId), eq(clientDocuments.path, path)))
+      .limit(1),
+  );
   if (!r) return null;
   return {
     id: r.id,
@@ -95,12 +103,14 @@ export async function writeDocument(args: {
   }
   const mode = args.mode ?? "substituir";
 
-  return db.transaction(async (tx): Promise<WriteResult> => {
+  return tenantDb(async (tx, orgId): Promise<WriteResult> => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"doc:" + args.clientId + ":" + path}))`);
     const [cur] = await tx
       .select()
       .from(clientDocuments)
-      .where(and(eq(clientDocuments.clientId, args.clientId), eq(clientDocuments.path, path)))
+      .where(
+        and(eq(clientDocuments.organizationId, orgId), eq(clientDocuments.clientId, args.clientId), eq(clientDocuments.path, path)),
+      )
       .limit(1);
 
     if (args.expectedVersion != null && (cur?.version ?? 0) !== args.expectedVersion) {
@@ -117,16 +127,24 @@ export async function writeDocument(args: {
 
     const by = { userId: args.actor.userId, agentId: args.actor.agentId, name: args.actor.name };
     if (!cur) {
+      // Documento novo: o cliente precisa ser desta organização.
+      const [owned] = await tx
+        .select({ id: clients.id })
+        .from(clients)
+        .where(and(eq(clients.organizationId, orgId), eq(clients.id, args.clientId)))
+        .limit(1);
+      if (!owned) return { ok: false, error: "Cliente não encontrado." };
       const [{ n }] = await tx
         .select({ n: count() })
         .from(clientDocuments)
-        .where(eq(clientDocuments.clientId, args.clientId));
+        .where(and(eq(clientDocuments.organizationId, orgId), eq(clientDocuments.clientId, args.clientId)));
       if (n >= MAX_DOCS_PER_CLIENT) {
         return { ok: false, error: `Limite de ${MAX_DOCS_PER_CLIENT} documentos por cliente atingido.` };
       }
       const [doc] = await tx
         .insert(clientDocuments)
         .values({
+          organizationId: orgId,
           clientId: args.clientId,
           path,
           content,
@@ -137,6 +155,7 @@ export async function writeDocument(args: {
         })
         .returning({ id: clientDocuments.id });
       await tx.insert(clientDocumentVersions).values({
+        organizationId: orgId,
         documentId: doc.id,
         version: 1,
         content,
@@ -158,8 +177,9 @@ export async function writeDocument(args: {
         updatedByName: by.name,
         updatedAt: new Date(),
       })
-      .where(eq(clientDocuments.id, cur.id));
+      .where(and(eq(clientDocuments.organizationId, orgId), eq(clientDocuments.id, cur.id)));
     await tx.insert(clientDocumentVersions).values({
+      organizationId: orgId,
       documentId: cur.id,
       version,
       content,
@@ -171,7 +191,11 @@ export async function writeDocument(args: {
     await tx
       .delete(clientDocumentVersions)
       .where(
-        and(eq(clientDocumentVersions.documentId, cur.id), lt(clientDocumentVersions.version, version - MAX_VERSIONS_PER_DOC + 1)),
+        and(
+          eq(clientDocumentVersions.organizationId, orgId),
+          eq(clientDocumentVersions.documentId, cur.id),
+          lt(clientDocumentVersions.version, version - MAX_VERSIONS_PER_DOC + 1),
+        ),
       );
     return { ok: true, version, created: false };
   });
@@ -185,34 +209,47 @@ export interface DocVersionDTO {
 }
 
 export async function listVersions(clientId: string, path: string): Promise<DocVersionDTO[]> {
-  const rows = await db
-    .select({
-      version: clientDocumentVersions.version,
-      authorName: clientDocumentVersions.authorName,
-      createdAt: clientDocumentVersions.createdAt,
-      size: sql<number>`length(${clientDocumentVersions.content})::int`,
-    })
-    .from(clientDocumentVersions)
-    .innerJoin(clientDocuments, eq(clientDocuments.id, clientDocumentVersions.documentId))
-    .where(and(eq(clientDocuments.clientId, clientId), eq(clientDocuments.path, path)))
-    .orderBy(desc(clientDocumentVersions.version))
-    .limit(MAX_VERSIONS_PER_DOC);
+  const rows = await tenantDb((tx, orgId) =>
+    tx
+      .select({
+        version: clientDocumentVersions.version,
+        authorName: clientDocumentVersions.authorName,
+        createdAt: clientDocumentVersions.createdAt,
+        size: sql<number>`length(${clientDocumentVersions.content})::int`,
+      })
+      .from(clientDocumentVersions)
+      .innerJoin(clientDocuments, eq(clientDocuments.id, clientDocumentVersions.documentId))
+      .where(
+        and(
+          eq(clientDocuments.organizationId, orgId),
+          eq(clientDocumentVersions.organizationId, orgId),
+          eq(clientDocuments.clientId, clientId),
+          eq(clientDocuments.path, path),
+        ),
+      )
+      .orderBy(desc(clientDocumentVersions.version))
+      .limit(MAX_VERSIONS_PER_DOC),
+  );
   return rows.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() }));
 }
 
 export async function getVersionContent(clientId: string, path: string, version: number): Promise<string | null> {
-  const [r] = await db
-    .select({ content: clientDocumentVersions.content })
-    .from(clientDocumentVersions)
-    .innerJoin(clientDocuments, eq(clientDocuments.id, clientDocumentVersions.documentId))
-    .where(
-      and(
-        eq(clientDocuments.clientId, clientId),
-        eq(clientDocuments.path, path),
-        eq(clientDocumentVersions.version, version),
-      ),
-    )
-    .limit(1);
+  const [r] = await tenantDb((tx, orgId) =>
+    tx
+      .select({ content: clientDocumentVersions.content })
+      .from(clientDocumentVersions)
+      .innerJoin(clientDocuments, eq(clientDocuments.id, clientDocumentVersions.documentId))
+      .where(
+        and(
+          eq(clientDocuments.organizationId, orgId),
+          eq(clientDocumentVersions.organizationId, orgId),
+          eq(clientDocuments.clientId, clientId),
+          eq(clientDocuments.path, path),
+          eq(clientDocumentVersions.version, version),
+        ),
+      )
+      .limit(1),
+  );
   return r?.content ?? null;
 }
 
@@ -236,7 +273,11 @@ export async function restoreVersion(args: {
 
 /** Exclui um documento (só telas de pessoas; agentes não excluem). */
 export async function deleteDocument(clientId: string, path: string): Promise<void> {
-  await db.delete(clientDocuments).where(and(eq(clientDocuments.clientId, clientId), eq(clientDocuments.path, path)));
+  await tenantDb((tx, orgId) =>
+    tx
+      .delete(clientDocuments)
+      .where(and(eq(clientDocuments.organizationId, orgId), eq(clientDocuments.clientId, clientId), eq(clientDocuments.path, path))),
+  );
 }
 
 /** Rascunho das diretrizes proposto por agente (ou pessoa). */

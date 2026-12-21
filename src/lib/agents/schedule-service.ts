@@ -1,5 +1,6 @@
 import "server-only";
-import { db } from "@/db";
+import { tenantDb } from "@/lib/tenant-context";
+import type { TenantTx } from "@/lib/db/tenant";
 import { agentSchedules, aiAgents, clients, type ScheduleKind } from "@/db/schema";
 import { and, asc, count, eq, sql } from "drizzle-orm";
 import { canAccessClient } from "@/lib/scope";
@@ -71,14 +72,47 @@ function toDTO(s: Row, chatClientName: string | null): ScheduleDTO {
   };
 }
 
-export async function listSchedules(ownerId: string, agentId: string): Promise<ScheduleDTO[]> {
-  const rows = await db
-    .select({ s: agentSchedules, clientName: clients.name })
+// Multi-tenant: telas do dono (usuário logado) → tenantDb, com organization_id explícito
+// em toda consulta; o dono do agente continua sendo o filtro de acesso.
+
+/** Agendamento do agente do dono, na organização (ou nada). */
+async function findOwnedSchedule(tx: TenantTx, orgId: string, ownerId: string, scheduleId: string) {
+  const [row] = await tx
+    .select({ s: agentSchedules })
     .from(agentSchedules)
     .innerJoin(aiAgents, eq(aiAgents.id, agentSchedules.agentId))
-    .leftJoin(clients, eq(clients.id, agentSchedules.chatClientId))
-    .where(and(eq(agentSchedules.agentId, agentId), eq(aiAgents.ownerId, ownerId)))
-    .orderBy(asc(agentSchedules.createdAt));
+    .where(
+      and(
+        eq(agentSchedules.organizationId, orgId),
+        eq(aiAgents.organizationId, orgId),
+        eq(agentSchedules.id, scheduleId),
+        eq(aiAgents.ownerId, ownerId),
+      ),
+    )
+    .limit(1);
+  return row?.s ?? null;
+}
+
+const ofSchedule = (orgId: string, scheduleId: string) =>
+  and(eq(agentSchedules.organizationId, orgId), eq(agentSchedules.id, scheduleId));
+
+export async function listSchedules(ownerId: string, agentId: string): Promise<ScheduleDTO[]> {
+  const rows = await tenantDb((tx, orgId) =>
+    tx
+      .select({ s: agentSchedules, clientName: clients.name })
+      .from(agentSchedules)
+      .innerJoin(aiAgents, eq(aiAgents.id, agentSchedules.agentId))
+      .leftJoin(clients, and(eq(clients.id, agentSchedules.chatClientId), eq(clients.organizationId, orgId)))
+      .where(
+        and(
+          eq(agentSchedules.organizationId, orgId),
+          eq(aiAgents.organizationId, orgId),
+          eq(agentSchedules.agentId, agentId),
+          eq(aiAgents.ownerId, ownerId),
+        ),
+      )
+      .orderBy(asc(agentSchedules.createdAt)),
+  );
   return rows.map((r) => toDTO(r.s, r.clientName));
 }
 
@@ -116,11 +150,14 @@ async function validate(user: CurrentUser, input: ScheduleInput): Promise<Valida
 
   let chatClientId: string | null = null;
   if (input.chatClientId) {
-    const [c] = await db
-      .select({ id: clients.id, isActive: clients.isActive })
-      .from(clients)
-      .where(eq(clients.id, input.chatClientId))
-      .limit(1);
+    const chatId = input.chatClientId;
+    const [c] = await tenantDb((tx, orgId) =>
+      tx
+        .select({ id: clients.id, isActive: clients.isActive })
+        .from(clients)
+        .where(and(eq(clients.organizationId, orgId), eq(clients.id, chatId)))
+        .limit(1),
+    );
     if (!c || !c.isActive || !(await canAccessClient(user, c.id))) {
       return { ok: false, error: "Cliente do chat não encontrado ou sem acesso." };
     }
@@ -148,11 +185,13 @@ async function validate(user: CurrentUser, input: ScheduleInput): Promise<Valida
 }
 
 async function ownsAgent(ownerId: string, agentId: string): Promise<boolean> {
-  const [a] = await db
-    .select({ id: aiAgents.id })
-    .from(aiAgents)
-    .where(and(eq(aiAgents.id, agentId), eq(aiAgents.ownerId, ownerId)))
-    .limit(1);
+  const [a] = await tenantDb((tx, orgId) =>
+    tx
+      .select({ id: aiAgents.id })
+      .from(aiAgents)
+      .where(and(eq(aiAgents.organizationId, orgId), eq(aiAgents.id, agentId), eq(aiAgents.ownerId, ownerId)))
+      .limit(1),
+  );
   return Boolean(a);
 }
 
@@ -163,14 +202,14 @@ export async function createSchedule(user: CurrentUser, agentId: string, input: 
   const v = await validate(user, input);
   if (!v.ok) return v;
   // Contagem + inserção sob trava por agente: requisições paralelas não passam do limite.
-  const created = await db.transaction(async (tx) => {
+  const created = await tenantDb(async (tx, orgId) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"sched:" + agentId}))`);
     const [{ n }] = await tx
       .select({ n: count() })
       .from(agentSchedules)
-      .where(eq(agentSchedules.agentId, agentId));
+      .where(and(eq(agentSchedules.organizationId, orgId), eq(agentSchedules.agentId, agentId)));
     if (n >= MAX_SCHEDULES_PER_AGENT) return false;
-    await tx.insert(agentSchedules).values({ ...v.values, agentId });
+    await tx.insert(agentSchedules).values({ ...v.values, agentId, organizationId: orgId });
     return true;
   });
   if (!created) {
@@ -180,31 +219,22 @@ export async function createSchedule(user: CurrentUser, agentId: string, input: 
 }
 
 export async function updateSchedule(user: CurrentUser, scheduleId: string, input: ScheduleInput): Promise<Result> {
-  const [row] = await db
-    .select({ id: agentSchedules.id })
-    .from(agentSchedules)
-    .innerJoin(aiAgents, eq(aiAgents.id, agentSchedules.agentId))
-    .where(and(eq(agentSchedules.id, scheduleId), eq(aiAgents.ownerId, user.id)))
-    .limit(1);
+  const row = await tenantDb((tx, orgId) => findOwnedSchedule(tx, orgId, user.id, scheduleId));
   if (!row) return { ok: false, error: "Agendamento não encontrado." };
   const v = await validate(user, input);
   if (!v.ok) return v;
-  await db
-    .update(agentSchedules)
-    .set({ ...v.values, updatedAt: new Date() })
-    .where(eq(agentSchedules.id, scheduleId));
+  await tenantDb((tx, orgId) =>
+    tx
+      .update(agentSchedules)
+      .set({ ...v.values, updatedAt: new Date() })
+      .where(ofSchedule(orgId, scheduleId)),
+  );
   return { ok: true };
 }
 
 export async function setScheduleEnabled(user: CurrentUser, scheduleId: string, enabled: boolean): Promise<Result> {
-  const [row] = await db
-    .select({ s: agentSchedules })
-    .from(agentSchedules)
-    .innerJoin(aiAgents, eq(aiAgents.id, agentSchedules.agentId))
-    .where(and(eq(agentSchedules.id, scheduleId), eq(aiAgents.ownerId, user.id)))
-    .limit(1);
-  if (!row) return { ok: false, error: "Agendamento não encontrado." };
-  const s = row.s;
+  const s = await tenantDb((tx, orgId) => findOwnedSchedule(tx, orgId, user.id, scheduleId));
+  if (!s) return { ok: false, error: "Agendamento não encontrado." };
   let nextRunAt: Date | null = null;
   if (enabled) {
     if (s.kind === "recorrente" && s.cron) {
@@ -217,21 +247,20 @@ export async function setScheduleEnabled(user: CurrentUser, scheduleId: string, 
       return { ok: false, error: "A data deste agendamento já passou. Edite e escolha uma nova data." };
     }
   }
-  await db
-    .update(agentSchedules)
-    .set({ enabled, nextRunAt, updatedAt: new Date() })
-    .where(eq(agentSchedules.id, scheduleId));
+  await tenantDb((tx, orgId) =>
+    tx
+      .update(agentSchedules)
+      .set({ enabled, nextRunAt, updatedAt: new Date() })
+      .where(ofSchedule(orgId, scheduleId)),
+  );
   return { ok: true };
 }
 
 export async function deleteSchedule(ownerId: string, scheduleId: string): Promise<Result> {
-  const [row] = await db
-    .select({ id: agentSchedules.id })
-    .from(agentSchedules)
-    .innerJoin(aiAgents, eq(aiAgents.id, agentSchedules.agentId))
-    .where(and(eq(agentSchedules.id, scheduleId), eq(aiAgents.ownerId, ownerId)))
-    .limit(1);
-  if (!row) return { ok: false, error: "Agendamento não encontrado." };
-  await db.delete(agentSchedules).where(eq(agentSchedules.id, scheduleId));
-  return { ok: true };
+  const deleted = await tenantDb(async (tx, orgId) => {
+    if (!(await findOwnedSchedule(tx, orgId, ownerId, scheduleId))) return false;
+    await tx.delete(agentSchedules).where(ofSchedule(orgId, scheduleId));
+    return true;
+  });
+  return deleted ? { ok: true } : { ok: false, error: "Agendamento não encontrado." };
 }

@@ -1,14 +1,14 @@
 import "server-only";
 import { notFound } from "next/navigation";
 import { can, getCurrentUser, type CurrentUser } from "@/lib/session";
+import { agentsEnabled } from "./flags";
 
 /**
  * Interruptor geral (PRD §12.4): sem AGENTS_ENABLED=true, o módulo inteiro
  * fica desligado (menu some, telas e ações recusam) e nada mais muda.
+ * Os interruptores moram em `flags.ts`; reexportados aqui para as páginas.
  */
-export function agentsEnabled(): boolean {
-  return process.env.AGENTS_ENABLED === "true";
-}
+export { actionsEnabled, agentsEnabled } from "./flags";
 
 export function canUseAgents(user: CurrentUser | null): boolean {
   return agentsEnabled() && can(user, "agentes.gerenciar");
@@ -36,12 +36,4 @@ export async function requireAgentsUser(): Promise<CurrentUser> {
   const user = await getCurrentUser();
   if (!user || !canUseAgents(user)) notFound();
   return user;
-}
-
-/**
- * Interruptor das AÇÕES de escrita dos agentes nas plataformas de anúncio (PRD §12.3).
- * Separado de AGENTS_ENABLED e desligado por padrão: subir o código não liga escrita sozinho.
- */
-export function actionsEnabled(): boolean {
-  return agentsEnabled() && process.env.AGENTS_ACTIONS_ENABLED === "true";
 }

@@ -253,17 +253,18 @@ export async function logTaskActivity(
   action: string,
   detail?: string,
 ) {
-  await tenantDb((tx) => insertActivity(tx, taskId, userId, action, detail));
+  await tenantDb((tx, orgId) => insertActivity(tx, orgId, taskId, userId, action, detail));
 }
 
 async function insertActivity(
   tx: TenantTx,
+  organizationId: string,
   taskId: string,
   userId: string | null,
   action: string,
   detail?: string,
 ) {
-  await tx.insert(taskActivity).values({ taskId, userId, action, detail });
+  await tx.insert(taskActivity).values({ organizationId, taskId, userId, action, detail });
 }
 
 export interface TaskInput {
@@ -286,12 +287,12 @@ export interface TaskInput {
 }
 
 export async function createTask(input: TaskInput, createdBy: string) {
-  return tenantDb(async (tx) => {
+  return tenantDb(async (tx, orgId) => {
     const [task] = await tx
       .insert(tasks)
-      .values({ ...input, createdBy })
+      .values({ ...input, createdBy, organizationId: orgId })
       .returning();
-    await insertActivity(tx, task.id, createdBy, "criou", "Tarefa criada");
+    await insertActivity(tx, orgId, task.id, createdBy, "criou", "Tarefa criada");
     return task;
   });
 }
@@ -301,12 +302,12 @@ export async function updateTask(
   input: Partial<Omit<TaskInput, "parentTaskId">> & { agentStartedAt?: Date | null },
   userId: string,
 ) {
-  await tenantDb(async (tx) => {
+  await tenantDb(async (tx, orgId) => {
     await tx
       .update(tasks)
       .set({ ...input, updatedAt: new Date() })
       .where(eq(tasks.id, taskId));
-    await insertActivity(tx, taskId, userId, "editou", "Dados da tarefa atualizados");
+    await insertActivity(tx, orgId, taskId, userId, "editou", "Dados da tarefa atualizados");
   });
 }
 
@@ -353,7 +354,7 @@ export async function changeTaskStatus(
     dueDate = new Date(task.dueDate.getTime() + pausedMs);
   }
 
-  await tenantDb(async (tx) => {
+  await tenantDb(async (tx, orgId) => {
     await tx
       .update(tasks)
       .set({
@@ -365,10 +366,11 @@ export async function changeTaskStatus(
       })
       .where(eq(tasks.id, taskId));
 
-    await insertActivity(tx, taskId, userId, "mudou_status", `→ ${STATUS_META[next].label}`);
+    await insertActivity(tx, orgId, taskId, userId, "mudou_status", `→ ${STATUS_META[next].label}`);
     if (pausedMs >= 60_000) {
       await insertActivity(
         tx,
+        orgId,
         taskId,
         userId,
         "editou",
@@ -396,14 +398,14 @@ export async function addTaskLink(
   title: string | null,
   userId: string,
 ) {
-  await tenantDb(async (tx) => {
+  await tenantDb(async (tx, orgId) => {
     await tx.insert(taskLinks).values({ taskId, url, title, createdBy: userId });
-    await insertActivity(tx, taskId, userId, "adicionou_link", title ?? url);
+    await insertActivity(tx, orgId, taskId, userId, "adicionou_link", title ?? url);
   });
 }
 
 export async function removeTaskLink(linkId: string, userId: string) {
-  await tenantDb(async (tx) => {
+  await tenantDb(async (tx, orgId) => {
     const [link] = await tx
       .select()
       .from(taskLinks)
@@ -411,7 +413,7 @@ export async function removeTaskLink(linkId: string, userId: string) {
       .limit(1);
     if (!link) return;
     await tx.delete(taskLinks).where(eq(taskLinks.id, linkId));
-    await insertActivity(tx, link.taskId, userId, "removeu_link", link.title ?? link.url);
+    await insertActivity(tx, orgId, link.taskId, userId, "removeu_link", link.title ?? link.url);
   });
 }
 
