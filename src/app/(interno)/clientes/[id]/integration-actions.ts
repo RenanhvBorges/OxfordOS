@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { db } from "@/db";
+import { withTenant } from "@/lib/db/tenant";
 import { clientIntegrations, AD_PLATFORM, type AdPlatform } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 import { getCurrentUser, can } from "@/lib/session";
@@ -46,39 +46,41 @@ export async function saveIntegrationAction(
   // Cifra a credencial só se veio uma nova (mantém a anterior se em branco).
   const credentialCipher = rawCredential ? encrypt(rawCredential) : undefined;
 
-  const [match] = await db
-    .select()
-    .from(clientIntegrations)
-    .where(
-      and(
-        eq(clientIntegrations.clientId, clientId),
-        eq(clientIntegrations.platform, platform),
-        eq(clientIntegrations.externalAccountId, externalAccountId),
-      ),
-    )
-    .limit(1);
+  const orgId = user.organizationId;
+  const integrationId = await withTenant(orgId, async (tx) => {
+    const [match] = await tx
+      .select({ id: clientIntegrations.id })
+      .from(clientIntegrations)
+      .where(
+        and(
+          eq(clientIntegrations.organizationId, orgId),
+          eq(clientIntegrations.clientId, clientId),
+          eq(clientIntegrations.platform, platform),
+          eq(clientIntegrations.externalAccountId, externalAccountId),
+        ),
+      )
+      .limit(1);
 
-  // Cada conta de anúncios é uma integração própria: conectar uma segunda
-  // conta da mesma plataforma NÃO substitui a primeira. Só reconectar o mesmo
-  // ID atualiza (ex: novo token) a integração existente.
-  let integrationId: string;
-  if (match) {
-    integrationId = match.id;
-    await db
-      .update(clientIntegrations)
-      .set({
-        ...(credentialCipher ? { credentialCipher } : {}),
-        status: "ativa",
-        lastError: null,
-        updatedAt: new Date(),
-      })
-      .where(eq(clientIntegrations.id, match.id));
-  } else {
-    const [created] = await db
+    // Cada conta de anúncios é uma integração própria: conectar uma segunda
+    // conta da mesma plataforma NÃO substitui a primeira. Só reconectar o mesmo
+    // ID atualiza (ex: novo token) a integração existente.
+    if (match) {
+      await tx
+        .update(clientIntegrations)
+        .set({
+          ...(credentialCipher ? { credentialCipher } : {}),
+          status: "ativa",
+          lastError: null,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(clientIntegrations.id, match.id), eq(clientIntegrations.organizationId, orgId)));
+      return match.id;
+    }
+    const [created] = await tx
       .insert(clientIntegrations)
       .values({
         // Org explícita: a sincronização filtra pela organização do usuário.
-        organizationId: user.organizationId,
+        organizationId: orgId,
         clientId,
         platform,
         externalAccountId,
@@ -86,8 +88,8 @@ export async function saveIntegrationAction(
         status: "ativa",
       })
       .returning({ id: clientIntegrations.id });
-    integrationId = created.id;
-  }
+    return created.id;
+  });
 
   // Primeira coleta já na hora: confirma que a conexão funciona.
   const sync = await syncIntegration(user.organizationId, integrationId, { clientId });
@@ -129,9 +131,18 @@ export async function removeIntegrationAction(
   if (!(await canAccessClient(user, clientId))) {
     return { ok: false, error: "Você não tem acesso a este cliente." };
   }
-  await db
-    .delete(clientIntegrations)
-    .where(and(eq(clientIntegrations.id, integrationId), eq(clientIntegrations.clientId, clientId)));
+  const orgId = user.organizationId;
+  await withTenant(orgId, (tx) =>
+    tx
+      .delete(clientIntegrations)
+      .where(
+        and(
+          eq(clientIntegrations.id, integrationId),
+          eq(clientIntegrations.organizationId, orgId),
+          eq(clientIntegrations.clientId, clientId),
+        ),
+      ),
+  );
   revalidatePath(`/clientes/${clientId}`);
   return { ok: true, message: "Integração removida." };
 }

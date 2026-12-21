@@ -8,16 +8,6 @@
  */
 // Colchetes de rotas dinâmicas ([id]) escapados: a lista é lida como glob.
 export const DB_LEGADO = [
-  "src/app/(interno)/admin/cargos/actions.ts",
-  "src/app/(interno)/admin/cargos/page.tsx",
-  "src/app/(interno)/admin/usuarios/actions.ts",
-  "src/app/(interno)/admin/usuarios/page.tsx",
-  "src/app/(interno)/chat/\\[clientId\\]/page.tsx",
-  "src/app/(interno)/clientes/\\[id\\]/documentos/page.tsx",
-  "src/app/(interno)/clientes/\\[id\\]/integration-actions.ts",
-  "src/app/(interno)/clientes/\\[id\\]/onboarding/page.tsx",
-  "src/app/(interno)/head/actions.ts",
-  "src/lib/ads/credentials.ts",
   "src/lib/agents/actions/executor.ts",
   "src/lib/agents/actions/log-service.ts",
   "src/lib/agents/agent-service.ts",
@@ -32,14 +22,4 @@ export const DB_LEGADO = [
   "src/lib/agents/task-runner.ts",
   "src/lib/agents/team-chat-service.ts",
   "src/lib/agents/tools/registry.ts",
-  "src/lib/auth.ts",
-  "src/lib/chat-service.ts",
-  "src/lib/head-service.ts",
-  "src/lib/health-service.ts",
-  "src/lib/invitations.ts",
-  "src/lib/notification-service.ts",
-  "src/lib/sales-service.ts",
-  "src/lib/session.ts",
-  "src/lib/shopify/store.ts",
-  "src/lib/users.ts",
 ];

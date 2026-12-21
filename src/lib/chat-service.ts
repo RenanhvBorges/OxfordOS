@@ -1,18 +1,24 @@
 import "server-only";
-import { db } from "@/db";
 import { aiAgents, chatMessages, chatReads, clients, users } from "@/db/schema";
 import { resolveAppearance } from "./agents/appearance";
 import { stripMarkdown } from "./agents/schedule-format";
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { canAccessClient, listVisibleClients } from "./scope";
 import type { CurrentUser } from "./session";
+import { withTenant, type TenantTx } from "./db/tenant";
 
 /**
  * Chat interno: um grupo por cliente. Participa quem tem acesso ao cliente
  * (mesma regra do resto do sistema: PM e Gestor de Tráfego só os clientes em
  * que estão elencados; Head/CEO/COO todos). Sem tempo real de verdade (a
  * hospedagem é serverless): a tela consulta novidades a cada poucos segundos.
+ *
+ * Multi-tenant: tudo roda na organização do usuário logado
+ * (`withTenant(user.organizationId)`), com filtro explícito de organização.
  */
+
+/** Quem lê/escreve no chat: id + organização (o `CurrentUser` serve). */
+type ChatReader = Pick<CurrentUser, "id" | "organizationId">;
 
 export const MAX_CHAT_BODY = 4000;
 /** Quantas mensagens recentes a conversa carrega. */
@@ -60,18 +66,23 @@ export interface ChatSummary {
 }
 
 /** Não lidas por cliente (mensagens de outras pessoas depois da última leitura). */
-async function unreadByClient(userId: string, clientIds: string[]) {
+async function unreadByClient(tx: TenantTx, orgId: string, userId: string, clientIds: string[]) {
   if (clientIds.length === 0) return new Map<string, number>();
-  const rows = await db
+  const rows = await tx
     .select({ clientId: chatMessages.clientId, n: sql<number>`count(*)::int` })
     .from(chatMessages)
     .innerJoin(users, eq(users.id, userId))
     .leftJoin(
       chatReads,
-      and(eq(chatReads.clientId, chatMessages.clientId), eq(chatReads.userId, userId)),
+      and(
+        eq(chatReads.clientId, chatMessages.clientId),
+        eq(chatReads.userId, userId),
+        eq(chatReads.organizationId, orgId),
+      ),
     )
     .where(
       and(
+        eq(chatMessages.organizationId, orgId),
         inArray(chatMessages.clientId, clientIds),
         isNull(chatMessages.deletedAt),
         sql`(${chatMessages.userId} is null or ${chatMessages.userId} <> ${userId})`,
@@ -90,9 +101,10 @@ export async function listChatsForUser(user: CurrentUser): Promise<ChatSummary[]
   const ids = active.map((c) => c.id);
   if (ids.length === 0) return [];
 
-  const [unread, lasts] = await Promise.all([
-    unreadByClient(user.id, ids),
-    db
+  const orgId = user.organizationId;
+  const [unread, lasts] = await withTenant(orgId, async (tx) => [
+    await unreadByClient(tx, orgId, user.id, ids),
+    await tx
       .selectDistinctOn([chatMessages.clientId], {
         clientId: chatMessages.clientId,
         body: chatMessages.body,
@@ -101,9 +113,15 @@ export async function listChatsForUser(user: CurrentUser): Promise<ChatSummary[]
         createdAt: chatMessages.createdAt,
       })
       .from(chatMessages)
-      .where(and(inArray(chatMessages.clientId, ids), isNull(chatMessages.deletedAt)))
+      .where(
+        and(
+          eq(chatMessages.organizationId, orgId),
+          inArray(chatMessages.clientId, ids),
+          isNull(chatMessages.deletedAt),
+        ),
+      )
       .orderBy(chatMessages.clientId, desc(chatMessages.createdAt)),
-  ]);
+  ] as const);
   const lastBy = new Map(lasts.map((l) => [l.clientId, l]));
 
   return active
@@ -132,17 +150,20 @@ export async function listChatsForUser(user: CurrentUser): Promise<ChatSummary[]
 /** Total de não lidas (contador do menu). */
 export async function totalChatUnread(user: CurrentUser): Promise<number> {
   const visible = await listVisibleClients(user);
-  const unread = await unreadByClient(
-    user.id,
-    visible.filter((c) => c.isActive).map((c) => c.id),
+  const ids = visible.filter((c) => c.isActive).map((c) => c.id);
+  if (ids.length === 0) return 0;
+  const unread = await withTenant(user.organizationId, (tx) =>
+    unreadByClient(tx, user.organizationId, user.id, ids),
   );
   let total = 0;
   for (const n of unread.values()) total += n;
   return total;
 }
 
-export async function listMessages(clientId: string): Promise<ChatMessageDTO[]> {
-  const rows = await db
+/** Mensagens do chat do cliente. Quem chama já checou `canAccessClient`. */
+export async function listMessages(reader: ChatReader, clientId: string): Promise<ChatMessageDTO[]> {
+  const orgId = reader.organizationId;
+  const rows = await withTenant(orgId, (tx) => tx
     .select({
       m: chatMessages,
       agentId: aiAgents.id,
@@ -152,23 +173,30 @@ export async function listMessages(clientId: string): Promise<ChatMessageDTO[]> 
     .from(chatMessages)
     // ATENÇÃO: este join mostra o agente a TODOS que acessam o chat do cliente. Só campos
     // visuais (avatar e cor) podem sair daqui: nunca instruções, chave, modelo ou dono.
-    .leftJoin(aiAgents, eq(aiAgents.id, chatMessages.agentId))
-    .where(eq(chatMessages.clientId, clientId))
+    .leftJoin(aiAgents, and(eq(aiAgents.id, chatMessages.agentId), eq(aiAgents.organizationId, orgId)))
+    .where(and(eq(chatMessages.organizationId, orgId), eq(chatMessages.clientId, clientId)))
     .orderBy(desc(chatMessages.createdAt))
-    .limit(CHAT_WINDOW);
+    .limit(CHAT_WINDOW));
   return rows
     .reverse()
     .map((r) => toDTO(r.m, r.agentId ? { id: r.agentId, avatarSeed: r.avatarSeed, color: r.color } : null));
 }
 
-export async function markChatRead(userId: string, clientId: string) {
-  await db
+function markReadIn(tx: TenantTx, orgId: string, userId: string, clientId: string) {
+  return tx
     .insert(chatReads)
-    .values({ clientId, userId, lastReadAt: new Date() })
+    .values({ organizationId: orgId, clientId, userId, lastReadAt: new Date() })
     .onConflictDoUpdate({
       target: [chatReads.clientId, chatReads.userId],
       set: { lastReadAt: new Date() },
     });
+}
+
+/** Marca o chat como lido. Quem chama já checou `canAccessClient`. */
+export async function markChatRead(reader: ChatReader, clientId: string) {
+  await withTenant(reader.organizationId, (tx) =>
+    markReadIn(tx, reader.organizationId, reader.id, clientId),
+  );
 }
 
 export async function sendMessage(
@@ -184,21 +212,27 @@ export async function sendMessage(
   if (!user.isActive || !(await canAccessClient(user, clientId))) {
     return { ok: false, error: "Você não tem acesso ao chat deste cliente." };
   }
-  const [client] = await db
-    .select({ isActive: clients.isActive })
-    .from(clients)
-    .where(eq(clients.id, clientId))
-    .limit(1);
-  if (!client) return { ok: false, error: "Cliente não encontrado." };
-  if (!client.isActive) return { ok: false, error: "Este cliente está inativo; o chat ficou somente leitura." };
+  const orgId = user.organizationId;
+  const res = await withTenant(orgId, async (tx) => {
+    const [client] = await tx
+      .select({ isActive: clients.isActive })
+      .from(clients)
+      .where(and(eq(clients.id, clientId), eq(clients.organizationId, orgId)))
+      .limit(1);
+    if (!client) return { ok: false as const, error: "Cliente não encontrado." };
+    if (!client.isActive) {
+      return { ok: false as const, error: "Este cliente está inativo; o chat ficou somente leitura." };
+    }
 
-  const [row] = await db
-    .insert(chatMessages)
-    .values({ clientId, userId: user.id, authorName: user.name, body })
-    .returning();
-  // Quem escreve já leu até aqui.
-  await markChatRead(user.id, clientId);
-  return { ok: true, message: toDTO(row) };
+    const [row] = await tx
+      .insert(chatMessages)
+      .values({ organizationId: orgId, clientId, userId: user.id, authorName: user.name, body })
+      .returning();
+    // Quem escreve já leu até aqui.
+    await markReadIn(tx, orgId, user.id, clientId);
+    return { ok: true as const, message: toDTO(row) };
+  });
+  return res;
 }
 
 /** Apaga (logicamente) a própria mensagem; administradores apagam qualquer uma. */
@@ -206,11 +240,14 @@ export async function deleteMessage(
   user: CurrentUser,
   messageId: string,
 ): Promise<{ ok: true; clientId: string } | { ok: false; error: string }> {
-  const [m] = await db
-    .select()
-    .from(chatMessages)
-    .where(eq(chatMessages.id, messageId))
-    .limit(1);
+  const orgId = user.organizationId;
+  const [m] = await withTenant(orgId, (tx) =>
+    tx
+      .select()
+      .from(chatMessages)
+      .where(and(eq(chatMessages.id, messageId), eq(chatMessages.organizationId, orgId)))
+      .limit(1),
+  );
   if (!m) return { ok: false, error: "Mensagem não encontrada." };
   if (!(await canAccessClient(user, m.clientId))) {
     return { ok: false, error: "Você não tem acesso ao chat deste cliente." };
@@ -218,10 +255,18 @@ export async function deleteMessage(
   if (m.userId !== user.id && !user.isAdmin) {
     return { ok: false, error: "Você só pode apagar as suas mensagens." };
   }
-  await db
-    .update(chatMessages)
-    .set({ deletedAt: new Date() })
-    .where(and(eq(chatMessages.id, messageId), isNull(chatMessages.deletedAt)));
+  await withTenant(orgId, (tx) =>
+    tx
+      .update(chatMessages)
+      .set({ deletedAt: new Date() })
+      .where(
+        and(
+          eq(chatMessages.id, messageId),
+          eq(chatMessages.organizationId, orgId),
+          isNull(chatMessages.deletedAt),
+        ),
+      ),
+  );
   return { ok: true, clientId: m.clientId };
 }
 

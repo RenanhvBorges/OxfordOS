@@ -1,6 +1,6 @@
-import { db } from "@/db";
 import { OXFORD_ORG_ID, platformCredentials, type AdPlatform } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
+import { withTenant } from "../db/tenant";
 import { decrypt, encrypt } from "../crypto";
 
 /**
@@ -13,7 +13,12 @@ import { decrypt, encrypt } from "../crypto";
  * ainda é global. Até a Fase 5 (credenciais por organização), só a Oxford
  * usa, vê ou altera essas conexões — outra organização fica só com a
  * credencial própria da integração (falha fechada).
+ *
+ * Acesso ao banco: a tabela tem `organization_id` (sempre a Oxford hoje), então
+ * as funções abaixo rodam em `withTenant(OXFORD_ORG_ID)` com esse filtro. Quem
+ * chama já garantiu `usesOxfordConnections` (telas, OAuth e app da Shopify).
  */
+const OXFORD = OXFORD_ORG_ID;
 
 /** A organização pode usar/gerir as conexões globais da Oxford? */
 export function usesOxfordConnections(organizationId: string): boolean {
@@ -27,11 +32,15 @@ export function usesOxfordConnections(organizationId: string): boolean {
 export type CredentialKey = AdPlatform | "shopify_app";
 
 export async function getPlatformCredential(platform: CredentialKey) {
-  const [row] = await db
-    .select()
-    .from(platformCredentials)
-    .where(eq(platformCredentials.platform, platform))
-    .limit(1);
+  const [row] = await withTenant(OXFORD, (tx) =>
+    tx
+      .select()
+      .from(platformCredentials)
+      .where(
+        and(eq(platformCredentials.organizationId, OXFORD), eq(platformCredentials.platform, platform)),
+      )
+      .limit(1),
+  );
   return row ?? null;
 }
 
@@ -42,20 +51,29 @@ export async function savePlatformCredential(params: {
   updatedBy: string;
 }) {
   const values = {
+    organizationId: OXFORD,
     platform: params.platform,
     credentialCipher: encrypt(params.credential),
     accountLabel: params.accountLabel,
     updatedBy: params.updatedBy,
     updatedAt: new Date(),
   };
-  await db
-    .insert(platformCredentials)
-    .values(values)
-    .onConflictDoUpdate({ target: platformCredentials.platform, set: values });
+  await withTenant(OXFORD, (tx) =>
+    tx
+      .insert(platformCredentials)
+      .values(values)
+      .onConflictDoUpdate({ target: platformCredentials.platform, set: values }),
+  );
 }
 
 export async function deletePlatformCredential(platform: CredentialKey) {
-  await db.delete(platformCredentials).where(eq(platformCredentials.platform, platform));
+  await withTenant(OXFORD, (tx) =>
+    tx
+      .delete(platformCredentials)
+      .where(
+        and(eq(platformCredentials.organizationId, OXFORD), eq(platformCredentials.platform, platform)),
+      ),
+  );
 }
 
 const ENV_FALLBACK: Record<AdPlatform, string> = {

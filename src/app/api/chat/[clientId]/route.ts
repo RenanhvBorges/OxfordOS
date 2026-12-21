@@ -22,9 +22,9 @@ export async function GET(
   if (!(await canAccessClient(user, clientId))) {
     return NextResponse.json({ error: "Sem acesso a este chat." }, { status: 403 });
   }
-  const messages = await listMessages(clientId);
+  const messages = await listMessages(user, clientId);
   if (req.nextUrl.searchParams.get("visto") === "1") {
-    await markChatRead(user.id, clientId);
+    await markChatRead(user, clientId);
   }
   // Agentes respondendo agora neste chat (indicador "digitando…").
   const typing = await listTypingAgents(clientId);

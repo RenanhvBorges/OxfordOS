@@ -36,7 +36,7 @@ export default async function ChamadoDetailPage({
   const status = ticket.status as TicketStatus;
   const canRespond = await canRespondToTicket(user, ticket.clientId);
 
-  await markReadByHref(user.id, `/chamados/${ticket.id}`);
+  await markReadByHref(user, `/chamados/${ticket.id}`);
 
   const remaining = businessMinutesBetween(new Date(), ticket.dueAt);
 

@@ -1,6 +1,6 @@
-import { db } from "@/db";
 import { clientIntegrations, metricSnapshots } from "@/db/schema";
 import { and, desc, eq } from "drizzle-orm";
+import { withTenant } from "./db/tenant";
 import { PERIODS, type Period } from "./ads/types";
 import type { AdPlatform } from "@/db/schema";
 import { SHOPIFY_PLATFORM, type PerformanceBlock } from "./metrics-service";
@@ -145,31 +145,39 @@ function buildPeriodView(
  * `adBlocks` vem de buildPerformanceBlocks (evita repetir as queries).
  */
 export async function buildSalesBlock(
+  organizationId: string,
   clientId: string,
   adBlocks: PerformanceBlock[],
 ): Promise<SalesBlock | null> {
-  const [integration] = await db
-    .select()
-    .from(clientIntegrations)
-    .where(
-      and(
-        eq(clientIntegrations.clientId, clientId),
-        eq(clientIntegrations.platform, SHOPIFY_PLATFORM),
-      ),
-    )
-    .limit(1);
-  if (!integration || integration.status === "pausada") return null;
+  const loaded = await withTenant(organizationId, async (tx) => {
+    const [integration] = await tx
+      .select()
+      .from(clientIntegrations)
+      .where(
+        and(
+          eq(clientIntegrations.organizationId, organizationId),
+          eq(clientIntegrations.clientId, clientId),
+          eq(clientIntegrations.platform, SHOPIFY_PLATFORM),
+        ),
+      )
+      .limit(1);
+    if (!integration || integration.status === "pausada") return null;
 
-  const snapshots = await db
-    .selectDistinctOn([metricSnapshots.period])
-    .from(metricSnapshots)
-    .where(
-      and(
-        eq(metricSnapshots.clientId, clientId),
-        eq(metricSnapshots.integrationId, integration.id),
-      ),
-    )
-    .orderBy(metricSnapshots.period, desc(metricSnapshots.collectedAt));
+    const snapshots = await tx
+      .selectDistinctOn([metricSnapshots.period])
+      .from(metricSnapshots)
+      .where(
+        and(
+          eq(metricSnapshots.organizationId, organizationId),
+          eq(metricSnapshots.clientId, clientId),
+          eq(metricSnapshots.integrationId, integration.id),
+        ),
+      )
+      .orderBy(metricSnapshots.period, desc(metricSnapshots.collectedAt));
+    return { integration, snapshots };
+  });
+  if (!loaded) return null;
+  const { integration, snapshots } = loaded;
 
   const periods: Partial<Record<Period, SalesPeriodView>> = {};
   let collectedAt: string | null = null;

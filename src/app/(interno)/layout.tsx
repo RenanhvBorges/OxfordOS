@@ -33,7 +33,7 @@ export default async function InternoLayout({
   const canSeeTickets =
     user.isAdmin || user.permissions.has("clientes.ver") || isHead(user.roleKeys);
   const [unread, openTickets, chatUnread] = await Promise.all([
-    unreadCount(user.id),
+    unreadCount(user),
     canSeeTickets ? openTicketCountForUser(user) : Promise.resolve(0),
     totalChatUnread(user),
   ]);

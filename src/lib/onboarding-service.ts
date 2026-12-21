@@ -358,14 +358,14 @@ export async function startOnboarding(
         detail: "Tarefa gerada pelo onboarding do cliente",
       })),
     );
-    return onboardingId;
+    return { onboardingId, orgId };
   });
 
   if (!result) return { ok: false, error: "Este cliente já tem um onboarding." };
 
   for (const [assigneeId, n] of assignees) {
     if (assigneeId === userId) continue;
-    await notifyUsers([assigneeId], {
+    await notifyUsers(result.orgId, [assigneeId], {
       kind: "onboarding_iniciado",
       title: `Onboarding de ${client.name} iniciado`,
       body: `Você é responsável por ${n} etapa${n > 1 ? "s" : ""}.`,
@@ -628,10 +628,10 @@ export async function onTaskStatusChanged(taskId: string, next: TaskStatus) {
       .from(clients)
       .where(eq(clients.id, found.onboarding.clientId))
       .limit(1);
-    return { ...found, client };
+    return { ...found, client, orgId };
   });
   if (!loaded) return;
-  const { onboarding, step, client } = loaded;
+  const { onboarding, step, client, orgId } = loaded;
   const clientName = client?.name ?? "cliente";
 
   if (next === "concluida") {
@@ -653,7 +653,7 @@ export async function onTaskStatusChanged(taskId: string, next: TaskStatus) {
       for (const s of unlocked) {
         const owner = owners.find((o) => o.id === s.taskId)?.assigneeId;
         if (!owner) continue;
-        await notifyUsers([owner], {
+        await notifyUsers(orgId, [owner], {
           kind: "onboarding_etapa_liberada",
           title: `Etapa liberada: ${s.title}`,
           body: `Onboarding de ${clientName}: "${step.title}" foi concluída.`,
@@ -675,7 +675,7 @@ export async function onTaskStatusChanged(taskId: string, next: TaskStatus) {
         .returning({ id: clientOnboardings.id }),
     );
     if (closed.length > 0 && client?.pmId) {
-      await notifyUsers([client.pmId], {
+      await notifyUsers(orgId, [client.pmId], {
         kind: "onboarding_concluido",
         title: `Onboarding de ${clientName} concluído`,
         body: "Todas as etapas foram concluídas.",

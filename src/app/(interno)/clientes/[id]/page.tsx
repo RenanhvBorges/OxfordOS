@@ -93,7 +93,7 @@ export default async function ClientProjectPage({
     showPerformance ? listCustomMetrics(user.organizationId) : Promise.resolve([]),
   ]);
   // Vendas da Shopify cruzadas com as campanhas (null se não há loja conectada).
-  const salesBlock = showPerformance ? await buildSalesBlock(id, perfBlocks) : null;
+  const salesBlock = showPerformance ? await buildSalesBlock(user.organizationId, id, perfBlocks) : null;
   const perfPayloads = perfBlocks.flatMap((b) => Object.values(b.periods));
 
   // KPIs/gráficos do dashboard interno (definidos pelo PM; nulo = padrão).

@@ -1,6 +1,6 @@
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { db } from "@/db";
+import { systemDb } from "./db/system";
 import * as schema from "@/db/schema";
 import { getAppUrl, getTrustedOrigins } from "./app-url";
 
@@ -12,7 +12,8 @@ import { getAppUrl, getTrustedOrigins } from "./app-url";
  * convite cria a conta via API server-side (ver src/lib/invitations.ts).
  */
 export const auth = betterAuth({
-  database: drizzleAdapter(db, {
+  // Tabelas do Better Auth são globais (GLOBAL_TABLES): acesso de sistema.
+  database: drizzleAdapter(systemDb, {
     provider: "pg",
     usePlural: true,
     schema: {

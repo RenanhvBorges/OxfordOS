@@ -122,7 +122,7 @@ export async function createTicket(params: {
   if (!created) return { ok: false, error: "Cliente não encontrado." };
   const { ticket } = created;
 
-  await notifyUsers(created.recipients, {
+  await notifyUsers(params.organizationId, created.recipients, {
     kind: "chamado_novo",
     title: `Novo chamado de ${created.clientName}`,
     body: `${subject} — responder em até 24 horas úteis.`,
@@ -190,7 +190,7 @@ export async function addClientMessage(params: {
   if (!res.ok) return res;
   const { t, reopening } = res;
 
-  await notifyUsers(res.recipients, {
+  await notifyUsers(orgId, res.recipients, {
     kind: "chamado_mensagem",
     title: `Nova mensagem no chamado: ${t.subject}`,
     body: reopening
@@ -331,7 +331,7 @@ async function processSlaRemindersForOrg(orgId: string, now: Date): Promise<numb
 
     const reminder = REMINDERS.find((r) => r.stage === target)!;
     const expired = target === 4;
-    await notifyUsers(recipients, {
+    await notifyUsers(orgId, recipients, {
       kind: expired ? "chamado_prazo_encerrado" : "chamado_prazo",
       title: expired
         ? `Prazo encerrado: ${t.subject}`

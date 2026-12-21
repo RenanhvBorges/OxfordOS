@@ -60,7 +60,7 @@ export async function executeSchedule(
 
   const notifyFailure = async (error: string) => {
     if (schedule.notifyOwner) {
-      await notifyUsers([agent.ownerId], { kind: "agente", title: `${title} — falhou`, body: error, href }).catch(
+      await notifyUsers(agent.organizationId, [agent.ownerId], { kind: "agente", title: `${title} — falhou`, body: error, href }).catch(
         (e) => log.error("[agentes] notificação falhou", { err: e }),
       );
     }
@@ -133,7 +133,7 @@ export async function executeSchedule(
 
   // Entregas opcionais; cada uma é isolada, uma falha não afeta as outras.
   if (schedule.notifyOwner) {
-    await notifyUsers([agent.ownerId], {
+    await notifyUsers(agent.organizationId, [agent.ownerId], {
       kind: "agente",
       title,
       body: stripMarkdown(res.text).slice(0, 200),

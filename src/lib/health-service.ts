@@ -1,7 +1,7 @@
 import "server-only";
-import { db } from "@/db";
 import { tasks, clients, users } from "@/db/schema";
-import { eq, isNull } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
+import { tenantDb } from "./tenant-context";
 import { OPEN_STATUSES } from "./tasks";
 
 /**
@@ -53,32 +53,35 @@ const openSet = new Set(OPEN_STATUSES);
 export async function portfolioHealth(
   clientIds?: string[],
 ): Promise<PortfolioSummary> {
-  // Todos os clientes ativos (ou os pedidos), com PM.
-  const clientRows = await db
-    .select({
-      id: clients.id,
-      name: clients.name,
-      company: clients.company,
-      pmName: users.name,
-      isActive: clients.isActive,
-    })
-    .from(clients)
-    .leftJoin(users, eq(clients.pmId, users.id));
+  // Clientes e tarefas de topo da organização do usuário (uma transação curta;
+  // a agregação é em memória).
+  const { clientRows, taskRows } = await tenantDb(async (tx, orgId) => {
+    const clientRows = await tx
+      .select({
+        id: clients.id,
+        name: clients.name,
+        company: clients.company,
+        pmName: users.name,
+        isActive: clients.isActive,
+      })
+      .from(clients)
+      .leftJoin(users, eq(clients.pmId, users.id))
+      .where(eq(clients.organizationId, orgId));
+    const taskRows = await tx
+      .select({
+        clientId: tasks.clientId,
+        status: tasks.status,
+        dueDate: tasks.dueDate,
+        updatedAt: tasks.updatedAt,
+      })
+      .from(tasks)
+      .where(and(eq(tasks.organizationId, orgId), isNull(tasks.parentTaskId)));
+    return { clientRows, taskRows };
+  });
 
   const scoped = clientRows.filter(
     (c) => c.isActive && (!clientIds || clientIds.includes(c.id)),
   );
-
-  // Todas as tarefas de topo com cliente (uma query, agrega em memória).
-  const taskRows = await db
-    .select({
-      clientId: tasks.clientId,
-      status: tasks.status,
-      dueDate: tasks.dueDate,
-      updatedAt: tasks.updatedAt,
-    })
-    .from(tasks)
-    .where(isNull(tasks.parentTaskId));
 
   const now = Date.now();
   const byClient = new Map<string, typeof taskRows>();
