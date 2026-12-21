@@ -21,7 +21,7 @@ export interface NotificationReader {
 /**
  * Cria notificações para usuários da organização. A organização é sempre
  * explícita: quem chama já sabe de qual agência é o evento (chamado, tarefa,
- * agente) e o DEFAULT Oxford da coluna não pode decidir por ele.
+ * agente) e o DEFAULT da coluna não deve decidir por ele.
  */
 export async function notifyUsers(
   organizationId: string,

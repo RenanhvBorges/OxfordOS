@@ -358,12 +358,14 @@ export async function setClientTeamAction(
 ): Promise<ClientActionResult> {
   const user = await requireClientAccess(clientId, "clientes.editar");
   const unique = [...new Set(userIds)];
-  await tenantDb(async (tx) => {
+  await tenantDb(async (tx, organizationId) => {
     await tx.delete(clientMembers).where(eq(clientMembers.clientId, clientId));
     if (unique.length > 0) {
       await tx
         .insert(clientMembers)
-        .values(unique.map((userId) => ({ clientId, userId, addedBy: user.id })));
+        .values(
+          unique.map((userId) => ({ organizationId, clientId, userId, addedBy: user.id })),
+        );
     }
   });
   revalidatePath(`/clientes/${clientId}`);

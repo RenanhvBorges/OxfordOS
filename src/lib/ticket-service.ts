@@ -25,8 +25,8 @@ import { log } from "@/lib/log";
  * Multi-tenant (Fase 2): funções do portal recebem a organização do cliente
  * logado (`CurrentClient.organizationId`); as do Modo Interno usam a do
  * colaborador (`user.organizationId`); o aviso de prazo percorre as
- * organizações em operação. Inserts gravam `organizationId` explícito (o
- * DEFAULT da coluna ainda é a Oxford). Avisos (`notifyUsers`) saem DEPOIS da
+ * organizações em operação. Inserts gravam `organizationId` explícito (não
+ * dependem do DEFAULT da coluna). Avisos (`notifyUsers`) saem DEPOIS da
  * transação.
  */
 

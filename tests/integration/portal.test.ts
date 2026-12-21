@@ -15,8 +15,8 @@ import {
 } from "@/lib/deliverable-service";
 
 // Portal do cliente com duas agências: o cliente da agência B só enxerga e
-// decide o que é dele, e tudo que o portal grava nasce na organização B (o
-// DEFAULT da coluna ainda é a Oxford — gravar sem org explícita seria bug).
+// decide o que é dele, e tudo que o portal grava nasce na organização B
+// (com org explícita, sem depender do DEFAULT da coluna).
 
 const raw = rawSql();
 const ORG_B = "00000000-0000-0000-0000-0000000000b2";

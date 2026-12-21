@@ -104,7 +104,7 @@ async function insertClientSession(
 ) {
   const sessionToken = randomBytes(32).toString("hex");
   const expiresAt = new Date(Date.now() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000);
-  // organizationId explícito: o DEFAULT da coluna é a Oxford (transição).
+  // organizationId explícito: a sessão é da org do contato, sem depender do DEFAULT.
   await tx.insert(clientSessions).values({
     organizationId,
     clientUserId,

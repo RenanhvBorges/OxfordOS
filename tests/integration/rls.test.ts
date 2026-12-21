@@ -82,6 +82,25 @@ test("toda tabela com organization_id tem RLS ligado (sem FORCE) e a política; 
   }
 });
 
+test("2e: default de organization_id é a org da transação em toda tabela tenant (nunca a Oxford fixa)", async () => {
+  const rows = await raw<{ table: string; def: string | null }[]>`
+    select c.table_name as table, c.column_default as def
+    from information_schema.columns c
+    where c.table_schema = 'public' and c.column_name = 'organization_id'`;
+  const tenant = rows.filter((r) => !(GLOBAL_TABLES as readonly string[]).includes(r.table));
+  assert.ok(tenant.length >= 40);
+  for (const r of tenant) {
+    assert.match(r.def ?? "", /current_setting\('app\.org_id'(::text)?, true\)/, `${r.table}: default`);
+    assert.doesNotMatch(r.def ?? "", new RegExp(OXFORD_ORG_ID), `${r.table}: default ainda é a Oxford`);
+  }
+  // Sem org marcada, o papel do app não grava: o WITH CHECK do RLS barra antes
+  // do NOT NULL (42501). Como dono, a falha é o NOT NULL (23502, em organizacoes.test.ts).
+  await assert.rejects(
+    asOrg(null, (tx) => tx`insert into tasks (title, area) values ('x', 'geral')`),
+    { code: "42501" },
+  );
+});
+
 test("papel do app: sem superusuário, sem BYPASSRLS e não é dono de nenhuma tabela", async () => {
   const [role] = await raw<{ rolsuper: boolean; rolbypassrls: boolean; rolcreaterole: boolean }[]>`
     select rolsuper, rolbypassrls, rolcreaterole from pg_roles where rolname = 'oxfordos_app'`;
@@ -123,11 +142,12 @@ test("WITH CHECK: não grava nem move linha para outra organização", async () 
     asOrg(ORG_B, (tx) => tx`insert into clients (organization_id, name) values (${OXFORD_ORG_ID}, 'Intruso')`),
     { code: "42501" },
   );
-  // Insert sem organization_id cai no DEFAULT (Oxford) e é barrado na B.
-  await assert.rejects(
-    asOrg(ORG_B, (tx) => tx`insert into clients (name) values ('Default Oxford')`),
-    { code: "42501" },
+  // Desde a 2e, insert sem organization_id pega a org da transação (B), não a Oxford.
+  const [semOrg] = await asOrg(ORG_B, (tx) =>
+    tx`insert into clients (name) values ('Default do contexto') returning id, organization_id`,
   );
+  assert.equal(semOrg.organization_id, ORG_B);
+  await raw`delete from clients where id = ${semOrg.id}`;
   await assert.rejects(
     asOrg(ORG_B, (tx) => tx`update clients set organization_id = ${OXFORD_ORG_ID} where id = ${CLI_B}`),
     { code: "42501" },

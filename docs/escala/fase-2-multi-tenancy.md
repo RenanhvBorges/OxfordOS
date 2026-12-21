@@ -9,7 +9,8 @@
 | 2b2… — refatoração por domínio | trocar `db` por `withTenant`/`systemDb` em lotes (tarefas, clientes, portal, chat, agentes, ads) e esvaziar a lista de legado | Não para a Oxford |
 | 2c — RLS | `ENABLE` (sem `FORCE`, ver 2c) + políticas, papel `oxfordos_app`, buscas de sistema, testes de isolamento A×B | Não (app ainda conecta como dono) |
 | 2d — troca de conexão | app lê `APP_DATABASE_URL` (papel `oxfordos_app`); migrações seguem no dono; conferência do papel na partida. O dono ativa o login e cria a variável | Só quando a variável existir; rollback = apagá-la e refazer o deploy |
-| 2e — contrair | default de `organization_id` passa a exigir contexto (falha fechada) | Inserção sem organização passa a falhar |
+| 2e — contrair | default de `organization_id` passa a ser a org da transação (sem contexto, falha fechada); scripts gravam a Oxford explícita; upsert de credencial no índice por org | Só para insert sem organização marcada (o app não tem nenhum, pelos testes) |
+| 2f — contrair (próximo) | apagar únicos globais (`roles.key`, chave primária de `platform_credentials.platform`); filiação como fonte de verdade de admin/ativo | A definir |
 
 ## 2a — o que as migrações fazem
 
@@ -278,6 +279,51 @@ Pré-requisito: a stack até a 2c mesclada e publicada, com o log do build mostr
 - **`.env` local**: não coloque `APP_DATABASE_URL` no `.env` usado pelos scripts (`db:seed`, `db:bootstrap-admin`, `db:demo`). Eles gravam sem organização e precisam do dono. Com o papel do app, falham no `WITH CHECK`, o que é falha fechada, não vazamento.
 - A partir daqui, **toda consulta nova precisa marcar a organização** (`withTenant`/`tenantDb`). Sem isso, ela volta vazia ou falha em produção. O CI já roda a suíte como `oxfordos_app`.
 
+## 2e — contrair: o default deixa de ser a Oxford
+
+Migrações `0030_limites_de_trava` (custom: `SET LOCAL lock_timeout = '3s'` e `statement_timeout = '60s'`) e `0031_default_org_do_contexto` (gerada do `schema.ts`). É o passo 8 do ADR-0003.
+
+- **O que muda**: em todas as 42 tabelas da organização, o default de `organization_id` deixa de ser a Oxford fixa e passa a ser `nullif(current_setting('app.org_id', true), '')::uuid`, a organização marcada na transação por `withTenant`.
+  - Insert **dentro** de `withTenant` que esqueça a org grava na org da transação (antes caía na Oxford). Para a Oxford, o resultado é o mesmo.
+  - Insert **fora** de qualquer organização marcada falha: como dono, pelo NOT NULL (`23502`); como `oxfordos_app`, antes disso pelo `WITH CHECK` do RLS (`42501`). Falha fechada, não grava em silêncio na Oxford.
+  - Linhas existentes não mudam. Trocar o default só altera o catálogo, sem reescrever tabela.
+- **Por que os limites de trava**: cada `ALTER ... SET DEFAULT` pega uma trava exclusiva (`ACCESS EXCLUSIVE`) na tabela e a **mantém até o commit** da transação, então as 42 travas se acumulam até o fim. Enquanto o ALTER espera uma trava, o app enfileira atrás dele; por isso a espera máxima é curta (`lock_timeout` de 3s).
+  - Conferido no código do Drizzle (`drizzle-orm/pg-core/dialect.js`, `migrate`): as migrações pendentes rodam numa só transação, então o `SET LOCAL` da 0030 vale para a 0031. Pelo mesmo motivo, dividir a 0031 em vários arquivos não encurtaria as travas.
+  - Estourou: a transação desfaz tudo, o build falha, a versão anterior continua no ar, e basta refazer o deploy.
+  - Risco aceito (hipótese, não reproduzido): uma transação do app que toque duas tabelas em ordem diferente da migração pode dar deadlock; o Postgres aborta uma das duas em ~1s (`deadlock_timeout`), e pode ser a do app (um erro isolado). A janela é de milissegundos (43 ms no smoke local); o ensaio no Neon mede o tempo real.
+- **Verificar antes que nenhum insert dependa do default** (exigência do ADR-0003):
+  - A suíte de integração inteira foi rodada como dono com o default novo. Insert fora de contexto falharia, e nenhum caminho do app falhou.
+  - Só caíram 4 fixtures de teste em SQL puro, que gravavam sem organização; foram corrigidas.
+  - Como `oxfordos_app`, insert fora de contexto já falhava desde a 2c (`WITH CHECK`).
+- **Scripts** (`db:seed`, `db:bootstrap-admin`, `db:demo`): gravam cargos, permissões de cargo, cargos de usuário, cliente e tarefas sem organização. Agora gravam a Oxford explícita e filtram os cargos por organização.
+  - O seed (inclusive rodado duas vezes) e o admin inicial foram executados num banco local migrado até a 0031.
+  - O `db:demo` foi conferido só nos tipos: rodá-lo é bloqueado pelas regras desta sessão.
+- **Credenciais globais** (`ads/credentials.ts`): o upsert passa a mirar o índice único `(organization_id, platform)` da 0027, e não a chave primária só em `platform`. Assim a chave antiga pode sair no próximo contrair (2f) sem quebrar o código no ar.
+- **Compatibilidade no deploy**: enquanto a 0031 aplica, o código anterior (2d) continua atendendo. Ele grava dentro de `withTenant`, então o default novo lhe dá a mesma org de antes. Nada no app grava fora de contexto, segundo os testes.
+- **Verificado**:
+  - Integração com 84 testes, como dono e como `oxfordos_app`.
+  - Teste de catálogo: toda tabela da organização tem o default da transação, nunca a Oxford fixa. O teste de mutação (tirar um ALTER da 0031) é pego.
+  - Smoke local nos dois modos: portal (link permanente e temporário), login, telas, crons, sessões gravadas na organização certa, sem erros.
+  - O banco de smoke migrou de 0029 para 0031 em 43 ms.
+
+### Ensaio recomendado antes do merge da 2e (dono)
+1. Neon → *Create branch* da produção (`ensaio-fase-2e`), com a 2d já aplicada. Copie a string **direta** do dono.
+2. `time DATABASE_URL="<string direta>" npm run db:migrate` no checkout da 2e. Anote o tempo e confira que não houve erro de `lock_timeout`.
+3. No SQL Editor da branch:
+   - `select count(*) from information_schema.columns where table_schema='public' and column_name='organization_id' and column_default like '%app.org_id%';` → 42;
+   - `insert into clients (name) values ('teste');` → deve **falhar** com "null value in column organization_id" (`23502`; o SQL Editor entra como dono — pelo papel do app seria o RLS, `42501`).
+4. Apague a branch.
+
+### Rollback da 2e
+- Reverter o deploy volta o código. O código anterior grava dentro de `withTenant` e funciona com o default novo.
+- Se for preciso voltar o default constante, só com **migração nova** (`SET DEFAULT '<id da Oxford>'`), nunca editando a 0031 (ADR-0003, tabela de rollback). Não deve ser necessário.
+- Depois do deploy, observe os logs (Vercel/Sentry) por `23502` ou `42501`: seria um insert fora de `withTenant`/`runAsOrg` num caminho que os testes não cobrem. É a falha fechada desejada (antes gravaria na Oxford em silêncio); corrija o caminho para informar a org, sem voltar o default.
+
+### Fica para a 2f (próximo contrair)
+- Apagar os únicos globais `roles.key` e a chave primária `platform_credentials(platform)`, trocando-a por `(organization_id, platform)`. Precisa de outra etapa porque o código no ar durante o deploy ainda usa o alvo antigo (expandir → migrar → contrair). Sem isso, uma 2ª agência não consegue ter cargos com as mesmas chaves.
+- Filiação como fonte de verdade de admin/ativo por organização (`organization_members`), em vez de `users.is_admin/is_active`. No mesmo passo: aceite de convite numa transação só e "último admin" com `FOR UPDATE`.
+- Tirar o fallback de `currentOrgId` (`lib/tenant-context.ts`) que, sem contexto e fora do modo estrito, usa a Oxford com aviso no log: desde a 2e é o único caminho que ainda cai na Oxford por omissão. Antes, conferir nos logs de produção que o aviso "operação sem organização no contexto" não aparece.
+
 ## Testes
 
 `tests/integration/organizacoes.test.ts` monta o banco como era antes (migrações 0000–0023), com dados (inclusive nos logs imutáveis), aplica as novas e confere: Oxford criada, membros copiados, toda linha com a Oxford, coluna NOT NULL + FK em toda tabela tenant, inserção "à moda antiga" vai para a Oxford, logs continuam imutáveis, o SQL de dados da 0025 roda duas vezes sem mudar nada (teste confirmado: sem `ON CONFLICT` ele falha) e todo nome em `GLOBAL_TABLES` existe no schema.
@@ -298,7 +344,8 @@ Pré-requisito: a stack até a 2c mesclada e publicada, com o log do build mostr
 - toda tabela fora de `GLOBAL_TABLES` tem `organization_id`, RLS ligado, sem `FORCE` e a política; as globais ficam sem RLS e sem política;
 - o papel não é superusuário, não tem `BYPASSRLS` nem é dono de tabela;
 - sem org (ausente ou `''`) não vê nem grava; com a org, vê e altera só as linhas dela (UPDATE/DELETE em outra org afetam 0 linhas);
-- `WITH CHECK` barra inserir com outra org, cair no DEFAULT Oxford e mover a linha;
+- `WITH CHECK` barra inserir com outra org e mover a linha; desde a 2e, insert sem org dentro da org B grava na B;
+- (2e) toda tabela da organização tem o default da transação, nunca a Oxford fixa, e sem org o insert é recusado (`42501`);
 - a cascata de FK funciona;
 - as funções de sistema devolvem a org sem contexto, só o papel executa e todas são `SECURITY DEFINER`;
 - sem UPDATE/DELETE nos logs imutáveis, sem DDL;
@@ -317,7 +364,7 @@ Quem pega tabela tenant esquecida: este teste (tabela no schema sem a coluna no 
 - **Custo**: `loadUserById` faz um SELECT a mais (filiação). Com `cache()` é uma vez por request; nos agentes, a cada chamada. Juntar num JOIN na refatoração, se o custo aparecer.
 
 - **Filiação defasada.** Depois da 2a, `users.is_admin`/`is_active` continuam sendo a fonte de verdade; usuários novos não ganham linha em `organization_members` e promoções/desativações não são copiadas. Nada lê essa tabela ainda. Na 2b, **antes** de trocar a leitura: gravar a filiação junto com o usuário (escrita dupla) e ressincronizar com `ON CONFLICT DO UPDATE` (não só ignorar), para um desativado não voltar ativo. Na 2e, uma só fonte de verdade.
-- **Default Oxford é temporário e perigoso.** Um INSERT que esqueça a org grava em silêncio na Oxford. Regra: **nenhuma organização além da Oxford em produção antes da 2e** (default removido, falha fechada). Na 2b, teste/lint que acuse INSERT tenant dependendo do default; na 2c, o `WITH CHECK` do RLS barra escrita na org errada.
+- **Default Oxford**: resolvido na 2e (default = org da transação; sem contexto, o insert falha). A regra "nenhuma organização além da Oxford em produção antes da 2e" continua valendo até a 2e estar no ar.
 - **Unicidades globais:** `roles.key` e `platform_credentials.platform` viram `unique(organization_id, …)` na 2b (ajustando os `onConflict` dos seeds). Tokens (`invitations`, `client_magic_links`, `client_sessions`, `users.email`) continuam únicos globais de propósito, mas sob RLS a busca por token precisa do caminho de sistema.
 - **Mesma org entre pai e filho:** a FK simples não impede `tasks.client_id` apontar para cliente de outra org. Avaliar FK composta `(organization_id, id)` nas relações críticas ou teste de consistência na 2c.
 - **Último admin:** quando `organization_members` virar fonte de verdade, impedir org sem admin ativo (2b).

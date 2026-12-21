@@ -11,9 +11,11 @@ import { log } from "./log";
  *    `runAsOrg(orgId, fn)`.
  * 2. Dentro de uma requisição do Modo Interno, vale a organização do usuário
  *    logado.
- * 3. Sem nenhum dos dois: em modo estrito (testes), erro. Em produção, até a
- *    2c, aviso no log e Oxford — a mesma garantia que o DEFAULT da coluna já
- *    dá hoje — para a Oxford não parar por um caminho ainda não migrado.
+ * 3. Sem nenhum dos dois: em modo estrito (testes), erro. Em produção, aviso
+ *    no log e Oxford, para a Oxford não parar por um caminho ainda não
+ *    migrado. Desde a 2e é o ÚNICO caminho que ainda cai na Oxford por
+ *    omissão (o DEFAULT da coluna passou a ser a org da transação): sai na 2f,
+ *    depois de conferir nos logs que o aviso não aparece.
  *
  * Funções que já recebem o usuário devem preferir
  * `withTenant(user.organizationId, …)`: é explícito e não depende de contexto.

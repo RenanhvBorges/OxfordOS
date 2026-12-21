@@ -39,14 +39,18 @@ export const ORG_STATUS = ["trial", "ativa", "suspensa", "cancelada"] as const;
 export type OrgStatus = (typeof ORG_STATUS)[number];
 
 /**
- * Coluna de organização das tabelas tenant. Default = Oxford durante a
- * transição (expandir → migrar → contrair, ADR-0003): ADD COLUMN com default
- * constante não reescreve a tabela nem dispara os triggers de imutabilidade.
+ * Coluna de organização das tabelas tenant.
+ *
+ * Default = organização da transação (`app.org_id`, marcada por `withTenant`).
+ * Sem organização marcada → NULL → o NOT NULL barra o INSERT (falha fechada).
+ * Até a 2e (contrair, ADR-0003) o default era a Oxford: um insert que
+ * esquecesse a org gravava em silêncio na Oxford. Mudar o default só altera o
+ * catálogo: não reescreve a tabela nem toca as linhas existentes.
  */
 const organizationIdColumn = () =>
   uuid("organization_id")
     .notNull()
-    .default(OXFORD_ORG_ID)
+    .default(sql`nullif(current_setting('app.org_id', true), '')::uuid`)
     .references(() => organizations.id);
 
 /**
