@@ -20,16 +20,20 @@ const DB_SISTEMA_PATH = {
   message: "systemDb só em arquivos de DB_SISTEMA (eslint.config.mjs): auth, tokens, filiação, crons.",
 };
 // Arquivos autorizados a usar systemDb (acesso sem organização).
+// Desde a 2c (RLS), systemDb só toca tabelas globais; token e domínio de
+// tabela da organização passam pelas buscas de sistema (orgOf…/shopifyShopOwners,
+// funções SECURITY DEFINER), que só dizem a organização.
 const DB_SISTEMA = [
   "src/lib/org-members.ts",
+  // Token do link e da sessão do portal (só as buscas de sistema).
   "src/lib/client-auth.ts",
   // Tabelas globais do Better Auth (users, sessions, accounts) e filiação.
   "src/lib/auth.ts",
   "src/lib/session.ts",
   "src/lib/users.ts",
-  // Token do convite: quem abre o link ainda não tem organização.
+  // Token do convite (busca de sistema) e flags globais do usuário.
   "src/lib/invitations.ts",
-  // Loja Shopify por domínio (OAuth e webhooks chegam sem organização).
+  // Loja Shopify por domínio (OAuth e webhooks chegam sem organização; só a busca de sistema).
   "src/lib/shopify/store.ts",
 ];
 
@@ -40,7 +44,8 @@ const eslintConfig = defineConfig([
   // (lib/db/tenant.ts) ou, nos poucos casos de sistema, `systemDb`
   // (lib/db/system.ts). Exceções: a própria camada de banco, scripts de
   // src/db, os arquivos de sistema e a lista de legado em refatoração.
-  // Defesa em profundidade: quem isola de verdade é o RLS (sub-PR 2c).
+  // Defesa em profundidade: o RLS (2c) é a segunda camada, que vale quando o
+  // app conectar como `oxfordos_app` (2d).
   {
     files: ["src/**/*.{ts,tsx}"],
     ignores: ["src/lib/db/**", "src/db/**", ...DB_SISTEMA, ...DB_LEGADO],

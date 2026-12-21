@@ -9,6 +9,7 @@ import {
   index,
   jsonb,
   integer,
+  pgPolicy,
 } from "drizzle-orm/pg-core";
 import { relations, sql } from "drizzle-orm";
 
@@ -47,6 +48,25 @@ const organizationIdColumn = () =>
     .notNull()
     .default(OXFORD_ORG_ID)
     .references(() => organizations.id);
+
+/**
+ * RLS (Fase 2c, ADR-0001): política única das tabelas tenant. Cada linha só é
+ * vista e gravada na transação cuja organização (`app.org_id`, definida por
+ * `withTenant`) é a dela. Sem organização definida → NULL → nenhuma linha
+ * (falha fechada). Vale para quem não é dono das tabelas (papel
+ * `oxfordos_app`, a partir da 2d); o dono — quem roda as migrações e, até a
+ * 2d, o app — não é filtrado, porque as tabelas NÃO usam FORCE.
+ * Toda tabela com `organizationIdColumn()` precisa desta política
+ * (o teste de schema confere).
+ */
+const tenantPolicy = () =>
+  pgPolicy("isolamento_por_organizacao", {
+    as: "permissive",
+    for: "all",
+    to: "public",
+    using: sql`organization_id = nullif(current_setting('app.org_id', true), '')::uuid`,
+    withCheck: sql`organization_id = nullif(current_setting('app.org_id', true), '')::uuid`,
+  });
 
 /** Tabelas globais (sem organization_id). Todas as demais são tenant. */
 export const GLOBAL_TABLES = [
@@ -171,7 +191,7 @@ export const invitations = pgTable(
     expiresAt: timestamp("expires_at").notNull(),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
-  (t) => [index("invitations_email_idx").on(t.email)],
+  (t) => [tenantPolicy(), index("invitations_email_idx").on(t.email)],
 );
 
 // Cargos que o convidado receberá ao aceitar (Admin escolhe ao convidar — §6.1).
@@ -186,7 +206,7 @@ export const invitationRoles = pgTable(
       .notNull()
       .references(() => roles.id, { onDelete: "cascade" }),
   },
-  (t) => [primaryKey({ columns: [t.invitationId, t.roleId] })],
+  (t) => [tenantPolicy(), primaryKey({ columns: [t.invitationId, t.roleId] })],
 );
 
 // ---------------------------------------------------------------------------
@@ -222,7 +242,7 @@ export const roles = pgTable(
   // Expandir (2b): chave única por organização. A unicidade global de `key`
   // continua até o sub-PR 2e (contrair), para o código em produção durante o
   // deploy seguir funcionando.
-  (t) => [uniqueIndex("roles_org_key_idx").on(t.organizationId, t.key)],
+  (t) => [tenantPolicy(), uniqueIndex("roles_org_key_idx").on(t.organizationId, t.key)],
 );
 
 // Catálogo fechado de permissões, organizado por módulo (seção 7 do PRD).
@@ -250,7 +270,7 @@ export const userRoles = pgTable(
     }),
     assignedAt: timestamp("assigned_at").notNull().defaultNow(),
   },
-  (t) => [primaryKey({ columns: [t.userId, t.roleId] })],
+  (t) => [tenantPolicy(), primaryKey({ columns: [t.userId, t.roleId] })],
 );
 
 // Ligação cargo → permissão, editável pelo Admin pela UI (sem deploy).
@@ -265,7 +285,7 @@ export const rolePermissions = pgTable(
       .notNull()
       .references(() => permissions.id, { onDelete: "cascade" }),
   },
-  (t) => [primaryKey({ columns: [t.roleId, t.permissionId] })],
+  (t) => [tenantPolicy(), primaryKey({ columns: [t.roleId, t.permissionId] })],
 );
 
 // ---------------------------------------------------------------------------
@@ -299,7 +319,7 @@ export const clients = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
-  (t) => [index("clients_pm_idx").on(t.pmId)],
+  (t) => [tenantPolicy(), index("clients_pm_idx").on(t.pmId)],
 );
 
 // Equipe vinculada ao cliente (além do PM): gestores de tráfego "elencados"
@@ -318,6 +338,7 @@ export const clientMembers = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => [
+    tenantPolicy(),
     primaryKey({ columns: [t.clientId, t.userId] }),
     index("client_members_user_idx").on(t.userId),
   ],
@@ -343,6 +364,7 @@ export const clientUsers = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => [
+    tenantPolicy(),
     uniqueIndex("client_users_email_idx").on(t.clientId, t.email),
     uniqueIndex("client_users_access_token_idx").on(t.accessTokenHash),
   ],
@@ -458,6 +480,7 @@ export const tasks = pgTable(
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
   (t) => [
+    tenantPolicy(),
     index("tasks_assignee_idx").on(t.assigneeId),
     index("tasks_assignee_agent_idx").on(t.assigneeAgentId),
     index("tasks_client_idx").on(t.clientId),
@@ -487,7 +510,7 @@ export const taskLinks = pgTable(
     }),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
-  (t) => [index("task_links_task_idx").on(t.taskId)],
+  (t) => [tenantPolicy(), index("task_links_task_idx").on(t.taskId)],
 );
 
 // Trilha de atividade por tarefa (auditoria — decisão D13).
@@ -508,7 +531,7 @@ export const taskActivity = pgTable(
     detail: text("detail"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
-  (t) => [index("task_activity_task_idx").on(t.taskId)],
+  (t) => [tenantPolicy(), index("task_activity_task_idx").on(t.taskId)],
 );
 
 // ---------------------------------------------------------------------------
@@ -544,6 +567,7 @@ export const sosRequests = pgTable(
     resolvedAt: timestamp("resolved_at"),
   },
   (t) => [
+    tenantPolicy(),
     index("sos_task_idx").on(t.taskId),
     index("sos_area_status_idx").on(t.area, t.status),
   ],
@@ -568,7 +592,7 @@ export const qualityAudits = pgTable(
     notes: text("notes"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
-  (t) => [index("audits_task_idx").on(t.taskId)],
+  (t) => [tenantPolicy(), index("audits_task_idx").on(t.taskId)],
 );
 
 // ---------------------------------------------------------------------------
@@ -607,6 +631,7 @@ export const deliverables = pgTable(
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
   (t) => [
+    tenantPolicy(),
     index("deliverables_client_idx").on(t.clientId),
     index("deliverables_status_idx").on(t.status),
   ],
@@ -624,7 +649,7 @@ export const deliverableLinks = pgTable(
     url: text("url").notNull(),
     title: text("title"),
   },
-  (t) => [index("deliverable_links_idx").on(t.deliverableId)],
+  (t) => [tenantPolicy(), index("deliverable_links_idx").on(t.deliverableId)],
 );
 
 /**
@@ -651,7 +676,7 @@ export const approvalLog = pgTable(
     decidedByName: text("decided_by_name"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
-  (t) => [index("approval_log_deliverable_idx").on(t.deliverableId)],
+  (t) => [tenantPolicy(), index("approval_log_deliverable_idx").on(t.deliverableId)],
 );
 
 // Magic link de acesso do cliente ao portal (login sem senha — decisão D18).
@@ -668,7 +693,7 @@ export const clientMagicLinks = pgTable(
     usedAt: timestamp("used_at"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
-  (t) => [index("client_magic_links_user_idx").on(t.clientUserId)],
+  (t) => [tenantPolicy(), index("client_magic_links_user_idx").on(t.clientUserId)],
 );
 
 // Sessão do cliente no portal (isolada da sessão de colaborador).
@@ -681,7 +706,7 @@ export const clientSessions = pgTable("client_sessions", {
   token: text("token").notNull().unique(),
   expiresAt: timestamp("expires_at").notNull(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+}, () => [tenantPolicy()]);
 
 // ---------------------------------------------------------------------------
 // Chamados do portal do cliente (pedidos à Oxford, respondidos pelo PM)
@@ -726,6 +751,7 @@ export const supportTickets = pgTable(
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
   (t) => [
+    tenantPolicy(),
     index("support_tickets_client_idx").on(t.clientId),
     index("support_tickets_status_due_idx").on(t.status, t.dueAt),
   ],
@@ -749,7 +775,7 @@ export const ticketMessages = pgTable(
     body: text("body").notNull(),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
-  (t) => [index("ticket_messages_ticket_idx").on(t.ticketId)],
+  (t) => [tenantPolicy(), index("ticket_messages_ticket_idx").on(t.ticketId)],
 );
 
 // Notificações in-app dos colaboradores (a plataforma não envia e-mail — D20).
@@ -768,7 +794,7 @@ export const notifications = pgTable(
     readAt: timestamp("read_at"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
-  (t) => [index("notifications_user_idx").on(t.userId, t.readAt)],
+  (t) => [tenantPolicy(), index("notifications_user_idx").on(t.userId, t.readAt)],
 );
 
 // ---------------------------------------------------------------------------
@@ -795,7 +821,7 @@ export const chatMessages = pgTable(
     // Apagar é lógico: a conversa mostra "mensagem apagada", sem buraco.
     deletedAt: timestamp("deleted_at"),
   },
-  (t) => [index("chat_messages_client_idx").on(t.clientId, t.createdAt)],
+  (t) => [tenantPolicy(), index("chat_messages_client_idx").on(t.clientId, t.createdAt)],
 );
 
 // Até onde cada pessoa leu o chat de cada cliente (base das não lidas).
@@ -811,7 +837,7 @@ export const chatReads = pgTable(
       .references(() => users.id, { onDelete: "cascade" }),
     lastReadAt: timestamp("last_read_at").notNull().defaultNow(),
   },
-  (t) => [primaryKey({ columns: [t.clientId, t.userId] })],
+  (t) => [tenantPolicy(), primaryKey({ columns: [t.clientId, t.userId] })],
 );
 
 // ---------------------------------------------------------------------------
@@ -830,7 +856,7 @@ export const customMetrics = pgTable("custom_metrics", {
   createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
-});
+}, () => [tenantPolicy()]);
 
 // ---------------------------------------------------------------------------
 // Onboarding de clientes: modelo de etapas (editável pelo admin) que vira
@@ -876,7 +902,7 @@ export const onboardingTemplateSteps = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
-  (t) => [index("onboarding_template_steps_position_idx").on(t.position)],
+  (t) => [tenantPolicy(), index("onboarding_template_steps_position_idx").on(t.position)],
 );
 
 export const ONBOARDING_STATUS = ["em_andamento", "concluido"] as const;
@@ -896,7 +922,7 @@ export const clientOnboardings = pgTable("client_onboardings", {
   completedAt: timestamp("completed_at"),
   createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+}, () => [tenantPolicy()]);
 
 export const clientOnboardingSteps = pgTable(
   "client_onboarding_steps",
@@ -920,6 +946,7 @@ export const clientOnboardingSteps = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => [
+    tenantPolicy(),
     index("client_onboarding_steps_onboarding_idx").on(t.onboardingId),
     uniqueIndex("client_onboarding_steps_task_idx").on(t.taskId),
   ],
@@ -958,6 +985,7 @@ export const clientIntegrations = pgTable(
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
   (t) => [
+    tenantPolicy(),
     // Um cliente pode ter várias contas da mesma plataforma (uma por ID).
     uniqueIndex("client_integration_uniq").on(
       t.clientId,
@@ -990,7 +1018,7 @@ export const platformCredentials = pgTable(
   },
   // Expandir (2b): uma credencial por plataforma POR organização. A chave
   // primária só em `platform` sai no sub-PR 2e (contrair).
-  (t) => [uniqueIndex("platform_credentials_org_platform_idx").on(t.organizationId, t.platform)],
+  (t) => [tenantPolicy(), uniqueIndex("platform_credentials_org_platform_idx").on(t.organizationId, t.platform)],
 );
 
 /**
@@ -1018,6 +1046,7 @@ export const metricSnapshots = pgTable(
     collectedAt: timestamp("collected_at").notNull().defaultNow(),
   },
   (t) => [
+    tenantPolicy(),
     index("metric_snapshots_lookup_idx").on(t.clientId, t.platform, t.period),
     index("metric_snapshots_integration_idx").on(t.integrationId, t.period),
     index("metric_snapshots_collected_idx").on(t.collectedAt),
@@ -1047,7 +1076,7 @@ export const aiProviders = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
-  (t) => [index("ai_providers_owner_idx").on(t.ownerId)],
+  (t) => [tenantPolicy(), index("ai_providers_owner_idx").on(t.ownerId)],
 );
 
 /**
@@ -1084,7 +1113,7 @@ export const aiAgents = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
-  (t) => [index("ai_agents_owner_idx").on(t.ownerId)],
+  (t) => [tenantPolicy(), index("ai_agents_owner_idx").on(t.ownerId)],
 );
 
 // "chat" = chat privado do PM ou chamada @agente no chat da equipe (esta tem `clientId`).
@@ -1130,6 +1159,7 @@ export const agentSchedules = pgTable(
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
   (t) => [
+    tenantPolicy(),
     index("agent_schedules_agent_idx").on(t.agentId),
     index("agent_schedules_due_idx").on(t.enabled, t.nextRunAt),
   ],
@@ -1164,7 +1194,7 @@ export const agentRuns = pgTable(
     startedAt: timestamp("started_at").notNull().defaultNow(),
     finishedAt: timestamp("finished_at"),
   },
-  (t) => [index("agent_runs_agent_idx").on(t.agentId, t.startedAt)],
+  (t) => [tenantPolicy(), index("agent_runs_agent_idx").on(t.agentId, t.startedAt)],
 );
 
 // Chat privado do PM com cada um dos seus agentes (a aba "Testar" é um sandbox à parte).
@@ -1182,7 +1212,7 @@ export const agentChatMessages = pgTable(
     runId: uuid("run_id").references(() => agentRuns.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
-  (t) => [index("agent_chat_messages_agent_idx").on(t.agentId, t.createdAt)],
+  (t) => [tenantPolicy(), index("agent_chat_messages_agent_idx").on(t.agentId, t.createdAt)],
 );
 
 // Conversa da aba "Testar" (sem ferramentas). author: "usuario" | "agente".
@@ -1199,7 +1229,7 @@ export const agentTestMessages = pgTable(
     runId: uuid("run_id").references(() => agentRuns.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
-  (t) => [index("agent_test_messages_agent_idx").on(t.agentId, t.createdAt)],
+  (t) => [tenantPolicy(), index("agent_test_messages_agent_idx").on(t.agentId, t.createdAt)],
 );
 
 // ---------------------------------------------------------------------------
@@ -1220,6 +1250,7 @@ export const agentClients = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => [
+    tenantPolicy(),
     primaryKey({ columns: [t.agentId, t.clientId] }),
     index("agent_clients_client_idx").on(t.clientId),
   ],
@@ -1250,7 +1281,7 @@ export const clientDocuments = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("client_documents_path_uniq").on(t.clientId, t.path)],
+  (t) => [tenantPolicy(), uniqueIndex("client_documents_path_uniq").on(t.clientId, t.path)],
 );
 
 // Histórico de versões (só acrescenta): permite ver quem mudou o quê e voltar atrás.
@@ -1269,7 +1300,7 @@ export const clientDocumentVersions = pgTable(
     authorName: text("author_name").notNull(),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("client_document_versions_uniq").on(t.documentId, t.version)],
+  (t) => [tenantPolicy(), uniqueIndex("client_document_versions_uniq").on(t.documentId, t.version)],
 );
 
 // Memória própria de cada agente: carregada no contexto a cada execução, atualizada por ele ou pelo dono.
@@ -1281,7 +1312,7 @@ export const agentMemories = pgTable("agent_memories", {
   content: text("content").notNull().default(""),
   version: integer("version").notNull().default(1),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
-});
+}, () => [tenantPolicy()]);
 
 // Cada chamada de ferramenta feita numa execução (auditoria, e base do supervisor).
 export const agentRunSteps = pgTable(
@@ -1301,7 +1332,7 @@ export const agentRunSteps = pgTable(
     durationMs: integer("duration_ms"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
-  (t) => [index("agent_run_steps_run_idx").on(t.runId, t.idx)],
+  (t) => [tenantPolicy(), index("agent_run_steps_run_idx").on(t.runId, t.idx)],
 );
 
 // ---------------------------------------------------------------------------
@@ -1525,6 +1556,7 @@ export const agentActionLog = pgTable(
     undoOfId: uuid("undo_of_id"),
   },
   (t) => [
+    tenantPolicy(),
     index("agent_action_log_agent_idx").on(t.agentId, t.createdAt),
     index("agent_action_log_client_idx").on(t.clientId, t.createdAt),
     index("agent_action_log_undo_idx").on(t.undoOfId),

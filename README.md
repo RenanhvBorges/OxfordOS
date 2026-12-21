@@ -198,12 +198,15 @@ Acesse http://localhost:3000 e entre com o admin criado no passo 4.
   `TEST_DATABASE_URL` apontando para um Postgres **local** cujo banco termine
   em `_test` (ex.: `postgres://postgres:senha@localhost:5432/oxfordos_test`).
   O teste apaga e recria o schema; por isso recusa qualquer outro endereço
-  (nunca roda contra o Neon).
+  (nunca roda contra o Neon). Com `TEST_AS_APP_ROLE=true`, o app conecta como
+  o papel `oxfordos_app` (sem `BYPASSRLS`) e a suíte roda sob o RLS.
+  Não rode duas suítes ao mesmo tempo no mesmo banco: cada uma zera o schema.
 - Usa o executor nativo do Node (`node --test`) com `tsx`, sem dependência
   extra de teste.
 - Testes nunca chamam APIs reais (Meta, Google, Shopify, IA).
 - **CI** (`.github/workflows/ci.yml`) roda em todo PR: lint, tipos, testes de
-  unidade, testes de integração num Postgres efêmero, checagem de que
+  unidade, testes de integração num Postgres efêmero (como dono e como papel
+  do app, sob RLS), checagem de que
   `schema.ts` está em dia com as migrações, e `build:app`. Não usa segredos.
 
 ## Monitoramento de erros (Sentry) e logs

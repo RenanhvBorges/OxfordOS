@@ -67,6 +67,13 @@ jobs:
       - name: Testes de integração (Postgres efêmero)
         run: npm run test:integration
 
+      - name: Testes de integração como papel do app (RLS ativo)
+        # Mesma suíte conectando como oxfordos_app (sem BYPASSRLS, não dono):
+        # prova que todo acesso do app marca a organização antes da troca da 2d.
+        run: npm run test:integration
+        env:
+          TEST_AS_APP_ROLE: "true"
+
       - name: Schema em dia com as migrações
         # Falha se alguém mudou schema.ts sem rodar `npm run db:generate`.
         run: |
