@@ -1,5 +1,6 @@
 import "server-only";
-import { db } from "@/db";
+import { tenantDb } from "@/lib/tenant-context";
+import { withTenant } from "@/lib/db/tenant";
 import { agentChatMessages, agentRuns, agentTestMessages, aiAgents } from "@/db/schema";
 import { and, asc, desc, eq } from "drizzle-orm";
 import type { ChatTurn } from "./providers";
@@ -14,6 +15,7 @@ import { isUuid, MAX_TEST_MESSAGE } from "./meta";
  *  - "teste": a aba Testar, um sandbox sem ferramentas;
  *  - "chat": o chat privado do PM (as ferramentas entram nas próximas etapas).
  * Só o dono acessa (toda consulta confere ai_agents.owner_id).
+ * Multi-tenant: filtro explícito da organização do contexto em toda consulta.
  */
 
 export type ConvoKind = "teste" | "chat";
@@ -51,13 +53,22 @@ export type TestMessageDTO = ConvoMessageDTO;
 export async function listConversation(kind: ConvoKind, ownerId: string, agentId: string): Promise<ConvoMessageDTO[]> {
   const t = TABLES[kind];
   if (!isUuid(agentId)) return [];
-  const rows = await db
-    .select({ m: t, run: agentRuns })
-    .from(t)
-    .innerJoin(aiAgents, eq(aiAgents.id, t.agentId))
-    .leftJoin(agentRuns, eq(agentRuns.id, t.runId))
-    .where(and(eq(t.agentId, agentId), eq(aiAgents.ownerId, ownerId)))
-    .orderBy(asc(t.createdAt));
+  const rows = await tenantDb((tx, orgId) =>
+    tx
+      .select({ m: t, run: agentRuns })
+      .from(t)
+      .innerJoin(aiAgents, eq(aiAgents.id, t.agentId))
+      .leftJoin(agentRuns, eq(agentRuns.id, t.runId))
+      .where(
+        and(
+          eq(t.organizationId, orgId),
+          eq(t.agentId, agentId),
+          eq(aiAgents.ownerId, ownerId),
+          eq(aiAgents.organizationId, orgId),
+        ),
+      )
+      .orderBy(asc(t.createdAt)),
+  );
   return rows.map(({ m, run }) => ({
     id: m.id,
     author: m.author === "agente" ? "agente" : "usuario",
@@ -72,15 +83,18 @@ export async function listConversation(kind: ConvoKind, ownerId: string, agentId
 
 export async function clearConversation(kind: ConvoKind, ownerId: string, agentId: string): Promise<boolean> {
   if (!isUuid(agentId)) return false;
-  const [agent] = await db
-    .select({ id: aiAgents.id })
-    .from(aiAgents)
-    .where(and(eq(aiAgents.id, agentId), eq(aiAgents.ownerId, ownerId)))
-    .limit(1);
-  if (!agent) return false;
-  // O log de execuções (agent_runs) é preservado; só a conversa é limpa.
-  await db.delete(TABLES[kind]).where(eq(TABLES[kind].agentId, agentId));
-  return true;
+  return tenantDb(async (tx, orgId) => {
+    const [agent] = await tx
+      .select({ id: aiAgents.id })
+      .from(aiAgents)
+      .where(and(eq(aiAgents.id, agentId), eq(aiAgents.ownerId, ownerId), eq(aiAgents.organizationId, orgId)))
+      .limit(1);
+    if (!agent) return false;
+    // O log de execuções (agent_runs) é preservado; só a conversa é limpa.
+    const t = TABLES[kind];
+    await tx.delete(t).where(and(eq(t.agentId, agentId), eq(t.organizationId, orgId)));
+    return true;
+  });
 }
 
 export async function sendConversationMessage(
@@ -98,12 +112,15 @@ export async function sendConversationMessage(
     return { ok: false, error: `A mensagem pode ter até ${MAX_TEST_MESSAGE} caracteres.` };
   }
 
-  const [agent] = await db
-    .select()
-    .from(aiAgents)
-    .where(and(eq(aiAgents.id, agentId), eq(aiAgents.ownerId, ownerId)))
-    .limit(1);
+  const [agent] = await tenantDb((tx, orgId) =>
+    tx
+      .select()
+      .from(aiAgents)
+      .where(and(eq(aiAgents.id, agentId), eq(aiAgents.ownerId, ownerId), eq(aiAgents.organizationId, orgId)))
+      .limit(1),
+  );
   if (!agent) return { ok: false, error: "Agente não encontrado." };
+  const orgId = agent.organizationId;
   if (!agent.isActive) return { ok: false, error: "O agente está pausado. Ative-o para conversar." };
   if (!agent.providerId) return { ok: false, error: "Escolha uma chave de IA para o agente." };
 
@@ -111,12 +128,14 @@ export async function sendConversationMessage(
   if (!key) return { ok: false, error: "A chave de IA do agente não foi encontrada ou está ilegível." };
 
   // Histórico antes de gravar a mensagem nova.
-  const previous = await db
-    .select()
-    .from(t)
-    .where(eq(t.agentId, agentId))
-    .orderBy(desc(t.createdAt))
-    .limit(HISTORY_WINDOW);
+  const previous = await withTenant(orgId, (tx) =>
+    tx
+      .select()
+      .from(t)
+      .where(and(eq(t.agentId, agentId), eq(t.organizationId, orgId)))
+      .orderBy(desc(t.createdAt))
+      .limit(HISTORY_WINDOW),
+  );
   const history: ChatTurn[] = previous.reverse().map((m) => ({
     role: m.author === "agente" ? "assistant" : "user",
     content: m.body,
@@ -132,7 +151,7 @@ export async function sendConversationMessage(
     input: message,
     // A mensagem nunca fica gravada sem a execução correspondente.
     inTx: async (tx) => {
-      await tx.insert(t).values({ agentId, author: "usuario", body: message });
+      await tx.insert(t).values({ organizationId: orgId, agentId, author: "usuario", body: message });
     },
   });
   if ("limit" in run) return { ok: false, error: run.limit };
@@ -158,7 +177,9 @@ export async function sendConversationMessage(
     tooling,
   });
   if (!res.ok) return res;
-  await db.insert(t).values({ agentId, author: "agente", body: res.text, runId: run.id });
+  await withTenant(orgId, (tx) =>
+    tx.insert(t).values({ organizationId: orgId, agentId, author: "agente", body: res.text, runId: run.id }),
+  );
   return { ok: true };
 }
 
@@ -170,15 +191,23 @@ export const runTestMessage = (ownerId: string, agentId: string, message: string
 
 /** Última mensagem do chat privado de cada agente do dono (para a lista lateral). */
 export async function lastChatPreviews(ownerId: string): Promise<Map<string, { body: string; at: string }>> {
-  const rows = await db
-    .selectDistinctOn([agentChatMessages.agentId], {
-      agentId: agentChatMessages.agentId,
-      body: agentChatMessages.body,
-      createdAt: agentChatMessages.createdAt,
-    })
-    .from(agentChatMessages)
-    .innerJoin(aiAgents, eq(aiAgents.id, agentChatMessages.agentId))
-    .where(eq(aiAgents.ownerId, ownerId))
-    .orderBy(agentChatMessages.agentId, desc(agentChatMessages.createdAt));
+  const rows = await tenantDb((tx, orgId) =>
+    tx
+      .selectDistinctOn([agentChatMessages.agentId], {
+        agentId: agentChatMessages.agentId,
+        body: agentChatMessages.body,
+        createdAt: agentChatMessages.createdAt,
+      })
+      .from(agentChatMessages)
+      .innerJoin(aiAgents, eq(aiAgents.id, agentChatMessages.agentId))
+      .where(
+        and(
+          eq(agentChatMessages.organizationId, orgId),
+          eq(aiAgents.ownerId, ownerId),
+          eq(aiAgents.organizationId, orgId),
+        ),
+      )
+      .orderBy(agentChatMessages.agentId, desc(agentChatMessages.createdAt)),
+  );
   return new Map(rows.map((r) => [r.agentId, { body: r.body, at: r.createdAt.toISOString() }]));
 }

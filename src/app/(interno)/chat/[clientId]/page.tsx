@@ -35,7 +35,7 @@ export default async function ChatClientPage({
   const [messages, callableAgents, typing] = await Promise.all([
     listMessages(user, clientId),
     client.isActive ? listCallableAgents(user, clientId) : Promise.resolve([]),
-    listTypingAgents(clientId),
+    listTypingAgents(user, clientId),
   ]);
   await markChatRead(user, clientId);
 

@@ -80,7 +80,7 @@ export async function deleteScheduleAction(agentId: string, scheduleId: string):
 export async function runScheduleNowAction(agentId: string, scheduleId: string): Promise<ScheduleActionResult> {
   const auth = await agentsUserOrError();
   if (!auth.ok) return auth;
-  const res = await runScheduleNow(auth.user.id, scheduleId);
+  const res = await runScheduleNow(auth.user, scheduleId);
   revalidatePath(`/agentes/${agentId}`);
   return res.ok ? { ok: true, message: "Execução concluída. O resultado está na aba Log." } : { ok: false, error: res.error };
 }

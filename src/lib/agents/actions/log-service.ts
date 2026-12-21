@@ -1,5 +1,5 @@
 import "server-only";
-import { db } from "@/db";
+import { tenantDb } from "@/lib/tenant-context";
 import { agentActionLog, aiAgents } from "@/db/schema";
 import { and, desc, eq } from "drizzle-orm";
 
@@ -26,18 +26,26 @@ export interface ActionLogDTO {
 
 /** Log de ações do agente (só do dono). */
 export async function listActionLog(ownerId: string, agentId: string, limit = 100): Promise<ActionLogDTO[]> {
-  const [own] = await db
-    .select({ id: aiAgents.id })
-    .from(aiAgents)
-    .where(and(eq(aiAgents.id, agentId), eq(aiAgents.ownerId, ownerId)))
-    .limit(1);
-  if (!own) return [];
-  const rows = await db
-    .select()
-    .from(agentActionLog)
-    .where(and(eq(agentActionLog.agentId, agentId), eq(agentActionLog.ownerUserId, ownerId)))
-    .orderBy(desc(agentActionLog.createdAt))
-    .limit(limit);
+  const rows = await tenantDb(async (tx, orgId) => {
+    const [own] = await tx
+      .select({ id: aiAgents.id })
+      .from(aiAgents)
+      .where(and(eq(aiAgents.id, agentId), eq(aiAgents.ownerId, ownerId), eq(aiAgents.organizationId, orgId)))
+      .limit(1);
+    if (!own) return [];
+    return tx
+      .select()
+      .from(agentActionLog)
+      .where(
+        and(
+          eq(agentActionLog.agentId, agentId),
+          eq(agentActionLog.ownerUserId, ownerId),
+          eq(agentActionLog.organizationId, orgId),
+        ),
+      )
+      .orderBy(desc(agentActionLog.createdAt))
+      .limit(limit);
+  });
   const undone = new Set(rows.filter((r) => r.undoOfId && r.status === "executada").map((r) => r.undoOfId as string));
   return rows.map((r) => ({
     id: r.id,

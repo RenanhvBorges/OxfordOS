@@ -2,7 +2,6 @@ import "server-only";
 import { isSampleMode } from "@/lib/ads";
 import { PERIODS, AdsApiError, type CampaignMetrics, type MetricTotals, type Period } from "@/lib/ads/types";
 import { buildPerformanceBlocks } from "@/lib/metrics-service";
-import { currentOrgId } from "@/lib/tenant-context";
 import type { ToolOutcome } from "../providers/types";
 import { OBJECT_TYPES, type ObjectType } from "../actions/catalog";
 import { pickIntegration, openAdapter } from "../actions/executor";
@@ -36,14 +35,14 @@ function line(label: string, t: MetricTotals): string {
   return `${label}: gasto ${num(t.spend)} · impr. ${t.impressions} · cliques ${t.clicks} · resultados ${t.conversions} · receita ${num(t.revenue)} · CTR ${r.ctr} · CPA ${r.cpa} · ROAS ${r.roas}`;
 }
 
-export async function readCampaigns(clientId: string, a: Record<string, unknown>): Promise<ToolOutcome> {
+export async function readCampaigns(orgId: string, clientId: string, a: Record<string, unknown>): Promise<ToolOutcome> {
   const period = (typeof a.periodo === "string" ? a.periodo : "last_7d") as Period;
   if (!PERIODS.includes(period)) return { ok: false, output: `Período inválido. Use: ${PERIODS.join(", ")}.` };
   const view = a.visao === "diario" || a.visao === "campanhas" ? a.visao : "resumo";
   const onlyPlatform = a.plataforma === "meta_ads" || a.plataforma === "google_ads" ? a.plataforma : null;
 
   // Agentes rodam com a organização declarada (runAsOrg) pelo executor.
-  const blocks = (await buildPerformanceBlocks(await currentOrgId(), clientId)).filter((b) => !onlyPlatform || b.platform === onlyPlatform);
+  const blocks = (await buildPerformanceBlocks(orgId, clientId)).filter((b) => !onlyPlatform || b.platform === onlyPlatform);
   if (blocks.length === 0) return { ok: true, output: "O cliente não tem integração de anúncios conectada." };
 
   const out: string[] = [];
@@ -79,6 +78,7 @@ export async function readCampaigns(clientId: string, a: Record<string, unknown>
 }
 
 export async function liveState(
+  orgId: string,
   clientId: string,
   a: Record<string, unknown>,
   counter: { reads: number },
@@ -88,7 +88,7 @@ export async function liveState(
   const platform = typeof a.plataforma === "string" ? a.plataforma : "";
   const type = a.objeto_tipo;
   if (!OBJECT_TYPES.includes(type as ObjectType)) return { ok: false, output: "objeto_tipo inválido (campanha, conjunto ou anuncio)." };
-  const picked = await pickIntegration(clientId, platform, typeof a.conta === "string" ? a.conta : undefined);
+  const picked = await pickIntegration(orgId, clientId, platform, typeof a.conta === "string" ? a.conta : undefined);
   if (!picked.ok) return { ok: false, output: picked.error };
   try {
     const adapter = await openAdapter(picked.integration);

@@ -1,5 +1,5 @@
 import "server-only";
-import { db } from "@/db";
+import { tenantDb } from "@/lib/tenant-context";
 import { agentClients, agentRuns, clients, agentSchedules, aiAgents, aiProviders, type AiProviderKind } from "@/db/schema";
 import { and, desc, eq, gte, inArray, isNotNull, min, sql } from "drizzle-orm";
 import { MAX_INSTRUCTIONS } from "./meta";
@@ -82,19 +82,25 @@ export interface AgentDTO {
   updatedAt: string;
 }
 
+// Multi-tenant: todas as funções rodam na organização do usuário logado (tenantDb) e
+// filtram organization_id explicitamente; o dono continua sendo o filtro de acesso.
 async function selectAgents(ownerId: string, id?: string): Promise<AgentDTO[]> {
-  const rows = await db
-    .select({ agent: aiAgents, providerLabel: aiProviders.label, providerKind: aiProviders.provider })
-    .from(aiAgents)
-    .leftJoin(aiProviders, eq(aiProviders.id, aiAgents.providerId))
-    .where(id ? and(eq(aiAgents.ownerId, ownerId), eq(aiAgents.id, id)) : eq(aiAgents.ownerId, ownerId))
-    .orderBy(desc(aiAgents.updatedAt));
-  const links = rows.length
-    ? await db
-        .select({ agentId: agentClients.agentId, clientId: agentClients.clientId })
-        .from(agentClients)
-        .where(inArray(agentClients.agentId, rows.map((r) => r.agent.id)))
-    : [];
+  const { rows, links } = await tenantDb(async (tx, orgId) => {
+    const own = and(eq(aiAgents.organizationId, orgId), eq(aiAgents.ownerId, ownerId));
+    const rows = await tx
+      .select({ agent: aiAgents, providerLabel: aiProviders.label, providerKind: aiProviders.provider })
+      .from(aiAgents)
+      .leftJoin(aiProviders, and(eq(aiProviders.id, aiAgents.providerId), eq(aiProviders.organizationId, orgId)))
+      .where(id ? and(own, eq(aiAgents.id, id)) : own)
+      .orderBy(desc(aiAgents.updatedAt));
+    const links = rows.length
+      ? await tx
+          .select({ agentId: agentClients.agentId, clientId: agentClients.clientId })
+          .from(agentClients)
+          .where(and(eq(agentClients.organizationId, orgId), inArray(agentClients.agentId, rows.map((r) => r.agent.id))))
+      : [];
+    return { rows, links };
+  });
   return rows.map((r) => ({
     ...resolveAppearance({ id: r.agent.id, avatarSeed: r.agent.avatarSeed, color: r.agent.color }),
     id: r.agent.id,
@@ -169,11 +175,14 @@ async function validate(owner: CurrentUser, input: AgentInput, currentClientIds:
 
   let providerId: string | null = null;
   if (input.providerId) {
-    const [p] = await db
-      .select({ id: aiProviders.id })
-      .from(aiProviders)
-      .where(and(eq(aiProviders.id, input.providerId), eq(aiProviders.ownerId, ownerId)))
-      .limit(1);
+    const providerKey = input.providerId;
+    const [p] = await tenantDb((tx, orgId) =>
+      tx
+        .select({ id: aiProviders.id })
+        .from(aiProviders)
+        .where(and(eq(aiProviders.organizationId, orgId), eq(aiProviders.id, providerKey), eq(aiProviders.ownerId, ownerId)))
+        .limit(1),
+    );
     if (!p) return { ok: false, error: "Chave de IA não encontrada." };
     providerId = p.id;
   }
@@ -226,7 +235,9 @@ async function validate(owner: CurrentUser, input: AgentInput, currentClientIds:
     const visible = await visibleClientIdsFor(owner);
     const bad = clientIds.filter((c) => !currentClientIds.includes(c) && visible !== "all" && !visible.includes(c));
     if (bad.length) return { ok: false, error: "Você não tem acesso a um dos clientes escolhidos." };
-    const found = await db.select({ id: clients.id }).from(clients).where(inArray(clients.id, clientIds));
+    const found = await tenantDb((tx, orgId) =>
+      tx.select({ id: clients.id }).from(clients).where(and(eq(clients.organizationId, orgId), inArray(clients.id, clientIds))),
+    );
     if (found.length !== clientIds.length) return { ok: false, error: "Cliente não encontrado." };
   }
 
@@ -256,13 +267,15 @@ export async function createAgent(
 ): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   const v = await validate(owner, input);
   if (!v.ok) return v;
-  const id = await db.transaction(async (tx) => {
+  const id = await tenantDb(async (tx, orgId) => {
     const [row] = await tx
       .insert(aiAgents)
-      .values({ ...v.values, ownerId: owner.id })
+      .values({ ...v.values, ownerId: owner.id, organizationId: orgId })
       .returning({ id: aiAgents.id });
     if (v.clientIds.length) {
-      await tx.insert(agentClients).values(v.clientIds.map((clientId) => ({ agentId: row.id, clientId })));
+      await tx
+        .insert(agentClients)
+        .values(v.clientIds.map((clientId) => ({ agentId: row.id, clientId, organizationId: orgId })));
     }
     return row.id;
   });
@@ -275,23 +288,34 @@ export async function updateAgent(
   input: AgentInput,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!UUID_RE.test(id)) return { ok: false, error: "Agente não encontrado." };
-  const current = await db
-    .select({ clientId: agentClients.clientId })
-    .from(agentClients)
-    .innerJoin(aiAgents, eq(aiAgents.id, agentClients.agentId))
-    .where(and(eq(agentClients.agentId, id), eq(aiAgents.ownerId, owner.id)));
+  const current = await tenantDb((tx, orgId) =>
+    tx
+      .select({ clientId: agentClients.clientId })
+      .from(agentClients)
+      .innerJoin(aiAgents, eq(aiAgents.id, agentClients.agentId))
+      .where(
+        and(
+          eq(agentClients.organizationId, orgId),
+          eq(aiAgents.organizationId, orgId),
+          eq(agentClients.agentId, id),
+          eq(aiAgents.ownerId, owner.id),
+        ),
+      ),
+  );
   const v = await validate(owner, input, current.map((c) => c.clientId));
   if (!v.ok) return v;
-  return db.transaction(async (tx) => {
+  return tenantDb(async (tx, orgId) => {
     const res = await tx
       .update(aiAgents)
       .set({ ...v.values, updatedAt: new Date() })
-      .where(and(eq(aiAgents.id, id), eq(aiAgents.ownerId, owner.id)))
+      .where(and(eq(aiAgents.organizationId, orgId), eq(aiAgents.id, id), eq(aiAgents.ownerId, owner.id)))
       .returning({ id: aiAgents.id });
     if (!res.length) return { ok: false as const, error: "Agente não encontrado." };
-    await tx.delete(agentClients).where(eq(agentClients.agentId, id));
+    await tx.delete(agentClients).where(and(eq(agentClients.organizationId, orgId), eq(agentClients.agentId, id)));
     if (v.clientIds.length) {
-      await tx.insert(agentClients).values(v.clientIds.map((clientId) => ({ agentId: id, clientId })));
+      await tx
+        .insert(agentClients)
+        .values(v.clientIds.map((clientId) => ({ agentId: id, clientId, organizationId: orgId })));
     }
     return { ok: true as const };
   });
@@ -301,10 +325,12 @@ export async function deleteAgent(
   ownerId: string,
   id: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const res = await db
-    .delete(aiAgents)
-    .where(and(eq(aiAgents.id, id), eq(aiAgents.ownerId, ownerId)))
-    .returning({ id: aiAgents.id });
+  const res = await tenantDb((tx, orgId) =>
+    tx
+      .delete(aiAgents)
+      .where(and(eq(aiAgents.organizationId, orgId), eq(aiAgents.id, id), eq(aiAgents.ownerId, ownerId)))
+      .returning({ id: aiAgents.id }),
+  );
   return res.length ? { ok: true } : { ok: false, error: "Agente não encontrado." };
 }
 
@@ -321,36 +347,52 @@ export interface AgentStats {
 }
 
 export async function getAgentStats(ownerId: string): Promise<Map<string, AgentStats>> {
-  const ids = (await db.select({ id: aiAgents.id }).from(aiAgents).where(eq(aiAgents.ownerId, ownerId))).map((r) => r.id);
   const map = new Map<string, AgentStats>();
-  if (ids.length === 0) return map;
   const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-  const [last, counts, next, scheds] = await Promise.all([
-    db
+  const data = await tenantDb(async (tx, orgId) => {
+    const ids = (
+      await tx
+        .select({ id: aiAgents.id })
+        .from(aiAgents)
+        .where(and(eq(aiAgents.organizationId, orgId), eq(aiAgents.ownerId, ownerId)))
+    ).map((r) => r.id);
+    if (ids.length === 0) return null;
+    // Sequencial: uma transação usa uma conexão só.
+    const last = await tx
       .selectDistinctOn([agentRuns.agentId], {
         agentId: agentRuns.agentId,
         startedAt: agentRuns.startedAt,
         status: agentRuns.status,
       })
       .from(agentRuns)
-      .where(inArray(agentRuns.agentId, ids))
-      .orderBy(agentRuns.agentId, desc(agentRuns.startedAt)),
-    db
+      .where(and(eq(agentRuns.organizationId, orgId), inArray(agentRuns.agentId, ids)))
+      .orderBy(agentRuns.agentId, desc(agentRuns.startedAt));
+    const counts = await tx
       .select({ agentId: agentRuns.agentId, n: sql<number>`count(*)::int` })
       .from(agentRuns)
-      .where(and(inArray(agentRuns.agentId, ids), gte(agentRuns.startedAt, since)))
-      .groupBy(agentRuns.agentId),
-    db
+      .where(and(eq(agentRuns.organizationId, orgId), inArray(agentRuns.agentId, ids), gte(agentRuns.startedAt, since)))
+      .groupBy(agentRuns.agentId);
+    const next = await tx
       .select({ agentId: agentSchedules.agentId, at: min(agentSchedules.nextRunAt) })
       .from(agentSchedules)
-      .where(and(inArray(agentSchedules.agentId, ids), eq(agentSchedules.enabled, true), isNotNull(agentSchedules.nextRunAt)))
-      .groupBy(agentSchedules.agentId),
-    db
+      .where(
+        and(
+          eq(agentSchedules.organizationId, orgId),
+          inArray(agentSchedules.agentId, ids),
+          eq(agentSchedules.enabled, true),
+          isNotNull(agentSchedules.nextRunAt),
+        ),
+      )
+      .groupBy(agentSchedules.agentId);
+    const scheds = await tx
       .select({ agentId: agentSchedules.agentId, n: sql<number>`count(*)::int` })
       .from(agentSchedules)
-      .where(inArray(agentSchedules.agentId, ids))
-      .groupBy(agentSchedules.agentId),
-  ]);
+      .where(and(eq(agentSchedules.organizationId, orgId), inArray(agentSchedules.agentId, ids)))
+      .groupBy(agentSchedules.agentId);
+    return { ids, last, counts, next, scheds };
+  });
+  if (!data) return map;
+  const { ids, last, counts, next, scheds } = data;
   for (const id of ids) map.set(id, { lastRunAt: null, lastRunStatus: null, runs7d: 0, nextRunAt: null, schedules: 0 });
   last.forEach((r) => Object.assign(map.get(r.agentId)!, { lastRunAt: r.startedAt.toISOString(), lastRunStatus: r.status }));
   counts.forEach((r) => (map.get(r.agentId)!.runs7d = r.n));
@@ -366,10 +408,12 @@ export async function getAgentLooks(
 ): Promise<Map<string, { name: string; seed: string; color: string }>> {
   const map = new Map<string, { name: string; seed: string; color: string }>();
   if (ids.length === 0) return map;
-  const rows = await db
-    .select({ id: aiAgents.id, name: aiAgents.name, avatarSeed: aiAgents.avatarSeed, color: aiAgents.color })
-    .from(aiAgents)
-    .where(and(eq(aiAgents.ownerId, ownerId), inArray(aiAgents.id, ids)));
+  const rows = await tenantDb((tx, orgId) =>
+    tx
+      .select({ id: aiAgents.id, name: aiAgents.name, avatarSeed: aiAgents.avatarSeed, color: aiAgents.color })
+      .from(aiAgents)
+      .where(and(eq(aiAgents.organizationId, orgId), eq(aiAgents.ownerId, ownerId), inArray(aiAgents.id, ids))),
+  );
   for (const r of rows) {
     map.set(r.id, { name: r.name, ...resolveAppearance({ id: r.id, avatarSeed: r.avatarSeed, color: r.color }) });
   }

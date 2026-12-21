@@ -7,19 +7,6 @@
  * Meta: lista vazia antes do sub-PR 2c (RLS).
  */
 // Colchetes de rotas dinâmicas ([id]) escapados: a lista é lida como glob.
-export const DB_LEGADO = [
-  "src/lib/agents/actions/executor.ts",
-  "src/lib/agents/actions/log-service.ts",
-  "src/lib/agents/agent-service.ts",
-  "src/lib/agents/conversation-service.ts",
-  "src/lib/agents/document-service.ts",
-  "src/lib/agents/memory-service.ts",
-  "src/lib/agents/provider-service.ts",
-  "src/lib/agents/run-service.ts",
-  "src/lib/agents/schedule-runner.ts",
-  "src/lib/agents/schedule-service.ts",
-  "src/lib/agents/task-assign.ts",
-  "src/lib/agents/task-runner.ts",
-  "src/lib/agents/team-chat-service.ts",
-  "src/lib/agents/tools/registry.ts",
-];
+// Vazia desde o sub-PR 2b6: todo acesso ao banco passa por withTenant/tenantDb ou
+// systemDb. Mantida (e a regra ativa) para que nenhum arquivo volte a importar `db`.
+export const DB_LEGADO = [];

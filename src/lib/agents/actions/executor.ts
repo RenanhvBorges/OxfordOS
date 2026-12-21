@@ -1,5 +1,6 @@
 import "server-only";
-import { db } from "@/db";
+import { withTenant, type TenantTx } from "@/lib/db/tenant";
+import { log as logger } from "@/lib/log";
 import { agentActionLog, clientIntegrations, type AgentActionStatus } from "@/db/schema";
 import { and, desc, eq, gte, inArray, ne, sql } from "drizzle-orm";
 import { isSampleMode } from "@/lib/ads";
@@ -7,7 +8,7 @@ import { resolveIntegrationCredential } from "@/lib/ads/credentials";
 import { AdsApiError } from "@/lib/ads/types";
 import { canAccessClient } from "@/lib/scope";
 import { loadUserById } from "@/lib/session";
-import { actionsEnabled } from "../access";
+import { actionsEnabled } from "../flags";
 import { parseLimits } from "../agent-service";
 import type { ToolOutcome } from "../providers/types";
 import type { AgentRow } from "../run-service";
@@ -18,6 +19,10 @@ import { googleAdapter, isPlatformId, metaAdapter, type Adapter, type ObjectStat
  * Executor das ações de escrita. Cada tentativa vira UMA linha no log imutável (executada,
  * simulada, recusada ou erro). As travas são conferidas AQUI, no código, dentro de uma
  * transação com trava por agente: duas ações simultâneas nunca passam juntas dos limites.
+ *
+ * Multi-tenant: tudo roda na organização do agente (execução) ou do usuário (desfazer),
+ * com filtro explícito. A transação segura as travas durante a chamada à plataforma
+ * (desenho original, PRD §12): é a exceção consciente à regra "sem API em transação".
  */
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -54,17 +59,24 @@ export async function openAdapter(integration: Integration): Promise<Adapter> {
 
 /** Conta do cliente na plataforma (a única se houver uma; senão `accountHint` escolhe). */
 export async function pickIntegration(
+  orgId: string,
   clientId: string,
   platform: string,
   hint?: string,
 ): Promise<{ ok: true; integration: Integration } | { ok: false; error: string }> {
   if (platform !== "meta_ads" && platform !== "google_ads") return { ok: false, error: "Plataforma inválida (use meta_ads ou google_ads)." };
-  const all = (
-    await db
+  const query = (t: TenantTx) =>
+    t
       .select()
       .from(clientIntegrations)
-      .where(and(eq(clientIntegrations.clientId, clientId), eq(clientIntegrations.platform, platform)))
-  ).filter((i) => i.status !== "pausada");
+      .where(
+        and(
+          eq(clientIntegrations.organizationId, orgId),
+          eq(clientIntegrations.clientId, clientId),
+          eq(clientIntegrations.platform, platform),
+        ),
+      );
+  const all = (await withTenant(orgId, query)).filter((i) => i.status !== "pausada");
   if (all.length === 0) return { ok: false, error: "O cliente não tem conta ativa nesta plataforma." };
   const digits = (s: string) => s.replace(/\D/g, "");
   const found = hint ? all.filter((i) => digits(i.externalAccountId) === digits(hint)) : all;
@@ -93,7 +105,8 @@ export async function runAgentAction(ctx: ActionContext, p: ActionParams): Promi
   if (!reason) return fail("Informe a justificativa (motivo) da ação.");
   if (reason.length > 500) return fail("Justificativa: até 500 caracteres.");
 
-  const picked = await pickIntegration(p.clientId, p.platform, p.accountHint);
+  const orgId = agent.organizationId;
+  const picked = await pickIntegration(orgId, p.clientId, p.platform, p.accountHint);
   if (!picked.ok) return fail(picked.error);
   const integration = picked.integration;
   const platform = integration.platform as Platform;
@@ -114,6 +127,7 @@ export async function runAgentAction(ctx: ActionContext, p: ActionParams): Promi
   }
 
   const base = {
+    organizationId: orgId,
     agentId: agent.id,
     agentName: agent.name,
     runId: ctx.runId,
@@ -131,7 +145,7 @@ export async function runAgentAction(ctx: ActionContext, p: ActionParams): Promi
     reason,
   };
 
-  return db.transaction(async (tx): Promise<ToolOutcome> => {
+  return withTenant(orgId, async (tx): Promise<ToolOutcome> => {
     // Ordem fixa das travas (agente, depois objeto): evita impasse entre transações.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"act:" + agent.id}))`);
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`obj:${platform}:${adapter.accountId}:${p.objectId}`}))`);
@@ -149,7 +163,7 @@ export async function runAgentAction(ctx: ActionContext, p: ActionParams): Promi
     };
 
     // Limites por execução e por dia (simuladas contam, para a simulação ser fiel).
-    const counted = and(eq(agentActionLog.agentId, agent.id), inArray(agentActionLog.status, ["pendente", "simulada"]), ne(agentActionLog.origin, "desfazer"));
+    const counted = and(eq(agentActionLog.organizationId, orgId), eq(agentActionLog.agentId, agent.id), inArray(agentActionLog.status, ["pendente", "simulada"]), ne(agentActionLog.origin, "desfazer"));
     const [{ perRun }] = await tx.select({ perRun: sql<number>`count(*)::int` }).from(agentActionLog).where(and(counted, eq(agentActionLog.runId, ctx.runId)));
     if (perRun >= limits.maxActionsPerRun) return refuse(`limite de ${limits.maxActionsPerRun} ações por execução atingido.`);
     const [{ perDay }] = await tx
@@ -191,6 +205,7 @@ export async function runAgentAction(ctx: ActionContext, p: ActionParams): Promi
         .from(agentActionLog)
         .where(
           and(
+            eq(agentActionLog.organizationId, orgId),
             eq(agentActionLog.platform, platform),
             eq(agentActionLog.accountId, adapter.accountId),
             eq(agentActionLog.objectId, p.objectId),
@@ -218,13 +233,17 @@ export async function runAgentAction(ctx: ActionContext, p: ActionParams): Promi
 
     // Intenção commitada ANTES de escrever (conexão própria): se a função cair ou o commit falhar depois
     // do envio, o log ainda mostra a tentativa, e ela já conta nas travas.
-    await db.insert(agentActionLog).values({ ...base, status: "pendente", objectName: before.name, before: stateJson(before), after: projected });
+    await withTenant(
+      orgId,
+      (ind) => ind.insert(agentActionLog).values({ ...base, status: "pendente", objectName: before.name, before: stateJson(before), after: projected }),
+      { independent: true },
+    );
     try {
       if (wantStatus) await adapter.setStatus(before, wantStatus);
       else await adapter.setDailyBudget(before, newBudget as number);
     } catch (e) {
       const msg = e instanceof AdsApiError ? e.message : "Falha ao enviar a alteração.";
-      if (!(e instanceof AdsApiError)) console.error("[agentes] falha ao escrever na plataforma:", e instanceof Error ? e.name : "?");
+      if (!(e instanceof AdsApiError)) logger.error("[agentes] falha ao escrever na plataforma", { err: e });
       await log("erro", { objectName: before.name, before: stateJson(before), error: msg });
       return fail(`Não foi possível executar: ${msg}`);
     }
@@ -259,20 +278,61 @@ export async function undoAgentAction(userId: string, logId: string): Promise<{ 
   if (isSampleMode()) return { ok: false, error: "Modo de exemplo ativo." };
   const user = await loadUserById(userId);
   if (!user || !user.isActive) return { ok: false, error: "Sessão inválida." };
+  const orgId = user.organizationId;
+  const ofLog = (id: string) => and(eq(agentActionLog.id, id), eq(agentActionLog.organizationId, orgId));
 
-  return db.transaction(async (tx) => {
+  // Escopo conferido antes da transação (canAccessClient abre a própria); dentro dela
+  // o registro é relido com trava e precisa continuar do mesmo dono e cliente.
+  const [pre] = await withTenant(orgId, (tx) =>
+    tx
+      .select({
+        ownerUserId: agentActionLog.ownerUserId,
+        clientId: agentActionLog.clientId,
+        platform: agentActionLog.platform,
+        accountId: agentActionLog.accountId,
+      })
+      .from(agentActionLog)
+      .where(ofLog(logId))
+      .limit(1),
+  );
+  // Só o dono do agente; quem perdeu o acesso ao cliente também perde o desfazer.
+  if (!pre || pre.ownerUserId !== user.id) return { ok: false, error: "Registro não encontrado." };
+  if (!(await canAccessClient(user, pre.clientId))) return { ok: false, error: "Você não tem acesso a este cliente." };
+  // Integração e credencial também antes: ler a credencial abre a própria transação.
+  const picked = await pickIntegration(orgId, pre.clientId, pre.platform, pre.accountId);
+  if (!picked.ok) return { ok: false, error: picked.error };
+  let adapter: Adapter;
+  try {
+    adapter = await openAdapter(picked.integration);
+  } catch (e) {
+    return { ok: false, error: e instanceof AdsApiError ? e.message : "Não foi possível conectar à plataforma." };
+  }
+
+  return withTenant(orgId, async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"undo:" + logId}))`);
-    const [row] = await tx.select().from(agentActionLog).where(eq(agentActionLog.id, logId)).limit(1);
-    // Só o dono do agente; quem perdeu o acesso ao cliente também perde o desfazer.
-    if (!row || row.ownerUserId !== user.id) return { ok: false, error: "Registro não encontrado." };
+    const [row] = await tx.select().from(agentActionLog).where(ofLog(logId)).limit(1);
+    if (
+      !row ||
+      row.ownerUserId !== user.id ||
+      row.clientId !== pre.clientId ||
+      row.platform !== pre.platform ||
+      row.accountId !== pre.accountId
+    ) {
+      return { ok: false, error: "Registro não encontrado." };
+    }
     // Mesma trava de objeto do executor: o desfazer não corre junto com uma ação do agente no mesmo objeto.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`obj:${row.platform}:${row.accountId}:${row.objectId}`}))`);
-    if (!(await canAccessClient(user, row.clientId))) return { ok: false, error: "Você não tem acesso a este cliente." };
     if (row.status !== "executada" || row.origin === "desfazer") return { ok: false, error: "Só ações executadas podem ser desfeitas." };
     const [done] = await tx
       .select({ id: agentActionLog.id })
       .from(agentActionLog)
-      .where(and(eq(agentActionLog.undoOfId, row.id), eq(agentActionLog.status, "executada")))
+      .where(
+        and(
+          eq(agentActionLog.organizationId, orgId),
+          eq(agentActionLog.undoOfId, row.id),
+          eq(agentActionLog.status, "executada"),
+        ),
+      )
       .limit(1);
     if (done) return { ok: false, error: "Esta ação já foi desfeita." };
 
@@ -280,18 +340,15 @@ export async function undoAgentAction(userId: string, logId: string): Promise<{ 
     const after = row.after as { status?: string; dailyBudget?: number | null } | null;
     if (!before || !after) return { ok: false, error: "Registro sem valores para desfazer." };
 
-    const picked = await pickIntegration(row.clientId, row.platform, row.accountId);
-    if (!picked.ok) return { ok: false, error: picked.error };
-    let adapter: Adapter;
     let current: ObjectState;
     try {
-      adapter = await openAdapter(picked.integration);
       current = await adapter.getState(row.objectType as ObjectType, row.objectId);
     } catch (e) {
       return { ok: false, error: e instanceof AdsApiError ? e.message : "Falha ao ler o objeto na plataforma." };
     }
 
     const base = {
+      organizationId: orgId,
       agentId: row.agentId,
       agentName: row.agentName,
       runId: null,

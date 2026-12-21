@@ -32,7 +32,7 @@ As três rodam **na mesma transação** (o migrador do Drizzle agrupa as pendent
 - **`src/lib/db/system.ts` — `systemDb`**: acesso sem organização, só para autenticação, resolução de token, filiação, catálogo global e laços de cron.
 - **`CurrentUser.organizationId`** (`lib/session.ts`): vem de `organization_members`. Hoje sempre Oxford. Escolha entre várias orgs fica para o cadastro de agências.
 - **Filiação em espelho** (`lib/org-members.ts`): `users.is_admin/is_active` seguem como fonte de verdade; criar usuário grava a filiação na mesma transação; mudar admin/ativo copia para a filiação; no login, filiação ausente é recriada e divergente é corrigida. Por isso não houve migração de ressincronização.
-- **Lint** (`eslint.config.mjs`): qualquer import de `@/db` (nomeado, namespace, relativo `../db`, `@/db/index` ou `import()` dinâmico) é erro fora de `src/lib/db/` e `src/db/`, exceto nos 53 arquivos de `eslint.db-legado.mjs`. `systemDb` só nos arquivos de `DB_SISTEMA` (lista em `eslint.config.mjs`: filiação, autenticação, portal, convites e loja Shopify por domínio). Cada lote da refatoração remove arquivos do legado; meta: vazio antes da 2c. O lint é ajuda, não garantia: quem isola de verdade é o RLS (2c).
+- **Lint** (`eslint.config.mjs`): qualquer import de `@/db` (nomeado, namespace, relativo `../db`, `@/db/index` ou `import()` dinâmico) é erro fora de `src/lib/db/` e `src/db/`, exceto nos arquivos de `eslint.db-legado.mjs` (53 na 2b1; vazia desde a 2b6). `systemDb` só nos arquivos de `DB_SISTEMA` (lista em `eslint.config.mjs`: filiação, autenticação, portal, convites e loja Shopify por domínio). Cada lote da refatoração removeu arquivos do legado; a lista ficou vazia na 2b6. O lint é ajuda, não garantia: quem isola de verdade é o RLS (2c).
 - **`0027_unicos_por_org.sql`** (gerada): índices únicos `(organization_id, key)` em `roles` e `(organization_id, platform)` em `platform_credentials`. Os únicos globais antigos **continuam** até a 2e, para o código no ar durante o deploy não quebrar (`ON CONFLICT (platform)` precisa deles). Tabelas pequenas: lock curto. Ela não repete o `lock_timeout` da 0025 (migração gerada não é editada à mão): indo ao ar junto com a 0024–0026 herda os limites; sozinha, o risco é só esperar um lock nessas duas tabelas minúsculas.
 
 ## 2b2 — tarefas e clientes
@@ -118,6 +118,37 @@ Saem do legado 20 arquivos; restam 14, todos em `src/lib/agents/` (vão na 2b6, 
   - O chat e o onboarding do cliente dela dão 404, 403 ou redirecionam.
   - Nenhum aviso de organização no log.
 
+## 2b6 — agentes de IA (lista de legado vazia)
+
+Saem do legado os 14 arquivos restantes de `src/lib/agents/`. A lista `eslint.db-legado.mjs` fica **vazia**, mas a regra continua ativa: nenhum arquivo pode voltar a importar `db` cru. Todo acesso ao banco agora passa por `withTenant`/`tenantDb` ou `systemDb`.
+
+- **Telas do dono** (agentes, agendamentos, chaves de IA, documentos, memória, log de ações, atribuir tarefa a agente): rodam em `tenantDb`, ou seja, na organização do usuário logado. Toda consulta filtra `organization_id` e todo insert grava a org. Continua valendo o filtro por dono do agente. Agente, agendamento ou documento de outra organização simplesmente não existe para quem está na tela: dá lista vazia, 404 ou "não encontrado".
+- **Execuções sem requisição** (cron de agendamentos, cron de tarefas de agente, chamada `@agente` no chat via `after()`) rodam dentro de `runAsOrg(org do agente ou da tarefa)`. Assim as ferramentas do agente, que usam `tenantDb`, acham a organização sem usuário logado. Os dois crons percorrem `listOperatingOrgIds()` até somar o lote global (`BATCH = 3`). A falha de uma organização não impede as outras.
+- **Dono fora da organização do agente**: o agendamento é desligado e a tarefa falha, sem gastar a chave de IA. Isso só acontece com dado errado ou com o dono trocando de agência, e é verificado por `owner.organizationId === orgId`.
+- **Documentos do cliente**: criar documento para cliente de outra organização é recusado.
+- **Executor de ações em anúncios** (`actions/executor.ts`):
+  - Travas, limites e log imutável rodam na organização do agente.
+  - `pickIntegration(orgId, …)` só acha integração da própria organização.
+  - O log de intenção "pendente" precisa ficar gravado mesmo se a transação de fora cair. Antes isso era feito com uma segunda conexão; agora usa `withTenant(orgId, fn, { independent: true })`, a única exceção consciente à regra "sem `withTenant` aninhado".
+  - O desfazer confere dono e acesso ao cliente antes da transação. Dentro dela, relê o registro com trava e exige o mesmo dono e o mesmo cliente.
+- **`flags.ts`**: os interruptores `agentsEnabled`/`actionsEnabled` saíram de `access.ts`, que os reexporta. Motivo: os serviços não devem puxar `next/navigation`, o que quebrava os testes. O comportamento não muda.
+- **`task-service.ts`** (pendência da 2b2 adiantada): `createTask` e o registro de atividade da tarefa gravam `organizationId` explícito. Antes dependiam do DEFAULT Oxford, e uma tarefa de agente da org B registraria a atividade na Oxford.
+- Verificado rodando o app localmente (build de produção, 2ª organização com agente, agendamento vencido e documento):
+  - As telas de agentes, chaves de IA, chat de agentes e documentos da Oxford abrem e não mostram nada da outra organização.
+  - O agente e os documentos do cliente da outra organização dão 404 ou redirecionam.
+  - O cron percorreu as duas organizações. Na Oxford, registrou a execução (agente pausado, sem chamar a IA). Na outra, desligou a rotina porque o dono lá não tem permissão de agentes.
+  - Nenhum aviso de organização no log.
+- **Ajustes das revisões (2b6)**:
+  - O desfazer abria a credencial da plataforma dentro da transação. Ler a credencial global da Oxford abre outro `withTenant`, o que é aninhamento: erro em modo estrito, aviso e conexão extra em produção. Agora integração e credencial são abertas antes da transação, e dentro dela o registro precisa ter a mesma plataforma e conta. Há teste do caso, e o teste de mutação o pega.
+  - As ferramentas `ler_campanhas` e `plataforma_estado` recebem a organização do agente, em vez de deduzi-la do contexto, como já fazia o executor.
+  - Conferido: a Oxford nasce com status `ativa` (migração 0025), então o filtro de status dos crons (`listOperatingOrgIds`) não a exclui. Os crons da 2b2/2b4 já usavam o mesmo filtro.
+- **Pendências registradas (2b6)**:
+  - Justiça entre organizações nos crons: o lote global é preenchido pelas organizações mais antigas primeiro. Uma agência com muitos vencidos pode atrasar as outras. Revisar quando houver a 2ª agência real (fila por organização, Inngest na Fase 4).
+  - A opção `independent` de `withTenant` não tem trava automática: hoje só o executor a usa. Revisão humana até haver regra de lint. Cada ação de anúncio ocupa 2 conexões ao mesmo tempo. Com o lote de 3 do cron, isso cabe no pool, mas a concorrência deve ser revista se o lote crescer.
+  - `saveMemory` grava pelo `agentId` sem reconferir a organização do agente. O único chamador usa o agente já carregado e o upsert não sobrescreve memória de outra org. É uma defesa a mais para a 2c (o RLS cobre).
+  - Em `schedule-service`, conferir o dono e atualizar ainda são transações separadas, como antes. O update filtra por organização. Dá para juntar depois.
+  - `users.organizationId` é uma só (a filiação principal). Dono de agente com conta em duas agências só opera agentes da principal.
+
 ## Testes
 
 `tests/integration/organizacoes.test.ts` monta o banco como era antes (migrações 0000–0023), com dados (inclusive nos logs imutáveis), aplica as novas e confere: Oxford criada, membros copiados, toda linha com a Oxford, coluna NOT NULL + FK em toda tabela tenant, inserção "à moda antiga" vai para a Oxford, logs continuam imutáveis, o SQL de dados da 0025 roda duas vezes sem mudar nada (teste confirmado: sem `ON CONFLICT` ele falha) e todo nome em `GLOBAL_TABLES` existe no schema.
@@ -131,6 +162,8 @@ Saem do legado 20 arquivos; restam 14, todos em `src/lib/agents/` (vão na 2b6, 
 `tests/integration/tenant-servicos.test.ts` (2b4): chamado da B nasce na B e avisa só os admins da B; listagem/leitura/mensagem não cruzam organização nem cliente; criar chamado com cliente de outra org falha sem gravar; aviso de prazo por organização (e idempotente); métricas personalizadas por org; sincronização (modo exemplo, sem API real) grava na org da integração e recusa outra org/cliente; onboarding usa o modelo da própria org e o portal só vê o seu.
 
 `tests/integration/tenant-legado.test.ts` (2b5): cargo de outra organização não dá permissão na sessão; notificações gravadas e lidas só na org; chat não lê, escreve nem apaga em cliente de outra org; admin não ativa, desativa nem exclui membro de outra org, e "último admin" conta só a org; convite só leva cargos da org e o aceite filia nela; SOS e auditoria recusam tarefa de outra org; saúde da carteira e vendas só da org; credencial global gravada como da Oxford. Teste de mutação: tirar a trava de filiação ou o filtro de org dos cargos faz o teste falhar.
+
+`tests/integration/tenant-agentes.test.ts` (2b6): dono só lista e abre agentes da própria org (linha de outra org com o mesmo dono não aparece); criar agente não vincula cliente de outra org; documentos gravados (com versões) na org, e cliente de outra org some; tela de agendamentos não lista, apaga nem executa os de outra org; cron de agendamentos percorre as orgs e grava cada execução na sua; dono fora da org do agente desliga a rotina; tarefa de agente cruzada recusada e cron de tarefas grava execução e atividade na org da tarefa; integração e desfazer de ação ficam na org; `withTenant` independente grava mesmo se a transação de fora desfizer, e aninhar sem a opção continua barrado. Nenhuma chamada a IA ou plataforma de anúncios. Teste de mutação: tirar o filtro de org de `pickIntegration`, a checagem de cliente em `writeDocument` ou a do dono em `executeSchedule` faz o teste falhar.
 
 Quem pega tabela tenant esquecida: este teste (tabela no schema sem a coluna no banco) + o passo do CI que compara schema × migrações (coluna na migração sem `organizationIdColumn()` no schema).
 
