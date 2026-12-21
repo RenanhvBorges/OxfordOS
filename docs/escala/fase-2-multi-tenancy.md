@@ -47,8 +47,22 @@ As três rodam **na mesma transação** (o migrador do Drizzle agrupa as pendent
 - Agentes: `runAgentTask` roda no contexto da organização da tarefa (`runAsOrg`), então o cron não cai no aviso/Oxford.
 - Recorrência: filtro explícito por `organization_id` (não depende só do RLS); falha de uma org é contada e faz a próxima navegação tentar de novo; o botão manual avisa a falha.
 - Pendência: inserts ainda não passam `organizationId` (dependem do DEFAULT Oxford). Com uma só org é idêntico; a 2e troca o DEFAULT para ler `app.org_id` (falha fechada sem contexto), o que cobre todos sem mexer em cada insert.
-- `deliverable-service.ts` fica para o lote do portal (é usado pelo Modo Cliente, que define a organização pela sessão do cliente).
 - Verificado também rodando o app localmente (build de produção + Postgres local com seed): login, início, nova tarefa, detalhe da tarefa, clientes, detalhe do cliente, filas e admin (usuários/cargos) respondem 200 e mostram os dados, sem avisos de organização no log.
+
+## 2b3 — portal do cliente e entregáveis
+
+- **De onde vem a organização no portal**: do registro do cliente (`clients.organization_id`), achado pelo token. O cliente não tem filiação; o navegador nunca informa a org.
+- **Caminho de sistema** (`systemDb`, `lib/client-auth.ts` entrou em `DB_SISTEMA`): só as buscas por token — link de acesso (`openClientSessionFromLink`), cookie de sessão (`findClientBySessionToken`) e logout. Filtram só pelo hash/token, nunca listam. Sob RLS (2c) é o único jeito de descobrir a org antes de tê-la.
+- `CurrentClient` ganhou `organizationId`. Tudo do portal depois disso usa `withTenant(client.organizationId, …)` com **filtro explícito** de organização e cliente (entregáveis, histórico, decisão, config do dashboard).
+- **Não usar `tenantDb` no portal**: ele cairia na organização de um colaborador logado no mesmo navegador.
+- Inserts deste lote gravam `organizationId` explícito (sessão do cliente, entregável, links, log de aprovação, atividade da tarefa). Teste de mutação: sem a org explícita na sessão, o teste falha.
+- Ganhos de consistência: entregável + links atômicos; envio para aprovação (status + tarefa + atividade) atômico; link temporário antigo marcado como usado e sessão criada juntos, com marcação condicional (dois cliques não abrem duas sessões).
+- Envio para aprovação agora filtra pela organização do colaborador (antes buscava só pelo id).
+- Ajustes das revisões: sessão só vale se sessão, contato e cliente forem da mesma organização (falha fechada se divergirem); criar cliente e contato grava a org explícita (contato herda a do cliente); gerar link de acesso filtra pela org e é condicional (dois cliques não geram dois links); link temporário de contato desativado é recusado sem gastar o link; envio para aprovação condicional ao status.
+- **Lacunas pré-existentes achadas na revisão (fora do escopo multi-tenant, propostas à parte)**: `sendDeliverableAction` não confere escopo do colaborador sobre o entregável/tarefa (só a permissão), e links de entregável aceitam qualquer esquema de URL (ex.: `javascript:`) exibido no portal. `getTicketWithMessages` busca chamado só pelo id (a posse é conferida na página).
+- Saíram da lista de legado: `client-auth.ts` (agora sistema), `deliverable-service.ts`, `portal/actions.ts`, `portal/desempenho/page.tsx`. Faltam 38. **Antes da 2c, estes precisam sair da lista** (o portal depende deles).
+- **Pendência para os próximos lotes**: o portal ainda chama serviços legados — chamados (`ticket-service`), onboarding (`onboarding-service`), métricas (`metrics-service`, `custom-metrics`). Ao convertê-los, as funções usadas pelo portal devem **receber a organização** (ou rodar em `runAsOrg(client.organizationId, …)`), nunca `tenantDb` puro.
+- Verificado rodando o app localmente com uma agência C (não Oxford): o link abre sessão gravada na org C, `/portal` mostra só o entregável da C (o da Oxford não aparece), histórico/desempenho/chamados/onboarding respondem 200, link inválido volta ao login; nenhum aviso de organização no log.
 
 ## Testes
 
@@ -57,6 +71,8 @@ As três rodam **na mesma transação** (o migrador do Drizzle agrupa as pendent
 `tests/integration/tenant.test.ts` (2b1): `withTenant` marca a org só dentro da transação e não vaza para outras conexões do pool, desfaz tudo em erro, recusa id inválido; usuário novo nasce membro; filiação ausente/divergente é corrigida (desativado não fica ativo); espelho de flags; índices por org.
 
 `tests/integration/tenant-contexto.test.ts` (2b2): sem organização → erro (falha fechada); `runAsOrg`; `withTenant` aninhado → erro; listas de pessoas só com membros da org atual (org B não vê Oxford e vice-versa); recorrência cria a ocorrência na org do modelo.
+
+`tests/integration/portal.test.ts` (2b3): link abre sessão na org do contato e a sessão devolve a org certa; link temporário é de uso único; entregável criado/enviado pela agência B nasce na B (e colaborador de outra org não envia); cliente da B só lista os próprios entregáveis; decisão sobre entregável de outro cliente/org não grava nada; log de aprovação e atividade nascem na B; histórico filtrado por org.
 
 Quem pega tabela tenant esquecida: este teste (tabela no schema sem a coluna no banco) + o passo do CI que compara schema × migrações (coluna na migração sem `organizationIdColumn()` no schema).
 

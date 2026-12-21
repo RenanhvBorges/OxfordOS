@@ -8,7 +8,7 @@ export default async function PortalHistoricoPage() {
   const client = await getCurrentClient();
   if (!client) redirect("/portal/login");
 
-  const log = await listDecisionLogForClient(client.clientId);
+  const log = await listDecisionLogForClient(client.organizationId, client.clientId);
 
   return (
     <div className="space-y-6">

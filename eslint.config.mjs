@@ -20,7 +20,7 @@ const DB_SISTEMA_PATH = {
   message: "systemDb só em arquivos de DB_SISTEMA (eslint.config.mjs): auth, tokens, filiação, crons.",
 };
 // Arquivos autorizados a usar systemDb (acesso sem organização).
-const DB_SISTEMA = ["src/lib/org-members.ts"];
+const DB_SISTEMA = ["src/lib/org-members.ts", "src/lib/client-auth.ts"];
 
 const eslintConfig = defineConfig([
   ...nextVitals,

@@ -7,8 +7,8 @@ import { log } from "./log";
 /**
  * De qual organização é a operação em curso?
  *
- * 1. Rotinas sem requisição (crons, agentes, portal do cliente) declaram a
- *    organização com `runAsOrg(orgId, fn)`.
+ * 1. Rotinas sem requisição (crons, agentes) declaram a organização com
+ *    `runAsOrg(orgId, fn)`.
  * 2. Dentro de uma requisição do Modo Interno, vale a organização do usuário
  *    logado.
  * 3. Sem nenhum dos dois: em modo estrito (testes), erro. Em produção, até a
@@ -17,6 +17,10 @@ import { log } from "./log";
  *
  * Funções que já recebem o usuário devem preferir
  * `withTenant(user.organizationId, …)`: é explícito e não depende de contexto.
+ *
+ * Portal do cliente: NÃO use `tenantDb`. Passe `client.organizationId`
+ * (de `getCurrentClient`) para `withTenant` — senão, com um colaborador logado
+ * no mesmo navegador, valeria a organização dele.
  */
 const jobOrg = new AsyncLocalStorage<string>();
 

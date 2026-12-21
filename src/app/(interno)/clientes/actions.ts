@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { tenantDb } from "@/lib/tenant-context";
+import { withTenant } from "@/lib/db/tenant";
 import {
   clients,
   clientUsers,
@@ -51,13 +52,17 @@ async function requireClientAccess(clientId: string, permission: string) {
 export async function createClientAction(
   formData: FormData,
 ): Promise<ClientActionResult> {
-  await requirePermission("clientes.criar");
+  const user = await requirePermission("clientes.criar");
   const data = parseClientForm(formData);
   if (!data.name) {
     return { ok: false, error: "O nome do cliente é obrigatório." };
   }
 
-  await tenantDb((tx) => tx.insert(clients).values(data));
+  // Org explícita: o portal confia em clients.organization_id (o DEFAULT da
+  // coluna ainda é a Oxford durante a transição).
+  await withTenant(user.organizationId, (tx) =>
+    tx.insert(clients).values({ ...data, organizationId: user.organizationId }),
+  );
   revalidatePath("/clientes");
   return { ok: true, message: `Cliente "${data.name}" cadastrado.` };
 }
@@ -115,7 +120,20 @@ export async function addClientContactAction(
     return { ok: false, error: "Já existe um contato com este e-mail." };
   }
 
-  await tenantDb((tx) => tx.insert(clientUsers).values({ clientId, name, email }));
+  // O contato nasce na organização do cliente (o portal usa essa org).
+  const created = await tenantDb(async (tx) => {
+    const [client] = await tx
+      .select({ organizationId: clients.organizationId })
+      .from(clients)
+      .where(eq(clients.id, clientId))
+      .limit(1);
+    if (!client) return false;
+    await tx
+      .insert(clientUsers)
+      .values({ organizationId: client.organizationId, clientId, name, email });
+    return true;
+  });
+  if (!created) return { ok: false, error: "Cliente não encontrado." };
   revalidatePath(`/clientes/${clientId}`);
   return { ok: true, message: "Contato adicionado." };
 }

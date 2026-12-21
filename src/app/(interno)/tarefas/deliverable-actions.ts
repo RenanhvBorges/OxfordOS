@@ -51,6 +51,7 @@ export async function createDeliverableAction(
     .filter((l) => l.url);
 
   await createDeliverable({
+    organizationId: task.organizationId,
     clientId: task.clientId,
     taskId,
     title,
@@ -74,7 +75,7 @@ export async function sendDeliverableAction(
     return { ok: false, error: "Sem permissão para enviar ao cliente." };
   }
 
-  const res = await sendDeliverableForApproval(deliverableId, user.id);
+  const res = await sendDeliverableForApproval(deliverableId, user);
   if (!res.ok) return { ok: false, error: res.error };
 
   revalidatePath("/tarefas/" + taskId);

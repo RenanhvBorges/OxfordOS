@@ -3,10 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getCurrentClient, clientLogout } from "@/lib/client-auth";
-import { decideDeliverable } from "@/lib/deliverable-service";
-import { db } from "@/db";
-import { deliverables } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { decideDeliverable, getClientDeliverable } from "@/lib/deliverable-service";
 import { fetchCustomRangeBlocks } from "@/lib/metrics-service";
 import { redactForClient, type BlockLike } from "@/lib/ads/combine";
 import { validateRange, type DateRange } from "@/lib/ads/types";
@@ -27,17 +24,14 @@ export async function decideAction(
     return { ok: false, error: "Informe o motivo da reprovação." };
   }
 
-  // Garante que o entregável é do cliente logado (isolamento).
-  const [d] = await db
-    .select()
-    .from(deliverables)
-    .where(eq(deliverables.id, deliverableId))
-    .limit(1);
-  if (!d || d.clientId !== client.clientId) {
-    return { ok: false, error: "Entregável não encontrado." };
-  }
+  // Garante que o entregável é do cliente logado (isolamento por
+  // organização e cliente; a decisão repete o filtro na própria escrita).
+  const d = await getClientDeliverable(client.organizationId, client.clientId, deliverableId);
+  if (!d) return { ok: false, error: "Entregável não encontrado." };
 
   const res = await decideDeliverable({
+    organizationId: client.organizationId,
+    clientId: client.clientId,
     deliverableId,
     clientUserId: client.clientUserId,
     clientUserName: client.name,
