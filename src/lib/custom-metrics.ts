@@ -1,14 +1,24 @@
 import "server-only";
-import { db } from "@/db";
+import { withTenant } from "@/lib/db/tenant";
 import { customMetrics } from "@/db/schema";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { KPI_FORMATS, isFormulaVariable, type CustomMetricDef, type KpiFormat } from "./ads/kpis";
 import { formulaVariables, parseFormula } from "./ads/formula";
 
-/** Métricas personalizadas (fórmulas). Valem para todos os clientes. */
+/**
+ * Métricas personalizadas (fórmulas). Valem para todos os clientes DA
+ * ORGANIZAÇÃO (cada agência tem as suas). A organização vem explícita: do
+ * colaborador no Modo Interno, do cliente logado no portal.
+ */
 
-export async function listCustomMetrics(): Promise<CustomMetricDef[]> {
-  const rows = await db.select().from(customMetrics).orderBy(asc(customMetrics.name));
+export async function listCustomMetrics(organizationId: string): Promise<CustomMetricDef[]> {
+  const rows = await withTenant(organizationId, (tx) =>
+    tx
+      .select()
+      .from(customMetrics)
+      .where(eq(customMetrics.organizationId, organizationId))
+      .orderBy(asc(customMetrics.name)),
+  );
   return rows.map((r) => ({
     id: r.id,
     name: r.name,
@@ -45,31 +55,48 @@ export function validateCustomMetric(input: CustomMetricInput): string | null {
   return null;
 }
 
-export async function createCustomMetric(input: CustomMetricInput, userId: string) {
-  const [row] = await db
-    .insert(customMetrics)
-    .values({
-      name: input.name.trim(),
-      formula: input.formula.trim(),
-      format: input.format,
-      createdBy: userId,
-    })
-    .returning({ id: customMetrics.id });
+export async function createCustomMetric(
+  organizationId: string,
+  input: CustomMetricInput,
+  userId: string,
+) {
+  const [row] = await withTenant(organizationId, (tx) =>
+    tx
+      .insert(customMetrics)
+      .values({
+        organizationId,
+        name: input.name.trim(),
+        formula: input.formula.trim(),
+        format: input.format,
+        createdBy: userId,
+      })
+      .returning({ id: customMetrics.id }),
+  );
   return row.id;
 }
 
-export async function updateCustomMetric(id: string, input: CustomMetricInput) {
-  await db
-    .update(customMetrics)
-    .set({
-      name: input.name.trim(),
-      formula: input.formula.trim(),
-      format: input.format,
-      updatedAt: new Date(),
-    })
-    .where(eq(customMetrics.id, id));
+export async function updateCustomMetric(
+  organizationId: string,
+  id: string,
+  input: CustomMetricInput,
+) {
+  await withTenant(organizationId, (tx) =>
+    tx
+      .update(customMetrics)
+      .set({
+        name: input.name.trim(),
+        formula: input.formula.trim(),
+        format: input.format,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(customMetrics.id, id), eq(customMetrics.organizationId, organizationId))),
+  );
 }
 
-export async function deleteCustomMetric(id: string) {
-  await db.delete(customMetrics).where(eq(customMetrics.id, id));
+export async function deleteCustomMetric(organizationId: string, id: string) {
+  await withTenant(organizationId, (tx) =>
+    tx
+      .delete(customMetrics)
+      .where(and(eq(customMetrics.id, id), eq(customMetrics.organizationId, organizationId))),
+  );
 }

@@ -88,9 +88,9 @@ export default async function ClientProjectPage({
   const canManageIntegrations =
     can(user, "clientes.gerenciar_integracoes") || user.isAdmin;
   const [integrations, perfBlocks, customMetrics] = await Promise.all([
-    canManageIntegrations ? getClientIntegrations(id) : Promise.resolve([]),
-    showPerformance ? buildPerformanceBlocks(id) : Promise.resolve([]),
-    showPerformance ? listCustomMetrics() : Promise.resolve([]),
+    canManageIntegrations ? getClientIntegrations(user.organizationId, id) : Promise.resolve([]),
+    showPerformance ? buildPerformanceBlocks(user.organizationId, id) : Promise.resolve([]),
+    showPerformance ? listCustomMetrics(user.organizationId) : Promise.resolve([]),
   ]);
   // Vendas da Shopify cruzadas com as campanhas (null se não há loja conectada).
   const salesBlock = showPerformance ? await buildSalesBlock(id, perfBlocks) : null;

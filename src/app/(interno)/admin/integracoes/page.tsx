@@ -1,5 +1,7 @@
 import { headers } from "next/headers";
-import { getPlatformCredential } from "@/lib/ads/credentials";
+import { notFound } from "next/navigation";
+import { getPlatformCredential, usesOxfordConnections } from "@/lib/ads/credentials";
+import { requireAdmin } from "@/lib/session";
 import { missingGoogleEnv, googleRedirectUri } from "@/lib/ads/google-oauth";
 import { isSampleMode } from "@/lib/ads";
 import { getShopifyAppStatus } from "@/lib/shopify/app-credentials";
@@ -16,6 +18,9 @@ export default async function IntegracoesPage({
 }: {
   searchParams: Promise<{ google?: string }>;
 }) {
+  // Conexões globais da Oxford: outra organização não as vê (até a Fase 5).
+  const admin = await requireAdmin();
+  if (!usesOxfordConnections(admin.organizationId)) notFound();
   const { google } = await searchParams;
   const h = await headers();
   const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000";

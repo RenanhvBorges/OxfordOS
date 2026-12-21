@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { randomBytes } from "crypto";
 import { getCurrentUser } from "@/lib/session";
+import { usesOxfordConnections } from "@/lib/ads/credentials";
 import {
   GOOGLE_OAUTH_STATE_COOKIE,
   googleAuthUrl,
@@ -11,7 +12,10 @@ import {
 export async function GET(request: NextRequest) {
   const user = await getCurrentUser();
   const origin = request.nextUrl.origin;
-  if (!user?.isAdmin) return NextResponse.redirect(new URL("/", origin));
+  // Conexão global da Oxford (até a Fase 5): só admin da Oxford.
+  if (!user?.isAdmin || !usesOxfordConnections(user.organizationId)) {
+    return NextResponse.redirect(new URL("/", origin));
+  }
 
   if (missingGoogleEnv().length > 0) {
     return NextResponse.redirect(new URL("/admin/integracoes?google=env", origin));

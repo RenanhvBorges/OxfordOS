@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { getCurrentClient } from "@/lib/client-auth";
-import { getTicketWithMessages } from "@/lib/ticket-service";
+import { getClientTicketWithMessages } from "@/lib/ticket-service";
 import { CATEGORY_LABEL, STATUS_LABEL, STATUS_COLOR, parseCategory } from "@/lib/ticket-meta";
 import { Badge, Card } from "@/components/ui";
 import { TicketThread } from "@/components/ticket-thread";
@@ -17,8 +17,9 @@ export default async function PortalChamadoPage({
   const client = await getCurrentClient();
   if (!client) redirect("/portal/login");
 
-  const data = await getTicketWithMessages(id);
-  // Isolamento: o chamado precisa ser do cliente logado.
+  // Isolamento: a consulta já filtra por organização e cliente; a conferência
+  // abaixo fica como segunda barreira.
+  const data = await getClientTicketWithMessages(client.organizationId, client.clientId, id);
   if (!data || data.ticket.clientId !== client.clientId) notFound();
   const { ticket, messages } = data;
   const status = ticket.status as TicketStatus;

@@ -8,7 +8,7 @@ import { getCurrentUser, can } from "@/lib/session";
 import { canAccessClient } from "@/lib/scope";
 import { encrypt } from "@/lib/crypto";
 import { syncIntegration } from "@/lib/metrics-service";
-import { resolveOxfordCredential } from "@/lib/ads/credentials";
+import { resolveOxfordCredential, usesOxfordConnections } from "@/lib/ads/credentials";
 import { listMetaAdAccounts, normalizeMetaAccountId } from "@/lib/ads/meta";
 import { listGoogleAdAccounts, normalizeCustomerId } from "@/lib/ads/google";
 import { AdsApiError, type AdAccount } from "@/lib/ads";
@@ -77,6 +77,8 @@ export async function saveIntegrationAction(
     const [created] = await db
       .insert(clientIntegrations)
       .values({
+        // Org explícita: a sincronização filtra pela organização do usuário.
+        organizationId: user.organizationId,
         clientId,
         platform,
         externalAccountId,
@@ -88,7 +90,7 @@ export async function saveIntegrationAction(
   }
 
   // Primeira coleta já na hora: confirma que a conexão funciona.
-  const sync = await syncIntegration(integrationId);
+  const sync = await syncIntegration(user.organizationId, integrationId, { clientId });
   revalidatePath(`/clientes/${clientId}`);
   if (!sync.ok) {
     return { ok: false, error: `Integração salva, mas a coleta falhou: ${sync.error}` };
@@ -108,7 +110,8 @@ export async function syncIntegrationAction(
   if (!(await canAccessClient(user, clientId))) {
     return { ok: false, error: "Você não tem acesso a este cliente." };
   }
-  const res = await syncIntegration(integrationId);
+  // clientId: a integração precisa ser do cliente cuja tela fez o pedido.
+  const res = await syncIntegration(user.organizationId, integrationId, { clientId });
   revalidatePath(`/clientes/${clientId}`);
   if (!res.ok) return { ok: false, error: res.error ?? "Sync sem dados." };
   return { ok: true, message: `Sincronizado (${res.periods} período(s)).` };
@@ -144,6 +147,10 @@ export async function listAdAccountsAction(platform: string): Promise<AccountsRe
   }
   if (!AD_PLATFORM.includes(platform as AdPlatform)) {
     return { ok: false, error: "Plataforma inválida." };
+  }
+  // Contas da conexão da Oxford: só a Oxford lista (até a Fase 5).
+  if (!usesOxfordConnections(user.organizationId)) {
+    return { ok: false, error: "Digite o ID da conta manualmente." };
   }
   const credential = await resolveOxfordCredential(platform as AdPlatform);
   if (!credential) {

@@ -29,7 +29,7 @@ export default async function ChamadoDetailPage({
   const user = await getCurrentUser();
   if (!user) redirect("/login");
 
-  const data = await getTicketWithMessages(id);
+  const data = await getTicketWithMessages(user, id);
   // Escopo por cargo: fora dos seus clientes o chamado "não existe".
   if (!data || !(await canAccessClient(user, data.ticket.clientId))) notFound();
   const { ticket, messages } = data;

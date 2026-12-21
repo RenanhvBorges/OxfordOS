@@ -6,6 +6,7 @@ import {
   savePlatformCredential,
   deletePlatformCredential,
   resolveOxfordCredential,
+  usesOxfordConnections,
 } from "@/lib/ads/credentials";
 import { describeMetaToken, listMetaAdAccounts } from "@/lib/ads/meta";
 import {
@@ -35,8 +36,20 @@ function fail(err: unknown, fallback: string): AdminIntegrationResult {
 }
 
 /** Salva o token da Meta (Usuário do Sistema do BM da Oxford) após validá-lo. */
-export async function saveMetaTokenAction(token: string): Promise<AdminIntegrationResult> {
+/**
+ * Conexões com as plataformas são da Oxford (tabela global) até a Fase 5:
+ * admin de outra organização não vê, testa, troca nem apaga.
+ */
+async function requireOxfordAdmin() {
   const admin = await requireAdmin();
+  if (!usesOxfordConnections(admin.organizationId)) {
+    throw new Error("Conexões de plataforma por agência ainda não estão disponíveis.");
+  }
+  return admin;
+}
+
+export async function saveMetaTokenAction(token: string): Promise<AdminIntegrationResult> {
+  const admin = await requireOxfordAdmin();
   const value = token.trim();
   if (!value) return { ok: false, error: "Cole o token de acesso." };
   try {
@@ -61,7 +74,7 @@ export async function saveMetaTokenAction(token: string): Promise<AdminIntegrati
 export async function disconnectPlatformAction(
   platform: string,
 ): Promise<AdminIntegrationResult> {
-  await requireAdmin();
+  await requireOxfordAdmin();
   if (!AD_PLATFORM.includes(platform as AdPlatform)) {
     return { ok: false, error: "Plataforma inválida." };
   }
@@ -72,7 +85,7 @@ export async function disconnectPlatformAction(
 
 /** MCCs que a conta Google conectada administra. */
 export async function listGoogleManagersAction(): Promise<AdminIntegrationResult> {
-  await requireAdmin();
+  await requireOxfordAdmin();
   const raw = await resolveOxfordCredential("google_ads");
   if (!raw) return { ok: false, error: "Google Ads não conectado." };
   try {
@@ -88,7 +101,7 @@ export async function setGoogleMccAction(
   mccId: string,
   mccName: string,
 ): Promise<AdminIntegrationResult> {
-  const admin = await requireAdmin();
+  const admin = await requireOxfordAdmin();
   const raw = await resolveOxfordCredential("google_ads");
   if (!raw) return { ok: false, error: "Google Ads não conectado." };
   const id = normalizeCustomerId(mccId);
@@ -106,7 +119,7 @@ export async function setGoogleMccAction(
 
 /** Testa a conexão listando as contas de anúncios acessíveis. */
 export async function testPlatformAction(platform: string): Promise<AdminIntegrationResult> {
-  await requireAdmin();
+  await requireOxfordAdmin();
   const raw = await resolveOxfordCredential(platform as AdPlatform);
   if (!raw) return { ok: false, error: "Plataforma não conectada." };
   try {
@@ -125,8 +138,9 @@ export async function testPlatformAction(platform: string): Promise<AdminIntegra
 }
 
 export async function syncAllAction(): Promise<AdminIntegrationResult> {
-  await requireAdmin();
-  const res = await syncAllIntegrations();
+  const admin = await requireAdmin();
+  // Só as integrações da organização do admin.
+  const res = await syncAllIntegrations(admin.organizationId);
   revalidatePath("/clientes");
   return {
     ok: res.ok === res.total,
@@ -143,7 +157,7 @@ export async function saveShopifyAppAction(
   clientId: string,
   clientSecret: string,
 ): Promise<AdminIntegrationResult> {
-  const admin = await requireAdmin();
+  const admin = await requireOxfordAdmin();
   const id = clientId.trim();
   const secret = clientSecret.trim();
   if (!id || !secret) return { ok: false, error: "Informe o Client ID e o Client Secret." };
@@ -156,7 +170,7 @@ export async function saveShopifyAppAction(
 }
 
 export async function removeShopifyAppAction(): Promise<AdminIntegrationResult> {
-  await requireAdmin();
+  await requireOxfordAdmin();
   await deleteShopifyAppCredentials();
   revalidatePath("/admin/integracoes");
   return { ok: true, message: "Credenciais do app Shopify removidas." };

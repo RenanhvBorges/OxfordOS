@@ -1,5 +1,6 @@
 import "server-only";
-import { db } from "@/db";
+import { withTenant, type TenantTx } from "@/lib/db/tenant";
+import { tenantDb } from "./tenant-context";
 import {
   clients,
   clientMembers,
@@ -31,6 +32,11 @@ import type { CurrentUser } from "./session";
  * onboarding de um cliente, o modelo é copiado (mudanças futuras no modelo não
  * afetam onboardings em andamento) e cada etapa vira uma tarefa real, com
  * responsável resolvido pela Equipe do cliente e prazo em D0 + N dias úteis.
+ *
+ * Multi-tenant (Fase 2): cada organização tem o seu modelo. Funções do Modo
+ * Interno usam a organização do contexto (`tenantDb`: colaborador logado ou
+ * `runAsOrg` dos agentes) e gravam `organizationId` explícito; as do portal
+ * recebem a organização do cliente logado. Avisos saem depois da transação.
  */
 
 /** Prazo das etapas: fim do expediente do dia útil. */
@@ -43,11 +49,17 @@ const START_HOUR = 9;
 
 export type TemplateStep = typeof onboardingTemplateSteps.$inferSelect;
 
-export async function listTemplateSteps(): Promise<TemplateStep[]> {
-  return db
+function templateStepsIn(tx: TenantTx, organizationId: string) {
+  return tx
     .select()
     .from(onboardingTemplateSteps)
+    .where(eq(onboardingTemplateSteps.organizationId, organizationId))
     .orderBy(asc(onboardingTemplateSteps.position), asc(onboardingTemplateSteps.createdAt));
+}
+
+/** Modelo de etapas da organização atual. */
+export async function listTemplateSteps(): Promise<TemplateStep[]> {
+  return tenantDb((tx, orgId) => templateStepsIn(tx, orgId));
 }
 
 export interface TemplateStepInput {
@@ -106,38 +118,55 @@ export async function validateTemplateStep(
   return null;
 }
 
+/** Etapa do modelo da organização da transação (filtro explícito). */
+const stepOfOrg = (id: string, organizationId: string) =>
+  and(eq(onboardingTemplateSteps.id, id), eq(onboardingTemplateSteps.organizationId, organizationId));
+
 export async function createTemplateStep(input: TemplateStepInput) {
-  const [row] = await db
-    .select({ max: sql<number>`coalesce(max(${onboardingTemplateSteps.position}), 0)::int` })
-    .from(onboardingTemplateSteps);
-  await db.insert(onboardingTemplateSteps).values({
-    ...input,
-    dependsOn: [...new Set(input.dependsOn)],
-    position: (row?.max ?? 0) + 10,
+  await tenantDb(async (tx, orgId) => {
+    const [row] = await tx
+      .select({ max: sql<number>`coalesce(max(${onboardingTemplateSteps.position}), 0)::int` })
+      .from(onboardingTemplateSteps)
+      .where(eq(onboardingTemplateSteps.organizationId, orgId));
+    await tx.insert(onboardingTemplateSteps).values({
+      ...input,
+      organizationId: orgId,
+      dependsOn: [...new Set(input.dependsOn)],
+      position: (row?.max ?? 0) + 10,
+    });
   });
 }
 
 export async function updateTemplateStep(id: string, input: TemplateStepInput) {
-  await db
-    .update(onboardingTemplateSteps)
-    .set({ ...input, dependsOn: [...new Set(input.dependsOn)], updatedAt: new Date() })
-    .where(eq(onboardingTemplateSteps.id, id));
+  await tenantDb((tx, orgId) =>
+    tx
+      .update(onboardingTemplateSteps)
+      .set({ ...input, dependsOn: [...new Set(input.dependsOn)], updatedAt: new Date() })
+      .where(stepOfOrg(id, orgId)),
+  );
 }
 
 export async function setTemplateStepActive(id: string, isActive: boolean) {
-  await db
-    .update(onboardingTemplateSteps)
-    .set({ isActive, updatedAt: new Date() })
-    .where(eq(onboardingTemplateSteps.id, id));
+  await tenantDb((tx, orgId) =>
+    tx
+      .update(onboardingTemplateSteps)
+      .set({ isActive, updatedAt: new Date() })
+      .where(stepOfOrg(id, orgId)),
+  );
 }
 
 export async function deleteTemplateStep(id: string) {
-  await db.transaction(async (tx) => {
+  await tenantDb(async (tx, orgId) => {
     await tx
       .update(onboardingTemplateSteps)
       .set({ dependsOn: sql`array_remove(${onboardingTemplateSteps.dependsOn}, ${id}::uuid)` })
-      .where(sql`${id}::uuid = any(${onboardingTemplateSteps.dependsOn})`);
-    await tx.delete(onboardingTemplateSteps).where(eq(onboardingTemplateSteps.id, id));
+      .where(
+        and(
+          eq(onboardingTemplateSteps.organizationId, orgId),
+          sql`${id}::uuid = any(${onboardingTemplateSteps.dependsOn})`,
+        ),
+      );
+    await tx.delete(onboardingTemplateSteps).where(stepOfOrg(id, orgId));
   });
 }
 
@@ -150,12 +179,12 @@ export async function moveTemplateStep(id: string, direction: "up" | "down") {
   // Renumera tudo (10, 20, …) com o par trocado: imune a posições repetidas.
   const order = all.map((s) => s.id);
   [order[i], order[j]] = [order[j], order[i]];
-  await db.transaction(async (tx) => {
+  await tenantDb(async (tx, orgId) => {
     for (const [idx, stepId] of order.entries()) {
       await tx
         .update(onboardingTemplateSteps)
         .set({ position: (idx + 1) * 10 })
-        .where(eq(onboardingTemplateSteps.id, stepId));
+        .where(stepOfOrg(stepId, orgId));
     }
   });
 }
@@ -170,13 +199,18 @@ export interface ClientTeam {
   gestor_trafego: string[];
 }
 
-export async function resolveClientTeam(clientId: string): Promise<ClientTeam> {
-  const [client] = await db
+async function clientTeamIn(
+  tx: TenantTx,
+  organizationId: string,
+  clientId: string,
+): Promise<ClientTeam> {
+  const [client] = await tx
     .select({ pmId: clients.pmId })
     .from(clients)
-    .where(eq(clients.id, clientId))
+    .where(and(eq(clients.id, clientId), eq(clients.organizationId, organizationId)))
     .limit(1);
-  const rows = await db
+  if (!client) return { pm: null, cs: [], gestor_trafego: [] };
+  const rows = await tx
     .select({ userId: clientMembers.userId, roleKey: roles.key })
     .from(clientMembers)
     .innerJoin(users, eq(clientMembers.userId, users.id))
@@ -190,6 +224,10 @@ export async function resolveClientTeam(clientId: string): Promise<ClientTeam> {
   return { pm: client?.pmId ?? null, cs: pick("cs"), gestor_trafego: pick("gestor_trafego") };
 }
 
+export async function resolveClientTeam(clientId: string): Promise<ClientTeam> {
+  return tenantDb((tx, orgId) => clientTeamIn(tx, orgId, clientId));
+}
+
 function assigneeFor(team: ClientTeam, role: OnboardingRole): string | null {
   if (role === "pm") return team.pm;
   return team[role][0] ?? null;
@@ -197,13 +235,18 @@ function assigneeFor(team: ClientTeam, role: OnboardingRole): string | null {
 
 /** Cargos usados pelo modelo ativo que estão sem ninguém na Equipe do cliente. */
 export async function missingRolesFor(clientId: string): Promise<string[]> {
-  const [team, steps] = await Promise.all([
-    resolveClientTeam(clientId),
-    db
+  const [team, steps] = await tenantDb(async (tx, orgId) => [
+    await clientTeamIn(tx, orgId, clientId),
+    await tx
       .selectDistinct({ role: onboardingTemplateSteps.responsibleRole })
       .from(onboardingTemplateSteps)
-      .where(eq(onboardingTemplateSteps.isActive, true)),
-  ]);
+      .where(
+        and(
+          eq(onboardingTemplateSteps.organizationId, orgId),
+          eq(onboardingTemplateSteps.isActive, true),
+        ),
+      ),
+  ] as const);
   return steps
     .map((s) => s.role as OnboardingRole)
     .filter((r) => !assigneeFor(team, r))
@@ -230,18 +273,21 @@ export async function startOnboarding(
   d0: Date,
   userId: string,
 ): Promise<{ ok: true; created: number } | { ok: false; error: string }> {
-  const [client] = await db
-    .select({ id: clients.id, name: clients.name })
-    .from(clients)
-    .where(eq(clients.id, clientId))
-    .limit(1);
-  if (!client) return { ok: false, error: "Cliente não encontrado." };
-
-  const template = (await listTemplateSteps()).filter((s) => s.isActive);
+  const loaded = await tenantDb(async (tx, orgId) => {
+    const [client] = await tx
+      .select({ id: clients.id, name: clients.name })
+      .from(clients)
+      .where(and(eq(clients.id, clientId), eq(clients.organizationId, orgId)))
+      .limit(1);
+    if (!client) return null;
+    const template = (await templateStepsIn(tx, orgId)).filter((s) => s.isActive);
+    return { client, template, team: await clientTeamIn(tx, orgId, clientId) };
+  });
+  if (!loaded) return { ok: false, error: "Cliente não encontrado." };
+  const { client, template, team } = loaded;
   if (template.length === 0) {
     return { ok: false, error: "O modelo de onboarding não tem etapas ativas." };
   }
-  const team = await resolveClientTeam(clientId);
 
   // Ids novos já conhecidos: as dependências apontam para as etapas copiadas.
   const newId = new Map(template.map((s) => [s.id, crypto.randomUUID()]));
@@ -250,10 +296,10 @@ export async function startOnboarding(
   const dayStart = businessDayAt(d0, 0, START_HOUR);
 
   const assignees = new Map<string, number>();
-  const result = await db.transaction(async (tx) => {
+  const result = await tenantDb(async (tx, orgId) => {
     const inserted = await tx
       .insert(clientOnboardings)
-      .values({ clientId, startDate: d0, createdBy: userId })
+      .values({ organizationId: orgId, clientId, startDate: d0, createdBy: userId })
       .onConflictDoNothing()
       .returning({ id: clientOnboardings.id });
     if (inserted.length === 0) return null;
@@ -271,6 +317,7 @@ export async function startOnboarding(
       const assigneeId = assigneeFor(team, s.responsibleRole as OnboardingRole);
       if (assigneeId) assignees.set(assigneeId, (assignees.get(assigneeId) ?? 0) + 1);
       return {
+        organizationId: orgId,
         id: taskId.get(s.id)!,
         title: s.title,
         objective: `Onboarding de ${client.name} — fase ${phaseLabel(s.phase)}`,
@@ -287,6 +334,7 @@ export async function startOnboarding(
 
     await tx.insert(clientOnboardingSteps).values(
       template.map((s) => ({
+        organizationId: orgId,
         id: newId.get(s.id)!,
         onboardingId,
         taskId: taskId.get(s.id)!,
@@ -303,6 +351,7 @@ export async function startOnboarding(
 
     await tx.insert(taskActivity).values(
       taskRows.map((t) => ({
+        organizationId: orgId,
         taskId: t.id,
         userId,
         action: "criou",
@@ -328,11 +377,11 @@ export async function startOnboarding(
 
 /** Exclui o onboarding e as tarefas geradas por ele (só admin). */
 export async function deleteOnboarding(clientId: string) {
-  await db.transaction(async (tx) => {
+  await tenantDb(async (tx, orgId) => {
     const [ob] = await tx
       .select({ id: clientOnboardings.id })
       .from(clientOnboardings)
-      .where(eq(clientOnboardings.clientId, clientId))
+      .where(and(eq(clientOnboardings.clientId, clientId), eq(clientOnboardings.organizationId, orgId)))
       .limit(1);
     if (!ob) return;
     const steps = await tx
@@ -393,9 +442,9 @@ export interface OnboardingView {
 const isDone = (s: { taskId: string | null; status: string | null }) =>
   !s.taskId || s.status === "concluida";
 
-async function loadSteps(onboardingIds: string[]) {
+async function loadSteps(tx: TenantTx, onboardingIds: string[]) {
   if (onboardingIds.length === 0) return [];
-  return db
+  return tx
     .select({
       id: clientOnboardingSteps.id,
       onboardingId: clientOnboardingSteps.onboardingId,
@@ -474,27 +523,47 @@ function buildView(
   };
 }
 
-export async function getOnboarding(clientId: string): Promise<OnboardingView | null> {
-  const [ob] = await db
+async function onboardingOfClient(
+  tx: TenantTx,
+  organizationId: string,
+  clientId: string,
+): Promise<OnboardingView | null> {
+  const [ob] = await tx
     .select()
     .from(clientOnboardings)
-    .where(eq(clientOnboardings.clientId, clientId))
+    .where(
+      and(
+        eq(clientOnboardings.clientId, clientId),
+        eq(clientOnboardings.organizationId, organizationId),
+      ),
+    )
     .limit(1);
   if (!ob) return null;
-  return buildView(ob, await loadSteps([ob.id]));
+  return buildView(ob, await loadSteps(tx, [ob.id]));
+}
+
+export async function getOnboarding(clientId: string): Promise<OnboardingView | null> {
+  return tenantDb((tx, orgId) => onboardingOfClient(tx, orgId, clientId));
 }
 
 /** Onboardings dos clientes visíveis (painel), em andamento primeiro. */
 export async function listOnboardings(clientIds: string[] | "all") {
   if (clientIds !== "all" && clientIds.length === 0) return [];
-  const obs = await db
-    .select({ ob: clientOnboardings, clientName: clients.name, pmName: users.name })
-    .from(clientOnboardings)
-    .innerJoin(clients, eq(clientOnboardings.clientId, clients.id))
-    .leftJoin(users, eq(clients.pmId, users.id))
-    .where(clientIds === "all" ? undefined : inArray(clientOnboardings.clientId, clientIds))
-    .orderBy(asc(clientOnboardings.startDate));
-  const rows = await loadSteps(obs.map((o) => o.ob.id));
+  const { obs, rows } = await tenantDb(async (tx, orgId) => {
+    const obs = await tx
+      .select({ ob: clientOnboardings, clientName: clients.name, pmName: users.name })
+      .from(clientOnboardings)
+      .innerJoin(clients, eq(clientOnboardings.clientId, clients.id))
+      .leftJoin(users, eq(clients.pmId, users.id))
+      .where(
+        and(
+          eq(clientOnboardings.organizationId, orgId),
+          clientIds === "all" ? undefined : inArray(clientOnboardings.clientId, clientIds),
+        ),
+      )
+      .orderBy(asc(clientOnboardings.startDate));
+    return { obs, rows: await loadSteps(tx, obs.map((o) => o.ob.id)) };
+  });
   return obs
     .map((o) =>
       Object.assign(
@@ -508,23 +577,32 @@ export async function listOnboardings(clientIds: string[] | "all") {
     .sort((a, b) => Number(a.status === "concluido") - Number(b.status === "concluido"));
 }
 
-/** Etapa de onboarding ligada a uma tarefa (para o detalhe da tarefa). */
-export async function getStepForTask(taskId: string) {
-  const [step] = await db
+async function stepForTaskIn(tx: TenantTx, organizationId: string, taskId: string) {
+  const [step] = await tx
     .select({ id: clientOnboardingSteps.id, onboardingId: clientOnboardingSteps.onboardingId })
     .from(clientOnboardingSteps)
-    .where(eq(clientOnboardingSteps.taskId, taskId))
+    .where(
+      and(
+        eq(clientOnboardingSteps.taskId, taskId),
+        eq(clientOnboardingSteps.organizationId, organizationId),
+      ),
+    )
     .limit(1);
   if (!step) return null;
-  const [ob] = await db
+  const [ob] = await tx
     .select()
     .from(clientOnboardings)
     .where(eq(clientOnboardings.id, step.onboardingId))
     .limit(1);
   if (!ob) return null;
-  const view = buildView(ob, await loadSteps([ob.id]));
+  const view = buildView(ob, await loadSteps(tx, [ob.id]));
   const mine = view.steps.find((s) => s.id === step.id)!;
   return { onboarding: view, step: mine };
+}
+
+/** Etapa de onboarding ligada a uma tarefa (para o detalhe da tarefa). */
+export async function getStepForTask(taskId: string) {
+  return tenantDb((tx, orgId) => stepForTaskIn(tx, orgId, taskId));
 }
 
 /** Títulos das etapas que precisam ser concluídas antes desta tarefa. */
@@ -542,15 +620,18 @@ export async function pendingPrerequisites(taskId: string): Promise<string[]> {
  * esta etapa e marca o onboarding como concluído (ou reaberto).
  */
 export async function onTaskStatusChanged(taskId: string, next: TaskStatus) {
-  const found = await getStepForTask(taskId);
-  if (!found) return;
-  const { onboarding, step } = found;
-
-  const [client] = await db
-    .select({ name: clients.name, pmId: clients.pmId })
-    .from(clients)
-    .where(eq(clients.id, onboarding.clientId))
-    .limit(1);
+  const loaded = await tenantDb(async (tx, orgId) => {
+    const found = await stepForTaskIn(tx, orgId, taskId);
+    if (!found) return null;
+    const [client] = await tx
+      .select({ name: clients.name, pmId: clients.pmId })
+      .from(clients)
+      .where(eq(clients.id, found.onboarding.clientId))
+      .limit(1);
+    return { ...found, client };
+  });
+  if (!loaded) return;
+  const { onboarding, step, client } = loaded;
   const clientName = client?.name ?? "cliente";
 
   if (next === "concluida") {
@@ -563,10 +644,12 @@ export async function onTaskStatusChanged(taskId: string, next: TaskStatus) {
         s.blockedBy.length === 0,
     );
     if (unlocked.length > 0) {
-      const owners = await db
-        .select({ id: tasks.id, assigneeId: tasks.assigneeId })
-        .from(tasks)
-        .where(inArray(tasks.id, unlocked.map((s) => s.taskId!)));
+      const owners = await tenantDb((tx) =>
+        tx
+          .select({ id: tasks.id, assigneeId: tasks.assigneeId })
+          .from(tasks)
+          .where(inArray(tasks.id, unlocked.map((s) => s.taskId!))),
+      );
       for (const s of unlocked) {
         const owner = owners.find((o) => o.id === s.taskId)?.assigneeId;
         if (!owner) continue;
@@ -582,13 +665,15 @@ export async function onTaskStatusChanged(taskId: string, next: TaskStatus) {
 
   const allDone = onboarding.total > 0 && onboarding.done === onboarding.total;
   if (allDone) {
-    const closed = await db
-      .update(clientOnboardings)
-      .set({ status: "concluido", completedAt: new Date() })
-      .where(
-        and(eq(clientOnboardings.id, onboarding.id), eq(clientOnboardings.status, "em_andamento")),
-      )
-      .returning({ id: clientOnboardings.id });
+    const closed = await tenantDb((tx) =>
+      tx
+        .update(clientOnboardings)
+        .set({ status: "concluido", completedAt: new Date() })
+        .where(
+          and(eq(clientOnboardings.id, onboarding.id), eq(clientOnboardings.status, "em_andamento")),
+        )
+        .returning({ id: clientOnboardings.id }),
+    );
     if (closed.length > 0 && client?.pmId) {
       await notifyUsers([client.pmId], {
         kind: "onboarding_concluido",
@@ -598,10 +683,12 @@ export async function onTaskStatusChanged(taskId: string, next: TaskStatus) {
       });
     }
   } else if (onboarding.status === "concluido") {
-    await db
-      .update(clientOnboardings)
-      .set({ status: "em_andamento", completedAt: null })
-      .where(eq(clientOnboardings.id, onboarding.id));
+    await tenantDb((tx) =>
+      tx
+        .update(clientOnboardings)
+        .set({ status: "em_andamento", completedAt: null })
+        .where(eq(clientOnboardings.id, onboarding.id)),
+    );
   }
 }
 
@@ -609,17 +696,29 @@ export async function onTaskStatusChanged(taskId: string, next: TaskStatus) {
 // Portal do cliente (somente leitura)
 // ---------------------------------------------------------------------------
 
-export async function hasOnboarding(clientId: string): Promise<boolean> {
-  const [row] = await db
-    .select({ id: clientOnboardings.id })
-    .from(clientOnboardings)
-    .where(eq(clientOnboardings.clientId, clientId))
-    .limit(1);
+// A organização vem do cliente logado (`CurrentClient.organizationId`), nunca
+// do contexto: um colaborador logado no mesmo navegador não pode mudá-la.
+
+export async function hasOnboarding(organizationId: string, clientId: string): Promise<boolean> {
+  const [row] = await withTenant(organizationId, (tx) =>
+    tx
+      .select({ id: clientOnboardings.id })
+      .from(clientOnboardings)
+      .where(
+        and(
+          eq(clientOnboardings.clientId, clientId),
+          eq(clientOnboardings.organizationId, organizationId),
+        ),
+      )
+      .limit(1),
+  );
   return Boolean(row);
 }
 
-export async function getPortalOnboarding(clientId: string) {
-  const view = await getOnboarding(clientId);
+export async function getPortalOnboarding(organizationId: string, clientId: string) {
+  const view = await withTenant(organizationId, (tx) =>
+    onboardingOfClient(tx, organizationId, clientId),
+  );
   if (!view) return null;
   const visible = view.steps.filter((s) => s.clientVisible && s.taskId);
   return {

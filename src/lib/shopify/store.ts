@@ -23,6 +23,8 @@ export async function findShopOwner(shop: string, exceptClientId: string) {
 
 /** Cria/atualiza a integração Shopify do cliente com o token (cifrado). */
 export async function saveShopifyStore(params: {
+  /** Organização do colaborador que conectou (a sincronização filtra por ela). */
+  organizationId: string;
   clientId: string;
   shop: string;
   accessToken: string;
@@ -49,14 +51,19 @@ export async function saveShopifyStore(params: {
   if (existing) {
     // Trocou de loja: os números antigos são de outra loja, descarta.
     if (existing.externalAccountId !== params.shop) {
-      await clearSnapshots(existing.id);
+      await clearSnapshots(existing.organizationId, existing.id);
     }
     await db.update(clientIntegrations).set(values).where(eq(clientIntegrations.id, existing.id));
     return existing.id;
   }
   const [created] = await db
     .insert(clientIntegrations)
-    .values({ clientId: params.clientId, platform: "shopify", ...values })
+    .values({
+      organizationId: params.organizationId,
+      clientId: params.clientId,
+      platform: "shopify",
+      ...values,
+    })
     .returning({ id: clientIntegrations.id });
   return created.id;
 }

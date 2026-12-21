@@ -61,7 +61,7 @@ export async function loadCustomPerformanceAction(
     toLocalDay(new Date()),
   );
   if (invalid) return { ok: false, error: invalid };
-  const blocks = await fetchCustomRangeBlocks(client.clientId, {
+  const blocks = await fetchCustomRangeBlocks(client.organizationId, client.clientId, {
     since: range.since,
     until: range.until,
   });

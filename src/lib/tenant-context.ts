@@ -45,7 +45,13 @@ export async function currentOrgId(): Promise<string> {
   return OXFORD_ORG_ID;
 }
 
-/** `withTenant` com a organização do contexto atual. */
-export async function tenantDb<T>(fn: (tx: TenantTx) => Promise<T>): Promise<T> {
-  return withTenant(await currentOrgId(), fn);
+/**
+ * `withTenant` com a organização do contexto atual. O callback recebe também
+ * o id da organização, para inserts gravarem `organizationId` explícito.
+ */
+export async function tenantDb<T>(
+  fn: (tx: TenantTx, organizationId: string) => Promise<T>,
+): Promise<T> {
+  const organizationId = await currentOrgId();
+  return withTenant(organizationId, (tx) => fn(tx, organizationId));
 }

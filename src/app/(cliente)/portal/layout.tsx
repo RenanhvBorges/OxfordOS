@@ -10,7 +10,7 @@ export default async function PortalLayout({
   children: React.ReactNode;
 }) {
   const client = await getCurrentClient();
-  const showOnboarding = client ? await hasOnboarding(client.clientId) : false;
+  const showOnboarding = client ? await hasOnboarding(client.organizationId, client.clientId) : false;
 
   return (
     <div className="flex min-h-screen flex-col bg-paper">

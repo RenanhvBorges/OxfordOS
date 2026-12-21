@@ -22,7 +22,7 @@ export default async function PortalDesempenhoPage() {
   if (!client) redirect("/portal/login");
 
   const [blocks, [row], allMetrics] = await Promise.all([
-    buildPerformanceBlocks(client.clientId),
+    buildPerformanceBlocks(client.organizationId, client.clientId),
     withTenant(client.organizationId, (tx) =>
       tx
         .select({ dashboardConfig: clients.dashboardConfig })
@@ -32,7 +32,7 @@ export default async function PortalDesempenhoPage() {
         )
         .limit(1),
     ),
-    listCustomMetrics(),
+    listCustomMetrics(client.organizationId),
   ]);
   const cfg = resolveDashboardConfig(row?.dashboardConfig);
   // Só as fórmulas que este dashboard usa vão para o navegador do cliente.
