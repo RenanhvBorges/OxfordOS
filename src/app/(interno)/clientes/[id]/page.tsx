@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { db } from "@/db";
+import { tenantDb } from "@/lib/tenant-context";
 import { clients, users, clientUsers } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { getCurrentUser, can } from "@/lib/session";
@@ -44,7 +44,7 @@ export default async function ClientProjectPage({
   // Escopo por cargo: PM só acessa os seus clientes.
   if (!(await canAccessClient(user, id))) redirect("/clientes");
 
-  const [client] = await db
+  const [client] = await tenantDb((tx) => tx
     .select({
       id: clients.id,
       name: clients.name,
@@ -56,7 +56,7 @@ export default async function ClientProjectPage({
     .from(clients)
     .leftJoin(users, eq(clients.pmId, users.id))
     .where(eq(clients.id, id))
-    .limit(1);
+    .limit(1));
   if (!client) notFound();
 
   const sp = await searchParams;
@@ -72,7 +72,7 @@ export default async function ClientProjectPage({
   ]);
   const tasks = taskRows as unknown as TaskCardData[];
 
-  const contacts = await db
+  const contacts = await tenantDb((tx) => tx
     .select({
       id: clientUsers.id,
       name: clientUsers.name,
@@ -80,7 +80,7 @@ export default async function ClientProjectPage({
       isActive: clientUsers.isActive,
     })
     .from(clientUsers)
-    .where(eq(clientUsers.clientId, id));
+    .where(eq(clientUsers.clientId, id)));
 
   // Performance (Fase 5): integrações + blocos de métricas (cache).
   const showPerformance =

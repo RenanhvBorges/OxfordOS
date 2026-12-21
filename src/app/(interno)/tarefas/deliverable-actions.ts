@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { db } from "@/db";
+import { tenantDb } from "@/lib/tenant-context";
 import { tasks } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { getCurrentUser, can } from "@/lib/session";
@@ -28,7 +28,7 @@ export async function createDeliverableAction(
     return { ok: false, error: "Sem permissão para criar entregáveis." };
   }
 
-  const [task] = await db.select().from(tasks).where(eq(tasks.id, taskId)).limit(1);
+  const [task] = await tenantDb((tx) => tx.select().from(tasks).where(eq(tasks.id, taskId)).limit(1));
   if (!task || !(await canViewTask(user, task))) {
     return { ok: false, error: "Tarefa não encontrada." };
   }

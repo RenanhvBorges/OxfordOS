@@ -1,5 +1,6 @@
 import "server-only";
-import { db } from "@/db";
+import type { TenantTx } from "./db/tenant";
+import { tenantDb } from "./tenant-context";
 import {
   clients,
   clientUsers,
@@ -20,7 +21,7 @@ export interface ClientDeletionSummary {
 }
 
 /** Tarefas do cliente + subtarefas de tarefas do cliente (ids). */
-async function clientTaskIds(clientId: string, runner: Pick<typeof db, "select"> = db) {
+async function clientTaskIds(clientId: string, runner: Pick<TenantTx, "select">) {
   const top = await runner
     .select({ id: tasks.id })
     .from(tasks)
@@ -39,20 +40,20 @@ async function clientTaskIds(clientId: string, runner: Pick<typeof db, "select">
 export async function clientDeletionSummary(
   clientId: string,
 ): Promise<ClientDeletionSummary> {
-  const [taskIds, [d], [dec], [c], [i]] = await Promise.all([
-    clientTaskIds(clientId),
-    db.select({ n: count() }).from(deliverables).where(eq(deliverables.clientId, clientId)),
-    db
+  const [taskIds, [d], [dec], [c], [i]] = await tenantDb((tx) => Promise.all([
+    clientTaskIds(clientId, tx),
+    tx.select({ n: count() }).from(deliverables).where(eq(deliverables.clientId, clientId)),
+    tx
       .select({ n: count() })
       .from(approvalLog)
       .innerJoin(deliverables, eq(approvalLog.deliverableId, deliverables.id))
       .where(eq(deliverables.clientId, clientId)),
-    db.select({ n: count() }).from(clientUsers).where(eq(clientUsers.clientId, clientId)),
-    db
+    tx.select({ n: count() }).from(clientUsers).where(eq(clientUsers.clientId, clientId)),
+    tx
       .select({ n: count() })
       .from(clientIntegrations)
       .where(eq(clientIntegrations.clientId, clientId)),
-  ]);
+  ]));
   return {
     tasks: taskIds.size,
     deliverables: d.n,
@@ -75,7 +76,7 @@ export async function deleteClientCascade(
   clientId: string,
 ): Promise<{ ok: true; summary: ClientDeletionSummary } | { ok: false; error: string }> {
   try {
-    return await db.transaction(async (tx) => {
+    return await tenantDb(async (tx) => {
       const [decisions] = await tx
         .select({ n: count() })
         .from(approvalLog)

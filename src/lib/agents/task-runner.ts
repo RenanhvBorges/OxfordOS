@@ -6,6 +6,7 @@ import { notifyUsers } from "@/lib/notification-service";
 import { canAccessClient } from "@/lib/scope";
 import { changeTaskStatus, logTaskActivity } from "@/lib/task-service";
 import { can, loadUserById } from "@/lib/session";
+import { runAsOrg } from "@/lib/tenant-context";
 import { agentsEnabled } from "./access";
 import { resolveProviderKey } from "./provider-service";
 import { buildSystem, executeRun, startRun } from "./run-service";
@@ -59,6 +60,13 @@ const TASK_CONTEXT =
  */
 export async function runAgentTask(taskId: string, opts: { manualBy: string | null }): Promise<Outcome> {
   if (!agentsEnabled()) return { ok: false, error: "Os agentes de IA estão desligados." };
+  const row = await loadAgentTask(taskId);
+  if (!row) return { ok: false, error: "Tarefa não encontrada ou sem agente responsável." };
+  // Roda no contexto da organização da tarefa (o cron não tem usuário logado).
+  return runAsOrg(row.task.organizationId, () => runLoadedAgentTask(row, taskId, opts));
+}
+
+async function loadAgentTask(taskId: string) {
   const [row] = await db
     .select({ task: tasks, agent: aiAgents, clientName: clients.name, clientActive: clients.isActive })
     .from(tasks)
@@ -66,7 +74,14 @@ export async function runAgentTask(taskId: string, opts: { manualBy: string | nu
     .leftJoin(clients, eq(clients.id, tasks.clientId))
     .where(eq(tasks.id, taskId))
     .limit(1);
-  if (!row) return { ok: false, error: "Tarefa não encontrada ou sem agente responsável." };
+  return row ?? null;
+}
+
+async function runLoadedAgentTask(
+  row: NonNullable<Awaited<ReturnType<typeof loadAgentTask>>>,
+  taskId: string,
+  opts: { manualBy: string | null },
+): Promise<Outcome> {
   const { task, agent } = row;
   if (opts.manualBy && agent.ownerId !== opts.manualBy) return { ok: false, error: "Só o dono do agente executa a tarefa." };
   if (task.status !== "a_fazer" && task.status !== "em_execucao") {

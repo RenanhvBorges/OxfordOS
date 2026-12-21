@@ -31,6 +31,9 @@ export function testDatabaseUrl(): string {
 // antes de qualquer import de "@/db". ESTE MÓDULO DEVE SER O PRIMEIRO IMPORT de
 // todo teste de integração; senão "@/db" leria o DATABASE_URL real.
 process.env.DATABASE_URL = testDatabaseUrl();
+// Nos testes, operação sem organização ou withTenant aninhado é erro (em
+// produção, durante a transição, só aviso).
+process.env.TENANT_STRICT ??= "true";
 
 /** Zera o banco de teste e aplica todas as migrações do zero. */
 export async function resetAndMigrate(): Promise<void> {

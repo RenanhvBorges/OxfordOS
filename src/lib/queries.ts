@@ -1,5 +1,5 @@
 import "server-only";
-import { db } from "@/db";
+import { tenantDb } from "./tenant-context";
 import {
   users,
   roles,
@@ -9,19 +9,30 @@ import {
   invitations,
   clients,
   clientMembers,
+  organizationMembers,
 } from "@/db/schema";
-import { and, eq, desc, isNull, asc, inArray } from "drizzle-orm";
+import { and, eq, desc, isNull, asc, inArray, sql } from "drizzle-orm";
 
 // Consultas compartilhadas do Modo Interno (server-side).
+//
+// `users` é global (uma pessoa pode, no futuro, estar em mais de uma agência):
+// toda lista de pessoas passa por `organization_members` da organização atual.
+// O RLS não filtra `users`, então este filtro é a proteção.
+
+/** Condição: usuário é membro da organização da transação (app.org_id). */
+const isMemberOfCurrentOrg = sql`exists (select 1 from ${organizationMembers} om
+  where om.user_id = ${users.id}
+    and om.organization_id = nullif(current_setting('app.org_id', true), '')::uuid)`;
 
 export async function listCollaborators() {
-  const rows = await db
-    .select()
-    .from(users)
-    .orderBy(desc(users.createdAt));
-
-  // Cargos de cada usuário (agregados em memória — volume pequeno no MVP).
-  const allUserRoles = await db
+  const [rows, allUserRoles] = await tenantDb((tx) => Promise.all([
+    tx
+      .select()
+      .from(users)
+      .where(isMemberOfCurrentOrg)
+      .orderBy(desc(users.createdAt)),
+    // Cargos de cada usuário (agregados em memória — volume pequeno no MVP).
+    tx
     .select({
       userId: userRoles.userId,
       roleKey: roles.key,
@@ -29,7 +40,8 @@ export async function listCollaborators() {
     })
     .from(userRoles)
     .innerJoin(roles, eq(userRoles.roleId, roles.id))
-    .where(eq(roles.isActive, true));
+    .where(eq(roles.isActive, true)),
+  ]));
 
   const rolesByUser = new Map<string, { key: string; name: string }[]>();
   for (const r of allUserRoles) {
@@ -45,38 +57,41 @@ export async function listCollaborators() {
 }
 
 export async function listPendingInvitations() {
-  return db
-    .select()
-    .from(invitations)
-    .where(isNull(invitations.acceptedAt))
-    .orderBy(desc(invitations.createdAt));
+  return tenantDb((tx) =>
+    tx
+      .select()
+      .from(invitations)
+      .where(isNull(invitations.acceptedAt))
+      .orderBy(desc(invitations.createdAt)),
+  );
 }
 
 /** Cargos habilitados (os de outros setores ficam fora das telas de Admin). */
 export async function listRoles() {
-  return db
-    .select()
-    .from(roles)
-    .where(eq(roles.isActive, true))
-    .orderBy(asc(roles.name));
+  return tenantDb((tx) =>
+    tx.select().from(roles).where(eq(roles.isActive, true)).orderBy(asc(roles.name)),
+  );
 }
 
 /** Descarta ids de cargos desativados/inexistentes (entrada vinda do cliente). */
 export async function onlyActiveRoleIds(roleIds: string[]): Promise<string[]> {
   if (roleIds.length === 0) return [];
-  const rows = await db
-    .select({ id: roles.id })
-    .from(roles)
-    .where(and(inArray(roles.id, roleIds), eq(roles.isActive, true)));
+  const rows = await tenantDb((tx) =>
+    tx
+      .select({ id: roles.id })
+      .from(roles)
+      .where(and(inArray(roles.id, roleIds), eq(roles.isActive, true))),
+  );
   return rows.map((r) => r.id);
 }
 
 export async function listPermissions() {
-  return db.select().from(permissions).orderBy(asc(permissions.key));
+  // Catálogo global (igual para todas as organizações).
+  return tenantDb((tx) => tx.select().from(permissions).orderBy(asc(permissions.key)));
 }
 
 export async function listClients() {
-  const rows = await db
+  const rows = await tenantDb((tx) => tx
     .select({
       id: clients.id,
       name: clients.name,
@@ -90,33 +105,33 @@ export async function listClients() {
     })
     .from(clients)
     .leftJoin(users, eq(clients.pmId, users.id))
-    .orderBy(asc(clients.name));
+    .orderBy(asc(clients.name)));
   return rows;
 }
 
 /** Colaboradores ativos elegíveis a PM responsável de um cliente. */
 export async function listActiveUsers() {
-  return db
-    .select({ id: users.id, name: users.name, email: users.email })
-    .from(users)
-    .where(eq(users.isActive, true))
-    .orderBy(asc(users.name));
+  return tenantDb((tx) =>
+    tx
+      .select({ id: users.id, name: users.name, email: users.email })
+      .from(users)
+      .where(and(eq(users.isActive, true), isMemberOfCurrentOrg))
+      .orderBy(asc(users.name)),
+  );
 }
 
 export async function getRoleWithPermissions(roleId: string) {
-  const [role] = await db
-    .select()
-    .from(roles)
-    .where(eq(roles.id, roleId))
-    .limit(1);
-  if (!role) return null;
+  return tenantDb(async (tx) => {
+    const [role] = await tx.select().from(roles).where(eq(roles.id, roleId)).limit(1);
+    if (!role) return null;
 
-  const perms = await db
-    .select({ permissionId: rolePermissions.permissionId })
-    .from(rolePermissions)
-    .where(eq(rolePermissions.roleId, roleId));
+    const perms = await tx
+      .select({ permissionId: rolePermissions.permissionId })
+      .from(rolePermissions)
+      .where(eq(rolePermissions.roleId, roleId));
 
-  return { role, permissionIds: new Set(perms.map((p) => p.permissionId)) };
+    return { role, permissionIds: new Set(perms.map((p) => p.permissionId)) };
+  });
 }
 
 /** Equipe de tráfego elencada em um cliente. */
@@ -125,26 +140,28 @@ export const TEAM_ROLE_KEYS = ["gestor_trafego", "cs"] as const;
 
 /** Equipe do cliente (além do PM), com os cargos de equipe de cada um. */
 export async function listClientMembers(clientId: string) {
-  const rows = await db
+  const rows = await tenantDb((tx) => tx
     .select({ id: users.id, name: users.name, roleKey: roles.key })
     .from(clientMembers)
     .innerJoin(users, eq(clientMembers.userId, users.id))
     .leftJoin(userRoles, eq(userRoles.userId, users.id))
     .leftJoin(roles, eq(userRoles.roleId, roles.id))
-    .where(eq(clientMembers.clientId, clientId))
-    .orderBy(asc(users.name));
+    .where(and(eq(clientMembers.clientId, clientId), isMemberOfCurrentOrg))
+    .orderBy(asc(users.name)));
   return groupRoles(rows);
 }
 
 /** Gestores de Tráfego e CS ativos (candidatos à equipe de um cliente). */
 export async function listTeamCandidates() {
-  const rows = await db
+  const rows = await tenantDb((tx) => tx
     .select({ id: users.id, name: users.name, roleKey: roles.key })
     .from(users)
     .innerJoin(userRoles, eq(userRoles.userId, users.id))
     .innerJoin(roles, eq(userRoles.roleId, roles.id))
-    .where(and(eq(users.isActive, true), inArray(roles.key, [...TEAM_ROLE_KEYS])))
-    .orderBy(asc(users.name));
+    .where(
+      and(eq(users.isActive, true), inArray(roles.key, [...TEAM_ROLE_KEYS]), isMemberOfCurrentOrg),
+    )
+    .orderBy(asc(users.name)));
   return groupRoles(rows);
 }
 

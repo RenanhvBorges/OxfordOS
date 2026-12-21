@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { db } from "@/db";
+import { tenantDb } from "@/lib/tenant-context";
 import {
   clients,
   clientUsers,
@@ -57,7 +57,7 @@ export async function createClientAction(
     return { ok: false, error: "O nome do cliente é obrigatório." };
   }
 
-  await db.insert(clients).values(data);
+  await tenantDb((tx) => tx.insert(clients).values(data));
   revalidatePath("/clientes");
   return { ok: true, message: `Cliente "${data.name}" cadastrado.` };
 }
@@ -72,10 +72,10 @@ export async function updateClientAction(
     return { ok: false, error: "O nome do cliente é obrigatório." };
   }
 
-  await db
+  await tenantDb((tx) => tx
     .update(clients)
     .set({ ...data, updatedAt: new Date() })
-    .where(eq(clients.id, clientId));
+    .where(eq(clients.id, clientId)));
   revalidatePath("/clientes");
   return { ok: true, message: "Cliente atualizado." };
 }
@@ -85,10 +85,10 @@ export async function setClientActiveAction(
   isActive: boolean,
 ): Promise<ClientActionResult> {
   await requireClientAccess(clientId, "clientes.editar");
-  await db
+  await tenantDb((tx) => tx
     .update(clients)
     .set({ isActive, updatedAt: new Date() })
-    .where(eq(clients.id, clientId));
+    .where(eq(clients.id, clientId)));
   revalidatePath("/clientes");
   return { ok: true };
 }
@@ -106,16 +106,16 @@ export async function addClientContactAction(
     return { ok: false, error: "Nome e e-mail são obrigatórios." };
   }
 
-  const existing = await db
+  const existing = await tenantDb((tx) => tx
     .select({ id: clientUsers.id })
     .from(clientUsers)
     .where(and(eq(clientUsers.clientId, clientId), eq(clientUsers.email, email)))
-    .limit(1);
+    .limit(1));
   if (existing.length > 0) {
     return { ok: false, error: "Já existe um contato com este e-mail." };
   }
 
-  await db.insert(clientUsers).values({ clientId, name, email });
+  await tenantDb((tx) => tx.insert(clientUsers).values({ clientId, name, email }));
   revalidatePath(`/clientes/${clientId}`);
   return { ok: true, message: "Contato adicionado." };
 }
@@ -129,11 +129,11 @@ export async function generatePortalAccessLinkAction(
   clientId: string,
 ): Promise<ClientActionResult> {
   await requireClientAccess(clientId, "clientes.editar");
-  const [contact] = await db
+  const [contact] = await tenantDb((tx) => tx
     .select({ id: clientUsers.id })
     .from(clientUsers)
     .where(and(eq(clientUsers.id, clientUserId), eq(clientUsers.clientId, clientId)))
-    .limit(1);
+    .limit(1));
   if (!contact) return { ok: false, error: "Contato não encontrado neste cliente." };
   const res = await generateClientAccessLink(clientUserId);
   if (!res.ok) return { ok: false, error: res.error };
@@ -148,11 +148,11 @@ export async function generatePortalAccessLinkAction(
 
 /** Contato do portal que pertence ao cliente (evita mexer em contato de outro cliente). */
 async function getOwnContact(contactId: string, clientId: string) {
-  const [contact] = await db
+  const [contact] = await tenantDb((tx) => tx
     .select()
     .from(clientUsers)
     .where(and(eq(clientUsers.id, contactId), eq(clientUsers.clientId, clientId)))
-    .limit(1);
+    .limit(1));
   return contact ?? null;
 }
 
@@ -169,14 +169,17 @@ export async function revokeClientContactAccessAction(
   if (!(await getOwnContact(contactId, clientId))) {
     return { ok: false, error: "Contato não encontrado neste cliente." };
   }
-  await db
-    .delete(clientMagicLinks)
-    .where(and(eq(clientMagicLinks.clientUserId, contactId), isNull(clientMagicLinks.usedAt)));
-  await db
-    .update(clientUsers)
-    .set({ accessTokenHash: null, accessTokenCipher: null })
-    .where(eq(clientUsers.id, contactId));
-  await db.delete(clientSessions).where(eq(clientSessions.clientUserId, contactId));
+  // Tudo ou nada: não deixa um link ou sessão vivos se uma etapa falhar.
+  await tenantDb(async (tx) => {
+    await tx
+      .delete(clientMagicLinks)
+      .where(and(eq(clientMagicLinks.clientUserId, contactId), isNull(clientMagicLinks.usedAt)));
+    await tx
+      .update(clientUsers)
+      .set({ accessTokenHash: null, accessTokenCipher: null })
+      .where(eq(clientUsers.id, contactId));
+    await tx.delete(clientSessions).where(eq(clientSessions.clientUserId, contactId));
+  });
   revalidatePath(`/clientes/${clientId}`);
   return {
     ok: true,
@@ -193,10 +196,12 @@ export async function setClientContactActiveAction(
   if (!(await getOwnContact(contactId, clientId))) {
     return { ok: false, error: "Contato não encontrado neste cliente." };
   }
-  await db.update(clientUsers).set({ isActive }).where(eq(clientUsers.id, contactId));
-  if (!isActive) {
-    await db.delete(clientSessions).where(eq(clientSessions.clientUserId, contactId));
-  }
+  await tenantDb(async (tx) => {
+    await tx.update(clientUsers).set({ isActive }).where(eq(clientUsers.id, contactId));
+    if (!isActive) {
+      await tx.delete(clientSessions).where(eq(clientSessions.clientUserId, contactId));
+    }
+  });
   revalidatePath(`/clientes/${clientId}`);
   return { ok: true, message: isActive ? "Contato reativado." : "Contato desativado." };
 }
@@ -214,10 +219,10 @@ export async function deleteClientContactAction(
   const contact = await getOwnContact(contactId, clientId);
   if (!contact) return { ok: false, error: "Contato não encontrado neste cliente." };
 
-  const [decisions] = await db
+  const [decisions] = await tenantDb((tx) => tx
     .select({ n: count() })
     .from(approvalLog)
-    .where(eq(approvalLog.decidedByClientUserId, contactId));
+    .where(eq(approvalLog.decidedByClientUserId, contactId)));
   if (decisions.n > 0) {
     return {
       ok: false,
@@ -227,7 +232,7 @@ export async function deleteClientContactAction(
   }
 
   try {
-    await db.delete(clientUsers).where(eq(clientUsers.id, contactId));
+    await tenantDb((tx) => tx.delete(clientUsers).where(eq(clientUsers.id, contactId)));
   } catch {
     return {
       ok: false,
@@ -266,10 +271,10 @@ export async function saveDashboardConfigAction(
     value = { kpis, charts: sanitizeCharts(config.charts, MAX_CHARTS) };
   }
 
-  await db
+  await tenantDb((tx) => tx
     .update(clients)
     .set({ dashboardConfig: value, updatedAt: new Date() })
-    .where(eq(clients.id, clientId));
+    .where(eq(clients.id, clientId)));
   revalidatePath(`/clientes/${clientId}`);
   return {
     ok: true,
@@ -307,11 +312,11 @@ export async function deleteClientAction(
   const auth = await requireDeleter(clientId);
   if ("error" in auth) return { ok: false, error: auth.error };
 
-  const [client] = await db
+  const [client] = await tenantDb((tx) => tx
     .select({ name: clients.name })
     .from(clients)
     .where(eq(clients.id, clientId))
-    .limit(1);
+    .limit(1));
   if (!client) return { ok: false, error: "Cliente não encontrado." };
   if (confirmName.trim().toLowerCase() !== client.name.trim().toLowerCase()) {
     return { ok: false, error: "O nome digitado não confere com o do cliente." };
@@ -335,7 +340,7 @@ export async function setClientTeamAction(
 ): Promise<ClientActionResult> {
   const user = await requireClientAccess(clientId, "clientes.editar");
   const unique = [...new Set(userIds)];
-  await db.transaction(async (tx) => {
+  await tenantDb(async (tx) => {
     await tx.delete(clientMembers).where(eq(clientMembers.clientId, clientId));
     if (unique.length > 0) {
       await tx

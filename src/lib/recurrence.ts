@@ -1,4 +1,5 @@
-import { db } from "@/db";
+import { withTenant, type TenantTx } from "./db/tenant";
+import { listOperatingOrgIds } from "./org-members";
 import { tasks, taskActivity, type Recurrence } from "@/db/schema";
 import { and, eq, isNull, ne, max } from "drizzle-orm";
 import { nextDue } from "./tasks";
@@ -18,15 +19,45 @@ import { log } from "@/lib/log";
 export async function materializeRecurrences(
   leadDays = 1,
   capPerSeries = 60,
+): Promise<{ created: number; series: number; failedOrgs: number }> {
+  const total = { created: 0, series: 0, failedOrgs: 0 };
+  // Cada organização na sua transação: uma falha não afeta as outras.
+  const orgIds = await listOperatingOrgIds();
+  if (orgIds.length === 0) log.warn("recorrência: nenhuma organização em operação");
+  for (const orgId of orgIds) {
+    try {
+      const r = await withTenant(orgId, (tx) => materializeForOrg(tx, orgId, leadDays, capPerSeries));
+      total.created += r.created;
+      total.series += r.series;
+    } catch (err) {
+      total.failedOrgs++;
+      log.error("Recorrência falhou para uma organização", { err, orgId });
+    }
+  }
+  return total;
+}
+
+async function materializeForOrg(
+  tx: TenantTx,
+  orgId: string,
+  leadDays: number,
+  capPerSeries: number,
 ): Promise<{ created: number; series: number }> {
   const now = new Date();
   const horizon = new Date(now.getTime() + leadDays * 24 * 60 * 60 * 1000);
 
   // Modelos de recorrência (séries).
-  const templates = await db
+  const templates = await tx
     .select()
     .from(tasks)
-    .where(and(ne(tasks.recurrence, "nenhuma"), isNull(tasks.parentTaskId)));
+    // Filtro explícito por organização: não depende só do RLS.
+    .where(
+      and(
+        eq(tasks.organizationId, orgId),
+        ne(tasks.recurrence, "nenhuma"),
+        isNull(tasks.parentTaskId),
+      ),
+    );
 
   let created = 0;
   let seriesTouched = 0;
@@ -35,7 +66,7 @@ export async function materializeRecurrences(
     if (!tpl.dueDate) continue; // sem âncora de prazo, não há como agendar
 
     // Último prazo já existente na série (modelo + ocorrências).
-    const [{ latest }] = await db
+    const [{ latest }] = await tx
       .select({ latest: max(tasks.dueDate) })
       .from(tasks)
       .where(eq(tasks.recurrenceParentId, tpl.id));
@@ -47,9 +78,10 @@ export async function materializeRecurrences(
       const due = nextDue(cursor, tpl.recurrence as Recurrence);
       if (due > horizon) break;
 
-      const [instance] = await db
+      const [instance] = await tx
         .insert(tasks)
         .values({
+          organizationId: tpl.organizationId,
           title: tpl.title,
           description: tpl.description,
           objective: tpl.objective,
@@ -77,7 +109,8 @@ export async function materializeRecurrences(
       cursor = due;
       if (!instance) continue;
 
-      await db.insert(taskActivity).values({
+      await tx.insert(taskActivity).values({
+        organizationId: tpl.organizationId,
         taskId: instance.id,
         userId: tpl.createdBy,
         action: "criou",
@@ -109,7 +142,8 @@ export async function materializeRecurrencesIfDue() {
   if (now - lastRunAt < MIN_INTERVAL_MS) return;
   lastRunAt = now;
   try {
-    await materializeRecurrences();
+    const r = await materializeRecurrences();
+    if (r.failedOrgs > 0) lastRunAt = 0; // alguma org falhou: tenta de novo na próxima navegação
   } catch (err) {
     lastRunAt = 0; // tenta de novo na próxima navegação
     log.error("Recorrência falhou", { err });

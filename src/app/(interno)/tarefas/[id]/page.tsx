@@ -13,7 +13,7 @@ import { listSosForTask } from "@/lib/head-service";
 import { getStepForTask } from "@/lib/onboarding-service";
 import { phaseLabel } from "@/lib/onboarding-meta";
 import { listDeliverablesForTask } from "@/lib/deliverable-service";
-import { db } from "@/db";
+import { tenantDb } from "@/lib/tenant-context";
 import { aiAgents, deliverableLinks } from "@/db/schema";
 import { eq, inArray } from "drizzle-orm";
 import { listActiveUsers, listClients } from "@/lib/queries";
@@ -65,12 +65,13 @@ export default async function TaskPage({
 
   // Agentes do seletor: os do usuário + o responsável atual (mesmo sendo de outra pessoa).
   const assignable = await listAssignableAgents(user);
-  const [currentAgent] = full.assigneeAgentId
-    ? await db
+  const currentAgentId = full.assigneeAgentId;
+  const [currentAgent] = currentAgentId
+    ? await tenantDb((tx) => tx
         .select({ id: aiAgents.id, name: aiAgents.name, ownerId: aiAgents.ownerId })
         .from(aiAgents)
-        .where(eq(aiAgents.id, full.assigneeAgentId))
-        .limit(1)
+        .where(eq(aiAgents.id, currentAgentId))
+        .limit(1))
     : [];
   const agents = [...assignable];
   if (currentAgent && !agents.some((a) => a.id === currentAgent.id)) {
@@ -94,10 +95,10 @@ export default async function TaskPage({
   const delivIds = deliverables.map((d) => d.id);
   const delivLinks =
     delivIds.length > 0
-      ? await db
+      ? await tenantDb((tx) => tx
           .select()
           .from(deliverableLinks)
-          .where(inArray(deliverableLinks.deliverableId, delivIds))
+          .where(inArray(deliverableLinks.deliverableId, delivIds)))
       : [];
   const linksByDeliv = new Map<string, { url: string; title: string | null }[]>();
   for (const l of delivLinks) {

@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { materializeRecurrences } from "@/lib/recurrence";
-import { db } from "@/db";
+import { tenantDb } from "@/lib/tenant-context";
 import { agentClients, aiAgents, tasks, users } from "@/db/schema";
 import { and, eq } from "drizzle-orm";
 import { getCurrentUser, can } from "@/lib/session";
@@ -66,7 +66,7 @@ function parseTaskForm(formData: FormData): TaskInput {
 async function canMutate(taskId: string) {
   const user = await getCurrentUser();
   if (!user) return { user: null, task: null, allowed: false };
-  const [task] = await db.select().from(tasks).where(eq(tasks.id, taskId)).limit(1);
+  const [task] = await tenantDb((tx) => tx.select().from(tasks).where(eq(tasks.id, taskId)).limit(1));
   if (!task) return { user, task: null, allowed: false };
   return { user, task, allowed: await canMutateTask(user, task) };
 }
@@ -180,7 +180,8 @@ export async function updateTaskAction(
     }
   }
 
-  if (task.assigneeAgentId) {
+  const currentAgentId = task.assigneeAgentId;
+  if (currentAgentId) {
     // Agente pendente (ainda não executou): o texto da tarefa vira o prompt dele, que roda com as
     // ferramentas do dono. Só o dono do agente pode mudar o conteúdo nesse intervalo.
     const contentChanged =
@@ -189,11 +190,11 @@ export async function updateTaskAction(
       (input.objective ?? null) !== (task.objective ?? null) ||
       (input.briefing ?? null) !== (task.briefing ?? null);
     if (contentChanged && !task.agentStartedAt) {
-      const [ag] = await db
+      const [ag] = await tenantDb((tx) => tx
         .select({ ownerId: aiAgents.ownerId })
         .from(aiAgents)
-        .where(eq(aiAgents.id, task.assigneeAgentId))
-        .limit(1);
+        .where(eq(aiAgents.id, currentAgentId))
+        .limit(1));
       if (ag && ag.ownerId !== user.id) {
         return {
           ok: false,
@@ -203,18 +204,19 @@ export async function updateTaskAction(
     }
     // Trocou o cliente sem mexer no responsável: o vínculo do agente com o novo cliente precisa valer.
     if (changes.assigneeAgentId === undefined && (input.clientId ?? null) !== (task.clientId ?? null)) {
-      const [ag] = await db
+      const [ag] = await tenantDb((tx) => tx
         .select({ ownerId: aiAgents.ownerId })
         .from(aiAgents)
-        .where(eq(aiAgents.id, task.assigneeAgentId))
-        .limit(1);
+        .where(eq(aiAgents.id, currentAgentId))
+        .limit(1));
       if (ag) {
-        const [link] = input.clientId
-          ? await db
+        const newClientId = input.clientId;
+        const [link] = newClientId
+          ? await tenantDb((tx) => tx
               .select({ c: agentClients.clientId })
               .from(agentClients)
-              .where(and(eq(agentClients.agentId, task.assigneeAgentId), eq(agentClients.clientId, input.clientId)))
-              .limit(1)
+              .where(and(eq(agentClients.agentId, currentAgentId), eq(agentClients.clientId, newClientId)))
+              .limit(1))
           : [];
         if (!link) {
           return { ok: false, error: "O agente responsável não está vinculado ao novo cliente." };
@@ -246,14 +248,14 @@ async function logAssignment(
 ) {
   let name = "ninguém (a definir)";
   if (agentId) {
-    const [a] = await db.select({ name: aiAgents.name }).from(aiAgents).where(eq(aiAgents.id, agentId)).limit(1);
+    const [a] = await tenantDb((tx) => tx.select({ name: aiAgents.name }).from(aiAgents).where(eq(aiAgents.id, agentId)).limit(1));
     name = `${a?.name ?? "—"} (agente de IA)`;
   } else if (assigneeId) {
-    const [u] = await db
+    const [u] = await tenantDb((tx) => tx
       .select({ name: users.name })
       .from(users)
       .where(eq(users.id, assigneeId))
-      .limit(1);
+      .limit(1));
     name = u?.name ?? "—";
   }
   await logTaskActivity(taskId, userId, "atribuiu", `Responsável: ${name}`);
@@ -319,6 +321,9 @@ export async function runRecurrenceAction(): Promise<TaskActionResult> {
   if (!user?.isAdmin) return { ok: false, error: "Ação restrita a admins." };
   const res = await materializeRecurrences();
   revalidatePath("/");
+  if (res.failedOrgs > 0) {
+    return { ok: false, error: "Não foi possível gerar as recorrências agora. Tente de novo em instantes." };
+  }
   return {
     ok: true,
     message: `${res.created} ocorrência(s) gerada(s) em ${res.series} série(s).`,
@@ -341,7 +346,7 @@ export async function rerunAgentTaskAction(taskId: string): Promise<TaskActionRe
   const user = await getCurrentUser();
   if (!user || !user.isActive) return { ok: false, error: "Não autenticado." };
   if (!can(user, "agentes.gerenciar")) return { ok: false, error: "Sem permissão para usar agentes." };
-  const [task] = await db.select().from(tasks).where(eq(tasks.id, taskId)).limit(1);
+  const [task] = await tenantDb((tx) => tx.select().from(tasks).where(eq(tasks.id, taskId)).limit(1));
   if (!task || !(await canViewTask(user, task))) return { ok: false, error: "Tarefa não encontrada." };
   const res = await runAgentTask(taskId, { manualBy: user.id });
   revalidatePath("/tarefas/" + taskId);
