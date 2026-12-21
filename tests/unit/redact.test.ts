@@ -61,3 +61,37 @@ test("breadcrumbs de console e clique são descartados", () => {
     data: { url: `https://a?access_token=${REDACTED}` },
   });
 });
+
+test("métricas de tokens de IA não são removidas; tokens de acesso sim", () => {
+  assert.deepEqual(redact({ inputTokens: 10, maxTokens: 5, refreshToken: "x", token: "y" }), {
+    inputTokens: 10,
+    maxTokens: 5,
+    refreshToken: REDACTED,
+    token: REDACTED,
+  });
+});
+
+test("erro de query do Drizzle perde os parâmetros, mantém a pilha", () => {
+  const e = new Error('Failed query: select * from tasks where title = $1\nparams: Campanha do cliente X,segredo');
+  e.stack = `Error: ${e.message}\n    at run (file.ts:1:1)`;
+  const s = serializeError(e);
+  assert.equal(s.message, `Failed query: select * from tasks where title = $1\nparams: ${REDACTED}`);
+  assert.ok(!String(s.stack).includes("cliente X"));
+  assert.ok(String(s.stack).includes("at run"));
+});
+
+test("tokens no caminho do convite e do portal são removidos", () => {
+  assert.equal(redactText("https://app/convite/abc123?x=1"), `https://app/convite/${REDACTED}?x=1`);
+  assert.equal(redactText("/portal/entrar/tok_9"), `/portal/entrar/${REDACTED}`);
+  assert.equal(redactText("/portal/chamados/9"), "/portal/chamados/9");
+});
+
+test("segredos em JSON, prefixos conhecidos e *_token= são removidos", () => {
+  const t = redactText(
+    '{"access_token":"EAAxyz","error":"x"} fb_exchange_token=abc sk-ant-api03-abcdefghijklmnopqrst AIzaSyA1234567890abcdefghijk shpat_0123456789abcdef0123',
+  );
+  for (const leak of ["EAAxyz", "abc ", "sk-ant-api03", "AIzaSyA", "shpat_0123"]) {
+    assert.ok(!t.includes(leak), `vazou ${leak}: ${t}`);
+  }
+  assert.ok(t.includes('"error":"x"'));
+});

@@ -44,6 +44,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -69,7 +71,8 @@ jobs:
         # Falha se alguém mudou schema.ts sem rodar `npm run db:generate`.
         run: |
           npx drizzle-kit check
-          npx drizzle-kit generate
+          # timeout: se o drizzle pedir confirmação interativa (ex.: renomear coluna), falha em vez de travar.
+          timeout 120 npx drizzle-kit generate < /dev/null
           if [ -n "$(git status --porcelain -- src/db/migrations)" ]; then
             echo "::error::schema.ts tem mudanças sem migração commitada. Rode npm run db:generate."
             git status --porcelain -- src/db/migrations

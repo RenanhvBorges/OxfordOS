@@ -23,6 +23,7 @@ export function scrubEvent(event: ErrorEvent): ErrorEvent {
   }
   if (event.user) event.user = event.user.id ? { id: event.user.id } : undefined;
   if (event.message) event.message = redactText(event.message);
+  if (event.transaction) event.transaction = redactText(event.transaction);
   for (const ex of event.exception?.values ?? []) {
     if (ex.value) ex.value = redactText(ex.value);
   }

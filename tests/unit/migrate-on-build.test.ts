@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { shouldMigrate } from "@/db/migrate-on-build";
+import { shouldMigrate } from "@/db/migrate-policy";
 
 test("produção migra", () => {
   assert.equal(shouldMigrate({ VERCEL_ENV: "production" }).run, true);
@@ -18,4 +18,8 @@ test("preview migra só com MIGRATE_ON_PREVIEW=true (banco próprio do preview)"
 
 test("fora da Vercel mantém o comportamento anterior", () => {
   assert.equal(shouldMigrate({}).run, true);
+});
+
+test("na Vercel sem VERCEL_ENV não migra (falha fechado)", () => {
+  assert.equal(shouldMigrate({ VERCEL: "1" }).run, false);
 });

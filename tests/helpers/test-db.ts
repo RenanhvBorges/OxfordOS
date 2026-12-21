@@ -18,7 +18,8 @@ export function testDatabaseUrl(): string {
   }
   const url = new URL(raw);
   const dbName = url.pathname.replace(/^\//, "");
-  if (!SAFE_HOSTS.has(url.hostname) || !dbName.endsWith("_test")) {
+  // Parâmetros na URL (ex.: ?host=...) podem redirecionar a conexão: recusa.
+  if (!SAFE_HOSTS.has(url.hostname) || !/^[a-z0-9_]+_test$/i.test(dbName) || url.search) {
     throw new Error(
       "TEST_DATABASE_URL recusada: use um Postgres local com banco terminado em _test.",
     );
@@ -27,7 +28,8 @@ export function testDatabaseUrl(): string {
 }
 
 // O cliente `db` do app lê DATABASE_URL no import: aponta para o banco de teste
-// antes de qualquer import de "@/db" (este módulo deve ser importado primeiro).
+// antes de qualquer import de "@/db". ESTE MÓDULO DEVE SER O PRIMEIRO IMPORT de
+// todo teste de integração; senão "@/db" leria o DATABASE_URL real.
 process.env.DATABASE_URL = testDatabaseUrl();
 
 /** Zera o banco de teste e aplica todas as migrações do zero. */

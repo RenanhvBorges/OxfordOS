@@ -14,8 +14,18 @@ const SENSITIVE_KEY =
 
 /** Padrões sensíveis dentro de texto livre (mensagens de erro, URLs). */
 const TEXT_PATTERNS: [RegExp, string][] = [
-  // access_token=..., api_key=..., client_secret=... em query strings/URLs
-  [/\b(access_token|refresh_token|id_token|token|api_key|apikey|key|client_secret|secret|password|code)=([^&\s"']+)/gi, `$1=${REDACTED}`],
+  // Erro de query do Drizzle ("Failed query: …\nparams: …"): os parâmetros
+  // carregam dados de clientes (textos, nomes, valores cifrados). A pilha que
+  // vem depois ("\n    at …") é preservada.
+  [/\nparams: [\s\S]*?(?=\n\s+at |$)/g, `\nparams: ${REDACTED}`],
+  // Tokens no caminho da URL: convite e link de acesso do portal.
+  [/(\/(?:convite|portal\/entrar)\/)[^/?#\s"']+/g, `$1${REDACTED}`],
+  // access_token=..., fb_exchange_token=..., api_key=..., client_secret=... em URLs/textos
+  [/\b(\w*token|api_?key|apikey|key|client_secret|secret|password|code)=([^&\s"']+)/gi, `$1=${REDACTED}`],
+  // Mesmos campos em JSON dentro de mensagens de erro de provedores
+  [/"(\w*token|api_?key|client_secret|secret|password)"\s*:\s*"[^"]*"/gi, `"$1":"${REDACTED}"`],
+  // Chaves soltas com prefixo conhecido: Anthropic/OpenAI (sk-), Google (AIza), Meta (EAA), Shopify (shpat_...)
+  [/\b(sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|EAA[0-9A-Za-z]{20,}|shp(?:at|ca|pa|ss)_[0-9a-fA-F]{16,})\b/g, REDACTED],
   // Authorization: Bearer xxx / Basic xxx
   [/\b(Bearer|Basic)\s+[A-Za-z0-9\-._~+/]+=*/g, `$1 ${REDACTED}`],
   // e-mails
@@ -28,8 +38,11 @@ export function redactText(text: string): string {
   return out;
 }
 
+/** Métricas de uso de IA (inputTokens, maxTokens...) não são segredo. */
+const TOKEN_METRIC = /tokens$|token_?count|tokens?_?(used|usados)/i;
+
 export function isSensitiveKey(key: string): boolean {
-  return SENSITIVE_KEY.test(key);
+  return SENSITIVE_KEY.test(key) && !TOKEN_METRIC.test(key);
 }
 
 /**

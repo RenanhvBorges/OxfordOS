@@ -7,7 +7,7 @@
 | Item | Onde | Por quê |
 |---|---|---|
 | Migração só no deploy de produção | `src/db/migrate-on-build.ts` (`shouldMigrate`) | Preview apontava para o banco de produção e migrava código não aprovado (risco R1 do diagnóstico) |
-| Testes de unidade (43) | `tests/unit/` | Regras de permissão/escopo, cifra, horas úteis, datas, tarefas, cron, higiene de logs |
+| Testes de unidade (48) | `tests/unit/` | Regras de permissão/escopo, cifra, horas úteis, datas, tarefas, cron, higiene de logs |
 | Testes de integração (10) | `tests/integration/` | Migrações aplicam do zero; tabelas do `schema.ts` = banco; logs imutáveis; escopo PM/gestor/operador com banco real |
 | CI de PR | `.github/workflows/ci.yml` | Lint, tipos, testes, schema × migrações, build, sem segredos |
 | Sentry (só erros, desligado sem DSN) | `src/instrumentation*.ts`, `src/app/global-error.tsx`, `src/lib/observability/` | Ver erros de produção sem expor dados pessoais (ADR-0007) |

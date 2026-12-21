@@ -8,9 +8,8 @@ import { baseSentryOptions } from "@/lib/observability/sentry-options";
 export async function register() {
   const dsn = process.env.SENTRY_DSN;
   if (!dsn) return;
-  if (process.env.NEXT_RUNTIME === "nodejs" || process.env.NEXT_RUNTIME === "edge") {
-    Sentry.init(baseSentryOptions(dsn));
-  }
+  // Mesmas opções para os runtimes nodejs e edge.
+  Sentry.init(baseSentryOptions(dsn));
 }
 
 // Erros de Server Components, Route Handlers, Server Actions e proxy.
