@@ -199,6 +199,7 @@ Acesse http://localhost:3000 e entre com o admin criado no passo 4.
   em `_test` (ex.: `postgres://postgres:senha@localhost:5432/oxfordos_test`).
   O teste apaga e recria o schema; por isso recusa qualquer outro endereço
   (nunca roda contra o Neon).
+- Precisa do Node 22.15 ou mais novo (o CI usa o 22).
 - Usa o executor nativo do Node (`node --test`) com `tsx`, sem dependência
   extra de teste.
 - Testes nunca chamam APIs reais (Meta, Google, Shopify, IA).
