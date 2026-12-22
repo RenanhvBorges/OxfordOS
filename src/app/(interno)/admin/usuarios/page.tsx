@@ -1,3 +1,4 @@
+import { requireAdminPage } from "@/lib/session";
 import {
   listCollaborators,
   listPendingInvitations,
@@ -9,6 +10,7 @@ import { and, count, isNotNull, ne } from "drizzle-orm";
 import { UsuariosClient } from "./users-client";
 
 export default async function UsuariosPage() {
+  await requireAdminPage();
   const [collaborators, pendingInvites, roles, openTaskRows] = await Promise.all([
     listCollaborators(),
     listPendingInvitations(),

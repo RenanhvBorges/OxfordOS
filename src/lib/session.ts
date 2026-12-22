@@ -1,5 +1,6 @@
 import { cache } from "react";
 import { headers } from "next/headers";
+import { redirect } from "next/navigation";
 import { auth } from "./auth";
 import { db } from "@/db";
 import {
@@ -25,17 +26,23 @@ export interface CurrentUser {
 /**
  * Carrega o usuário autenticado e suas permissões efetivas.
  * `cache` garante uma única resolução por request no Server Component tree.
+ *
+ * Colaborador desativado vale como sem sessão: desativar não encerra a sessão
+ * no Better Auth, então o corte acontece aqui, por onde passam todas as
+ * páginas, ações e rotas do Modo Interno.
  */
 export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   const session = await auth.api.getSession({ headers: await headers() });
   if (!session?.user) return null;
-  return loadUserById(session.user.id);
+  const user = await loadUserById(session.user.id);
+  return user?.isActive ? user : null;
 });
 
 /**
  * Carrega um usuário e suas permissões efetivas pelo id, sem depender de
  * sessão. Usado por processos em segundo plano (ex: agendamentos dos agentes)
- * que precisam aplicar o escopo de um usuário. Mesma regra do getCurrentUser.
+ * que precisam aplicar o escopo de um usuário. Não filtra desativados: quem
+ * chama confere `isActive`.
  */
 export async function loadUserById(userId: string): Promise<CurrentUser | null> {
   // Busca o registro do usuário no banco. Os campos customizados (is_admin,
@@ -101,6 +108,18 @@ export async function requireAdmin(): Promise<CurrentUser> {
   if (!user.isAdmin) {
     throw new Error("Acesso restrito a administradores.");
   }
+  return user;
+}
+
+/**
+ * Garante que o usuário é admin. Uso em páginas de /admin, antes de buscar
+ * qualquer dado. O layout não basta: o Next não o reexecuta a cada navegação
+ * (docs: guides/authentication, "Layouts and auth checks").
+ */
+export async function requireAdminPage(): Promise<CurrentUser> {
+  const user = await getCurrentUser();
+  if (!user || !user.isActive) redirect("/login");
+  if (!user.isAdmin) redirect("/");
   return user;
 }
 

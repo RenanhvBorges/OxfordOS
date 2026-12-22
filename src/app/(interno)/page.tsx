@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { getCurrentUser, can } from "@/lib/session";
 import { listScopedTasks } from "@/lib/task-service";
 import { TaskCard, type TaskCardData } from "@/components/task-card";
@@ -32,7 +33,7 @@ export default async function HomePage({
   searchParams: Promise<Params>;
 }) {
   const user = await getCurrentUser();
-  if (!user) return null;
+  if (!user) redirect("/login");
 
   const params = await searchParams;
   const filters = parseTaskFilters(params);
