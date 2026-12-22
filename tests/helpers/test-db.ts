@@ -49,3 +49,39 @@ export async function resetAndMigrate(): Promise<void> {
 export function rawSql() {
   return postgres(testDatabaseUrl(), { max: 1, onnotice: () => {} });
 }
+
+/**
+ * Zera o banco e aplica só as `count` primeiras migrações do journal — para
+ * simular o banco de produção antes de uma mudança e testar o backfill.
+ */
+export async function resetAndMigrateFirst(count: number): Promise<void> {
+  const { mkdtempSync, cpSync, readFileSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "oxfordos-migr-"));
+  cpSync("src/db/migrations", dir, { recursive: true });
+  const journalPath = join(dir, "meta", "_journal.json");
+  const journal = JSON.parse(readFileSync(journalPath, "utf8"));
+  journal.entries = journal.entries.slice(0, count);
+  writeFileSync(journalPath, JSON.stringify(journal));
+
+  const sql = postgres(testDatabaseUrl(), { max: 1, onnotice: () => {} });
+  try {
+    await sql.unsafe(
+      "DROP SCHEMA IF EXISTS drizzle CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public;",
+    );
+    await migrate(drizzle(sql), { migrationsFolder: dir });
+  } finally {
+    await sql.end();
+  }
+}
+
+/** Aplica as migrações que faltam (como o deploy faz). */
+export async function migrateRemaining(): Promise<void> {
+  const sql = postgres(testDatabaseUrl(), { max: 1, onnotice: () => {} });
+  try {
+    await migrate(drizzle(sql), { migrationsFolder: "src/db/migrations" });
+  } finally {
+    await sql.end();
+  }
+}

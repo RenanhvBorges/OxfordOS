@@ -24,6 +24,78 @@ import { relations, sql } from "drizzle-orm";
  */
 
 // ---------------------------------------------------------------------------
+// Organizações (multi-tenant — docs/escala/adr/0001 e 0003)
+// ---------------------------------------------------------------------------
+
+/**
+ * Id fixo da organização Oxford (primeira organização da plataforma). Todo
+ * dado existente pertence a ela; é também o default de `organization_id`
+ * durante a transição (código antigo continua gravando para a Oxford).
+ */
+export const OXFORD_ORG_ID = "00000000-0000-0000-0000-000000000001";
+
+export const ORG_STATUS = ["trial", "ativa", "suspensa", "cancelada"] as const;
+export type OrgStatus = (typeof ORG_STATUS)[number];
+
+/**
+ * Coluna de organização das tabelas tenant. Default = Oxford durante a
+ * transição (expandir → migrar → contrair, ADR-0003): ADD COLUMN com default
+ * constante não reescreve a tabela nem dispara os triggers de imutabilidade.
+ */
+const organizationIdColumn = () =>
+  uuid("organization_id")
+    .notNull()
+    .default(OXFORD_ORG_ID)
+    .references(() => organizations.id);
+
+/** Tabelas globais (sem organization_id). Todas as demais são tenant. */
+export const GLOBAL_TABLES = [
+  "users",
+  "sessions",
+  "accounts",
+  "verifications",
+  "permissions",
+  "organizations",
+  "organization_members",
+] as const;
+
+export const organizations = pgTable("organizations", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  // Usado na URL do portal (/portal/<slug>). Imutável após criado.
+  slug: text("slug").notNull().unique(),
+  status: text("status").$type<OrgStatus>().notNull().default("ativa"),
+  trialEndsAt: timestamp("trial_ends_at"),
+  // Configurações da organização (marca, expediente...) — Fase 3.
+  settings: jsonb("settings").$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+/**
+ * Filiação usuário ↔ organização. Admin e ativo passam a ser por
+ * organização (hoje ficam em users.is_admin / users.is_active, globais).
+ */
+export const organizationMembers = pgTable(
+  "organization_members",
+  {
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    isAdmin: boolean("is_admin").notNull().default(false),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.organizationId, t.userId] }),
+    index("organization_members_user_idx").on(t.userId),
+  ],
+);
+
+// ---------------------------------------------------------------------------
 // Identidade / Autenticação (contrato Better Auth)
 // ---------------------------------------------------------------------------
 
@@ -86,6 +158,7 @@ export const verifications = pgTable("verifications", {
 export const invitations = pgTable(
   "invitations",
   {
+    organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
     email: text("email").notNull(),
     name: text("name").notNull(),
@@ -105,6 +178,7 @@ export const invitations = pgTable(
 export const invitationRoles = pgTable(
   "invitation_roles",
   {
+    organizationId: organizationIdColumn(),
     invitationId: uuid("invitation_id")
       .notNull()
       .references(() => invitations.id, { onDelete: "cascade" }),
@@ -129,6 +203,7 @@ export const sectorEnum = [
 ] as const;
 
 export const roles = pgTable("roles", {
+  organizationId: organizationIdColumn(),
   id: uuid("id").primaryKey().defaultRandom(),
   // Chave estável usada em código/seed (ex: "pm", "gestor_trafego").
   key: text("key").notNull().unique(),
@@ -156,6 +231,7 @@ export const permissions = pgTable("permissions", {
 export const userRoles = pgTable(
   "user_roles",
   {
+    organizationId: organizationIdColumn(),
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
@@ -174,6 +250,7 @@ export const userRoles = pgTable(
 export const rolePermissions = pgTable(
   "role_permissions",
   {
+    organizationId: organizationIdColumn(),
     roleId: uuid("role_id")
       .notNull()
       .references(() => roles.id, { onDelete: "cascade" }),
@@ -198,6 +275,7 @@ export interface DashboardConfig {
 export const clients = pgTable(
   "clients",
   {
+    organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
     name: text("name").notNull(),
     company: text("company"),
@@ -222,6 +300,7 @@ export const clients = pgTable(
 export const clientMembers = pgTable(
   "client_members",
   {
+    organizationId: organizationIdColumn(),
     clientId: uuid("client_id")
       .notNull()
       .references(() => clients.id, { onDelete: "cascade" }),
@@ -241,6 +320,7 @@ export const clientMembers = pgTable(
 export const clientUsers = pgTable(
   "client_users",
   {
+    organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
     clientId: uuid("client_id")
       .notNull()
@@ -311,6 +391,7 @@ export type Recurrence = (typeof RECURRENCE)[number];
 export const tasks = pgTable(
   "tasks",
   {
+    organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
 
     // What — o quê
@@ -387,6 +468,7 @@ export const tasks = pgTable(
 export const taskLinks = pgTable(
   "task_links",
   {
+    organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
     taskId: uuid("task_id")
       .notNull()
@@ -405,6 +487,7 @@ export const taskLinks = pgTable(
 export const taskActivity = pgTable(
   "task_activity",
   {
+    organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
     taskId: uuid("task_id")
       .notNull()
@@ -432,6 +515,7 @@ export type SosStatus = (typeof SOS_STATUS)[number];
 export const sosRequests = pgTable(
   "sos_requests",
   {
+    organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
     taskId: uuid("task_id")
       .notNull()
@@ -465,6 +549,7 @@ export type QualityRating = (typeof QUALITY_RATING)[number];
 export const qualityAudits = pgTable(
   "quality_audits",
   {
+    organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
     taskId: uuid("task_id")
       .notNull()
@@ -496,6 +581,7 @@ export type DeliverableStatus = (typeof DELIVERABLE_STATUS)[number];
 export const deliverables = pgTable(
   "deliverables",
   {
+    organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
     clientId: uuid("client_id")
       .notNull()
@@ -523,6 +609,7 @@ export const deliverables = pgTable(
 export const deliverableLinks = pgTable(
   "deliverable_links",
   {
+    organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
     deliverableId: uuid("deliverable_id")
       .notNull()
@@ -541,6 +628,7 @@ export const deliverableLinks = pgTable(
 export const approvalLog = pgTable(
   "approval_log",
   {
+    organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
     deliverableId: uuid("deliverable_id")
       .notNull()
@@ -563,6 +651,7 @@ export const approvalLog = pgTable(
 export const clientMagicLinks = pgTable(
   "client_magic_links",
   {
+    organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
     clientUserId: uuid("client_user_id")
       .notNull()
@@ -577,6 +666,7 @@ export const clientMagicLinks = pgTable(
 
 // Sessão do cliente no portal (isolada da sessão de colaborador).
 export const clientSessions = pgTable("client_sessions", {
+  organizationId: organizationIdColumn(),
   id: uuid("id").primaryKey().defaultRandom(),
   clientUserId: uuid("client_user_id")
     .notNull()
@@ -608,6 +698,7 @@ export type TicketCategory = (typeof TICKET_CATEGORY)[number];
 export const supportTickets = pgTable(
   "support_tickets",
   {
+    organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
     clientId: uuid("client_id")
       .notNull()
@@ -636,6 +727,7 @@ export const supportTickets = pgTable(
 export const ticketMessages = pgTable(
   "ticket_messages",
   {
+    organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
     ticketId: uuid("ticket_id")
       .notNull()
@@ -657,6 +749,7 @@ export const ticketMessages = pgTable(
 export const notifications = pgTable(
   "notifications",
   {
+    organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
     userId: uuid("user_id")
       .notNull()
@@ -678,6 +771,7 @@ export const notifications = pgTable(
 export const chatMessages = pgTable(
   "chat_messages",
   {
+    organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
     clientId: uuid("client_id")
       .notNull()
@@ -701,6 +795,7 @@ export const chatMessages = pgTable(
 export const chatReads = pgTable(
   "chat_reads",
   {
+    organizationId: organizationIdColumn(),
     clientId: uuid("client_id")
       .notNull()
       .references(() => clients.id, { onDelete: "cascade" }),
@@ -718,6 +813,7 @@ export const chatReads = pgTable(
 // ---------------------------------------------------------------------------
 
 export const customMetrics = pgTable("custom_metrics", {
+  organizationId: organizationIdColumn(),
   id: uuid("id").primaryKey().defaultRandom(),
   name: text("name").notNull(),
   /** Ex: "{ev:std.landing_page_view} / {clicks}" — ver lib/ads/formula.ts. */
@@ -751,6 +847,7 @@ export type OnboardingRole = (typeof ONBOARDING_ROLE)[number];
 export const onboardingTemplateSteps = pgTable(
   "onboarding_template_steps",
   {
+    organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
     title: text("title").notNull(),
     /** Como fazer (equipe interna). Vira o briefing da tarefa. */
@@ -780,6 +877,7 @@ export type OnboardingStatus = (typeof ONBOARDING_STATUS)[number];
 
 /** Um onboarding por cliente. As etapas são uma cópia do modelo no início. */
 export const clientOnboardings = pgTable("client_onboardings", {
+  organizationId: organizationIdColumn(),
   id: uuid("id").primaryKey().defaultRandom(),
   clientId: uuid("client_id")
     .notNull()
@@ -796,6 +894,7 @@ export const clientOnboardings = pgTable("client_onboardings", {
 export const clientOnboardingSteps = pgTable(
   "client_onboarding_steps",
   {
+    organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
     onboardingId: uuid("onboarding_id")
       .notNull()
@@ -834,6 +933,7 @@ export type IntegrationStatus = (typeof INTEGRATION_STATUS)[number];
 export const clientIntegrations = pgTable(
   "client_integrations",
   {
+    organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
     clientId: uuid("client_id")
       .notNull()
@@ -869,6 +969,7 @@ export const clientIntegrations = pgTable(
  * se houver, tem prioridade. Sempre CIFRADA.
  */
 export const platformCredentials = pgTable("platform_credentials", {
+  organizationId: organizationIdColumn(),
   platform: text("platform").primaryKey(),
   credentialCipher: text("credential_cipher").notNull(),
   // Identificação legível da conta conectada (ex: nome do usuário/MCC).
@@ -887,6 +988,7 @@ export const platformCredentials = pgTable("platform_credentials", {
 export const metricSnapshots = pgTable(
   "metric_snapshots",
   {
+    organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
     clientId: uuid("client_id")
       .notNull()
@@ -920,6 +1022,7 @@ export type AiProviderKind = (typeof AI_PROVIDER)[number];
 export const aiProviders = pgTable(
   "ai_providers",
   {
+    organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
     ownerId: uuid("owner_id")
       .notNull()
@@ -941,6 +1044,7 @@ export const aiProviders = pgTable(
 export const aiAgents = pgTable(
   "ai_agents",
   {
+    organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
     ownerId: uuid("owner_id")
       .notNull()
@@ -988,6 +1092,7 @@ export type ScheduleKind = (typeof SCHEDULE_KIND)[number];
 export const agentSchedules = pgTable(
   "agent_schedules",
   {
+    organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
     agentId: uuid("agent_id")
       .notNull()
@@ -1021,6 +1126,7 @@ export const agentSchedules = pgTable(
 export const agentRuns = pgTable(
   "agent_runs",
   {
+    organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
     agentId: uuid("agent_id")
       .notNull()
@@ -1053,6 +1159,7 @@ export const agentRuns = pgTable(
 export const agentChatMessages = pgTable(
   "agent_chat_messages",
   {
+    organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
     agentId: uuid("agent_id")
       .notNull()
@@ -1069,6 +1176,7 @@ export const agentChatMessages = pgTable(
 export const agentTestMessages = pgTable(
   "agent_test_messages",
   {
+    organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
     agentId: uuid("agent_id")
       .notNull()
@@ -1089,6 +1197,7 @@ export const agentTestMessages = pgTable(
 export const agentClients = pgTable(
   "agent_clients",
   {
+    organizationId: organizationIdColumn(),
     agentId: uuid("agent_id")
       .notNull()
       .references(() => aiAgents.id, { onDelete: "cascade" }),
@@ -1112,6 +1221,7 @@ export const agentClients = pgTable(
 export const clientDocuments = pgTable(
   "client_documents",
   {
+    organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
     clientId: uuid("client_id")
       .notNull()
@@ -1134,6 +1244,7 @@ export const clientDocuments = pgTable(
 export const clientDocumentVersions = pgTable(
   "client_document_versions",
   {
+    organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
     documentId: uuid("document_id")
       .notNull()
@@ -1150,6 +1261,7 @@ export const clientDocumentVersions = pgTable(
 
 // Memória própria de cada agente: carregada no contexto a cada execução, atualizada por ele ou pelo dono.
 export const agentMemories = pgTable("agent_memories", {
+  organizationId: organizationIdColumn(),
   agentId: uuid("agent_id")
     .primaryKey()
     .references(() => aiAgents.id, { onDelete: "cascade" }),
@@ -1162,6 +1274,7 @@ export const agentMemories = pgTable("agent_memories", {
 export const agentRunSteps = pgTable(
   "agent_run_steps",
   {
+    organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
     runId: uuid("run_id")
       .notNull()
@@ -1367,6 +1480,7 @@ export type AgentActionStatus = (typeof AGENT_ACTION_STATUS)[number];
 export const agentActionLog = pgTable(
   "agent_action_log",
   {
+    organizationId: organizationIdColumn(),
     id: uuid("id").primaryKey().defaultRandom(),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     agentId: uuid("agent_id").notNull(),

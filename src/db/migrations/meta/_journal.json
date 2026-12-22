@@ -169,6 +169,27 @@
       "when": 1796264006089,
       "tag": "0023_acoes_agentes",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797863168813,
+      "tag": "0024_organizacoes",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797863174188,
+      "tag": "0025_org_oxford",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797863194318,
+      "tag": "0026_organization_id",
+      "breakpoints": true
     }
   ]
 }
