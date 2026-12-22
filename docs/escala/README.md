@@ -14,4 +14,4 @@ Documentos da missão de transformar o OxfordOS em plataforma multi-tenant (Oxfo
   - [0006 — Provedor de e-mail](adr/0006-provedor-de-email.md)
   - [0007 — Observabilidade](adr/0007-observabilidade.md)
 
-Status: **Fases 0, 1 e 2 prontas em PRs, ainda não publicadas** (ver o roteiro). Decisões D1–D7 da missão são a base; ADRs só as detalham.
+Status: **Fases 0 e 1 publicadas em 22/12/2026; Fase 2 pronta em PRs, em publicação por etapas** (ver o roteiro). Decisões D1–D7 da missão são a base; ADRs só as detalham.
