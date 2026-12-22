@@ -21,7 +21,7 @@ import { resolveDashboardConfig } from "@/lib/ads/kpis";
 import { collectEventLabels, eventOptions } from "@/lib/ads/events";
 import { listCustomMetrics } from "@/lib/custom-metrics";
 import { TaskCard, type TaskCardData } from "@/components/task-card";
-import { Button, Card, Badge } from "@/components/ui";
+import { Button, Card } from "@/components/ui";
 import { AREA_META } from "@/lib/tasks";
 import { listActiveUsers, listClientMembers, listTeamCandidates } from "@/lib/queries";
 import { getOnboarding } from "@/lib/onboarding-service";

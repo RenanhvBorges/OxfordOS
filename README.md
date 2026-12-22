@@ -85,12 +85,20 @@ equipe usa o sistema (no máximo a cada 30 min) — não há agendador externo.
 
 ### Atualização de banco ao publicar
 
-As migrações rodam **automaticamente em todo deploy**: `npm run build`
+As migrações rodam **automaticamente no deploy de produção**: `npm run build`
 executa `src/db/migrate-on-build.ts` antes do `next build`, usando o banco
 da integração Neon (`DATABASE_URL_UNPOOLED`/`DATABASE_URL`). Se uma migração
 falhar, o build falha e a versão anterior continua no ar. Sem banco
 configurado (build local), o passo é pulado. `npm run build:app` builda sem
 migrar.
+
+**Deploys de preview não migram** (`VERCEL_ENV=preview`): sem um banco
+próprio por preview, eles apontariam para o banco de produção e aplicariam
+migrações de código ainda não aprovado. Quando a integração Neon estiver
+criando um banco (branch) por preview, defina `MIGRATE_ON_PREVIEW=true` no
+ambiente **Preview** da Vercel para que cada preview migre o seu banco.
+Consequência: um preview com migração nova, sem banco próprio, pode falhar
+nas telas que usam as colunas novas — esperado.
 
 ## Escopo atual: setor de Operações
 
@@ -171,7 +179,9 @@ Acesse http://localhost:3000 e entre com o admin criado no passo 4.
 | Script | Descrição |
 |---|---|
 | `npm run dev` | Servidor de desenvolvimento |
-| `npm run build` | Aplica migrações pendentes + build de produção |
+| `npm run build` | Aplica migrações pendentes (só em produção) + build |
+| `npm test` | Testes de unidade (sem banco, sem rede) |
+| `npm run test:integration` | Testes com Postgres local (ver "Testes e CI") |
 | `npm run db:generate` | Gera migração a partir do schema |
 | `npm run db:migrate` | Aplica migrações |
 | `npm run db:seed` | Semeia cargos e permissões (idempotente) |
@@ -180,6 +190,37 @@ Acesse http://localhost:3000 e entre com o admin criado no passo 4.
 | `npm run tasks:recurrence` | Gera ocorrências de tarefas recorrentes (o app já faz isso sozinho) |
 | `npm run db:demo` | Semeia dados de demonstração (usuários, cliente, tarefas) |
 | `npm run ads:sync` | Coleta métricas de todas as integrações (equivale ao botão "Sincronizar todos") |
+
+## Testes e CI
+
+- **Unidade** (`tests/unit/`): `npm test`. Sem banco e sem rede.
+- **Integração** (`tests/integration/`): `npm run test:integration` com
+  `TEST_DATABASE_URL` apontando para um Postgres **local** cujo banco termine
+  em `_test` (ex.: `postgres://postgres:senha@localhost:5432/oxfordos_test`).
+  O teste apaga e recria o schema; por isso recusa qualquer outro endereço
+  (nunca roda contra o Neon).
+- Precisa do Node 22.15 ou mais novo (o CI usa o 22).
+- Usa o executor nativo do Node (`node --test`) com `tsx`, sem dependência
+  extra de teste.
+- Testes nunca chamam APIs reais (Meta, Google, Shopify, IA).
+- **CI** (`.github/workflows/ci.yml`) roda em todo PR: lint, tipos, testes de
+  unidade, testes de integração num Postgres efêmero, checagem de que
+  `schema.ts` está em dia com as migrações, e `build:app`. Não usa segredos.
+
+## Monitoramento de erros (Sentry) e logs
+
+- Desligado até existir DSN. Para ligar, cadastre na Vercel (Production e
+  Preview): `SENTRY_DSN` (servidor) e `NEXT_PUBLIC_SENTRY_DSN` (navegador) com
+  o DSN do projeto no Sentry. Redeploy depois.
+- Só erros (sem rastreamento de desempenho nem replay). Antes de enviar,
+  remove cookies, cabeçalhos de autorização, corpo e query da requisição,
+  tokens em textos e e-mails; usuário só por id
+  (`src/lib/observability/`).
+- Logs do servidor: use `log` de `src/lib/log.ts` (JSON por linha, campos
+  sensíveis removidos; `log.error` com `err` também vai ao Sentry). Nunca
+  logue e-mail, token ou credencial.
+- Source maps ainda não são enviados (exige `SENTRY_AUTH_TOKEN`); as pilhas
+  aparecem no código minificado.
 
 ## Chamados do portal e avisos
 

@@ -12,6 +12,7 @@ import { resolveProviderKey } from "./provider-service";
 import { buildSystem, executeRun, startRun } from "./run-service";
 import { buildToolset } from "./tools/registry";
 import type { ChatTurn } from "./providers";
+import { log } from "@/lib/log";
 
 /**
  * @agente no chat da equipe de um cliente.
@@ -231,7 +232,7 @@ export async function startAgentCall(
       );
       // Nunca falha a chamada por causa das ferramentas: sem elas, responde só com texto.
       const tooling = await buildToolset({ agent, runId: run.id, callerIsOwner, activeClientId: clientId }).catch((e) => {
-        console.error("[agentes] ferramentas indisponíveis", e);
+        log.error("[agentes] ferramentas indisponíveis", { err: e });
         return null;
       });
       const res = await executeRun({
@@ -245,7 +246,7 @@ export async function startAgentCall(
       await insertAgentChatMessage(clientId, agent, res.ok ? res.text : `⚠️ Não consegui responder: ${res.error}`);
     } catch (err) {
       // Nunca deixa o indicador preso nem derruba o chat: fecha a execução e avisa a equipe.
-      console.error("[agentes] chamada no chat falhou", run.id, err);
+      log.error("[agentes] chamada no chat falhou", { runId: run.id, err });
       await db
         .update(agentRuns)
         .set({ status: "erro", error: "Falha inesperada ao responder no chat.", finishedAt: new Date() })

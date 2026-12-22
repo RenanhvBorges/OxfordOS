@@ -5,6 +5,7 @@ import { and, asc, desc, eq, gte, inArray, isNotNull, lt, not, sql } from "drizz
 import { getProvider, ProviderError, type ChatTurn } from "./providers";
 import { parseLimits } from "./agent-service";
 import type { Toolset } from "./tools/registry";
+import { log } from "@/lib/log";
 
 /** Laço de ferramentas: máximo de chamadas ao modelo e tempo total por execução. */
 const TOOL_MAX_STEPS = 10;
@@ -193,7 +194,7 @@ export async function executeRun(args: {
     return { ok: true, text };
   } catch (err) {
     const error = err instanceof ProviderError ? err.message : "Erro inesperado ao executar o agente.";
-    if (!(err instanceof ProviderError)) console.error("[agentes] falha na execução", args.runId, err);
+    if (!(err instanceof ProviderError)) log.error("[agentes] falha na execução", { runId: args.runId, err });
     await db
       .update(agentRuns)
       .set({ status: "erro", error, finishedAt: new Date() })

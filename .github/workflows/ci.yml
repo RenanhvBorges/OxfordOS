@@ -1,0 +1,83 @@
+name: CI
+
+# Rede de segurança de todo PR (Fase 1 da escala): lint, tipos, testes,
+# schema em dia com as migrações e build. Não usa segredos nem acessa
+# o banco de produção: os testes de integração rodam num Postgres efêmero.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verificar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: oxfordos_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/oxfordos_test
+      # Chave descartável só para os testes de cifra; não é segredo real.
+      ENCRYPTION_KEY: ci-chave-de-teste
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Tipos
+        run: npx tsc --noEmit
+
+      - name: Testes de unidade
+        run: npm test
+
+      - name: Testes de integração (Postgres efêmero)
+        run: npm run test:integration
+
+      - name: Schema em dia com as migrações
+        # Falha se alguém mudou schema.ts sem rodar `npm run db:generate`.
+        run: |
+          npx drizzle-kit check
+          # timeout: se o drizzle pedir confirmação interativa (ex.: renomear coluna), falha em vez de travar.
+          timeout 120 npx drizzle-kit generate < /dev/null
+          if [ -n "$(git status --porcelain -- src/db/migrations)" ]; then
+            echo "::error::schema.ts tem mudanças sem migração commitada. Rode npm run db:generate."
+            git status --porcelain -- src/db/migrations
+            exit 1
+          fi
+
+      - name: Build
+        run: npm run build:app

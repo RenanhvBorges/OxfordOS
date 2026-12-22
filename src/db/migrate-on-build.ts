@@ -2,11 +2,14 @@ import "dotenv/config";
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
+import { shouldMigrate } from "./migrate-policy";
 
 /**
- * Aplica as migrações pendentes antes do `next build` (roda em todo deploy
- * da Vercel). Assim o banco sempre acompanha o código, sem passo manual.
+ * Aplica as migrações pendentes antes do `next build`. Assim o banco sempre
+ * acompanha o código, sem passo manual.
  *
+ * - Só migra no deploy de PRODUÇÃO da Vercel; preview só com
+ *   MIGRATE_ON_PREVIEW=true. Regra em ./migrate-policy.ts.
  * - Sem DATABASE_URL (ex: build local sem banco): pula, sem erro.
  * - Usa a conexão direta (DATABASE_URL_UNPOOLED, da integração Neon) quando
  *   existe: DDL é mais seguro fora do pooler.
@@ -15,6 +18,11 @@ import { migrate } from "drizzle-orm/postgres-js/migrator";
  * - Migrações já aplicadas são ignoradas (tabela drizzle.__drizzle_migrations).
  */
 async function main() {
+  const decision = shouldMigrate(process.env);
+  if (!decision.run) {
+    console.log(`↷ Migrações: ${decision.reason} — pulando.`);
+    return;
+  }
   const url = process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
   if (!url) {
     console.log("↷ Migrações: DATABASE_URL ausente — pulando.");

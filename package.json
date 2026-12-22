@@ -7,6 +7,8 @@
     "build": "tsx src/db/migrate-on-build.ts && next build",
     "start": "next start",
     "lint": "eslint",
+    "test": "node --conditions=react-server --import tsx --import ./tests/helpers/next-servidor.mjs --test \"tests/unit/**/*.test.ts\"",
+    "test:integration": "node --conditions=react-server --import tsx --import ./tests/helpers/next-servidor.mjs --test --test-concurrency=1 \"tests/integration/**/*.test.ts\"",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
@@ -20,6 +22,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.16.0",
+    "@sentry/nextjs": "^11.29.0",
     "better-auth": "^1.6.23",
     "clsx": "^2.1.1",
     "cron-parser": "^5.10.7",

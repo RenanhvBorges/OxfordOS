@@ -18,7 +18,9 @@ Next.js 16 (App Router) · React 19 · TypeScript strict · PostgreSQL + Drizzle
 - `npm run db:generate` — gera migração a partir de `src/db/schema.ts`
 - `npm run db:migrate` — aplica migrações (o `npm run build` já faz isso no deploy)
 - `npm run build:app` — build sem migrar (usar em verificação local)
-- Não há suíte de testes ainda.
+- `npm test` — testes de unidade (`tests/unit/`, `node --test` + `tsx`)
+- `npm run test:integration` — testes com Postgres local (`TEST_DATABASE_URL`, banco `*_test`; nunca Neon)
+- CI de PR: `.github/workflows/ci.yml` (lint, tipos, testes, schema × migrações, build)
 
 ## Estrutura
 
@@ -40,6 +42,8 @@ Next.js 16 (App Router) · React 19 · TypeScript strict · PostgreSQL + Drizzle
 6. **Sem e-mail**: convites e magic links são gerados na UI e copiados manualmente.
 7. Textos de UI, commits e docs em **português (pt-BR)**. Simplicidade acima de configurabilidade (PRD §2).
 8. `.env*` nunca é commitado (exceto `.env.example`). Não ler nem imprimir segredos.
+9. **Logs**: no servidor use `log` de `lib/log.ts` (nunca `console.*` com objetos de erro crus). Sem e-mail, token ou credencial em log; pessoa só por id.
+10. Migrações só rodam no deploy de **produção**; preview não migra (salvo `MIGRATE_ON_PREVIEW=true` com banco próprio do preview).
 
 ## Como trabalhar comigo (dono do projeto)
 

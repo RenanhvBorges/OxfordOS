@@ -11,6 +11,7 @@ import { resolveProviderKey } from "./provider-service";
 import { buildSystem, executeRun, startRun } from "./run-service";
 import { stripMarkdown } from "./schedule-format";
 import { buildToolset } from "./tools/registry";
+import { log } from "@/lib/log";
 
 /**
  * Executa tarefas que têm um agente de IA como responsável. Fica isolado do resto
@@ -97,7 +98,7 @@ export async function runAgentTask(taskId: string, opts: { manualBy: string | nu
   const href = `/tarefas/${task.id}`;
   const notify = (suffix: string, body: string) =>
     notifyUsers([agent.ownerId], { kind: "agente", title: `${title} — ${suffix}`, body, href }).catch((e) =>
-      console.error("[agentes] notificação falhou", e),
+      log.error("[agentes] notificação falhou", { err: e }),
     );
   const fail = async (error: string, runId?: string): Promise<Outcome> => {
     if (!runId) {
@@ -155,7 +156,7 @@ export async function runAgentTask(taskId: string, opts: { manualBy: string | nu
 
     const tooling = await buildToolset({ agent, runId: run.id, callerIsOwner: true, activeClientId: task.clientId }).catch(
       (e) => {
-        console.error("[agentes] ferramentas indisponíveis", e);
+        log.error("[agentes] ferramentas indisponíveis", { err: e });
         return null;
       },
     );
@@ -187,7 +188,7 @@ export async function runAgentTask(taskId: string, opts: { manualBy: string | nu
     await notify("concluída", stripMarkdown(text).slice(0, 200));
     return { ok: true, runId: run.id };
   } catch (err) {
-    console.error("[agentes] falha inesperada na tarefa", task.id, err);
+    log.error("[agentes] falha inesperada na tarefa", { taskId: task.id, err });
     return fail("Erro inesperado ao executar a tarefa.");
   }
 }

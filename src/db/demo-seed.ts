@@ -49,7 +49,7 @@ async function main() {
   const designerId = await ensureUser("Diego Designer", "designer@oxford.com", [
     "designer",
   ]);
-  const headId = await ensureUser("Helena Head", "head@oxford.com", [
+  await ensureUser("Helena Head", "head@oxford.com", [
     "head_design",
   ]);
   const trafegoId = await ensureUser(

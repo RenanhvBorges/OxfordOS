@@ -1,18 +1,22 @@
 import type { Metadata } from "next";
-import { Manrope, Prata } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 
-const manrope = Manrope({
+// Fontes servidas do repositório (src/app/fonts, licença OFL ao lado). Com
+// `next/font/google` o build baixava os arquivos do Google: uma falha de rede
+// derrubava o deploy, depois de a migração já ter rodado.
+const manrope = localFont({
+  src: "./fonts/manrope-latin-variavel.woff2",
   variable: "--font-manrope",
-  subsets: ["latin"],
-  weight: ["300", "400", "500", "600", "700", "800"],
+  weight: "300 800",
 });
 
 // Prata — serif de display da Oxford (títulos, números de destaque).
-const prata = Prata({
+const prata = localFont({
+  src: "./fonts/prata-latin-400.woff2",
   variable: "--font-prata",
-  subsets: ["latin"],
   weight: "400",
+  adjustFontFallback: "Times New Roman",
 });
 
 export const metadata: Metadata = {

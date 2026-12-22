@@ -17,6 +17,7 @@ import { resolveProviderKey } from "./provider-service";
 import { buildSystem, executeRun, startRun } from "./run-service";
 import { buildToolset } from "./tools/registry";
 import { insertAgentChatMessage } from "./team-chat-service";
+import { log } from "@/lib/log";
 
 /**
  * Executor dos agendamentos. Fica isolado do resto do sistema: uma falha aqui
@@ -60,7 +61,7 @@ export async function executeSchedule(
   const notifyFailure = async (error: string) => {
     if (schedule.notifyOwner) {
       await notifyUsers([agent.ownerId], { kind: "agente", title: `${title} — falhou`, body: error, href }).catch(
-        (e) => console.error("[agentes] notificação falhou", e),
+        (e) => log.error("[agentes] notificação falhou", { err: e }),
       );
     }
   };
@@ -121,7 +122,7 @@ export async function executeSchedule(
       allowActions: schedule.allowActions,
       triggeredBy: { userId: null, name: `Agendamento "${schedule.name}"`, origin: "agendada" },
     }).catch((e) => {
-      console.error("[agentes] ferramentas indisponíveis", e);
+      log.error("[agentes] ferramentas indisponíveis", { err: e });
       return null;
     }),
   });
@@ -137,11 +138,11 @@ export async function executeSchedule(
       title,
       body: stripMarkdown(res.text).slice(0, 200),
       href,
-    }).catch((e) => console.error("[agentes] notificação falhou", e));
+    }).catch((e) => log.error("[agentes] notificação falhou", { err: e }));
   }
   if (schedule.chatClientId) {
     await postToClientChat(owner, schedule.chatClientId, agent, res.text).catch((e) =>
-      console.error("[agentes] mensagem no chat falhou", e),
+      log.error("[agentes] mensagem no chat falhou", { err: e }),
     );
   }
   return { ok: true, runId: run.id };

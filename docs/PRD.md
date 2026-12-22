@@ -1,8 +1,8 @@
 # PRD — OxfordOS
 ### Sistema de Gestão Interna e Portal de Clientes da Oxford Soluções Digitais
 
-**Versão:** 1.1
-**Status:** Em definição — pronto para início de desenvolvimento
+**Versão:** 2.0 (em andamento — ver §13)
+**Status:** Em produção na Oxford; evoluindo para plataforma SaaS multi-agência
 **Última atualização:** Dezembro de 2026
 
 ---
@@ -355,3 +355,30 @@ Os agentes **não conversam entre si**: colaboram por documentos (o analista gra
 
 - Lista final de ações disponíveis: catálogo de Meta e Google mapeado em `docs/AGENTES-ENDPOINTS.md`, a confirmar na documentação oficial na implementação.
 - Valores padrão das travas de ação ao criar um agente.
+
+---
+
+## 13. Plataforma SaaS / multi-tenant *(em andamento)*
+
+O OxfordOS passa a atender várias agências (organizações) na mesma instalação. A Oxford é a primeira organização e **não pode parar** durante a transição. Diagnóstico, decisões (ADRs) e plano por fases: `docs/escala/`.
+
+**Princípios**
+- Banco único; cada dado pertence a uma organização (`organization_id`) com isolamento em duas camadas: aplicação e RLS do Postgres (falha fechada).
+- Estrutura (cargos, áreas, expediente) e marca configuráveis por organização, a partir de modelos ("Modelo Oxford" e "Agência enxuta").
+- Integrações (Meta, Google, Shopify) conectadas por organização; a Oxford mantém o modo atual até migrar.
+- Autoatendimento com trial; plano atribuído no console da plataforma (sem gateway de pagamento).
+- Dados no Brasil sempre que o fornecedor permitir (Vercel `gru1`, Neon São Paulo).
+
+**Fases**
+| Fase | Tema | Estado |
+|---|---|---|
+| 0 | Diagnóstico e plano | concluída |
+| 1 | Rede de segurança: testes, CI de PR, monitoramento de erros sem dados pessoais, migração só em produção | em revisão |
+| 2 | Multi-tenancy de dados (organização + RLS) | planejada |
+| 3 | Estrutura e marca configuráveis | planejada |
+| 4 | Jobs e filas por organização | planejada |
+| 5 | Integrações por organização | planejada |
+| 6 | Autoatendimento | planejada |
+| 7 | Endurecimento e escala | planejada |
+
+**Fora do escopo**: gateway de pagamento, chat em tempo real, domínio próprio/white-label completo, novas integrações, app mobile.

@@ -1,13 +1,12 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import Link from "next/link";
 import { Button, Input, Card, Badge } from "@/components/ui";
 import { TaskForm, type TaskDefaults, type TaskFormOption } from "@/components/task-form";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { TaskCard, type TaskCardData } from "@/components/task-card";
-import { STATUS_META, AREA_META, allowedTransitions } from "@/lib/tasks";
-import type { TaskStatus, TaskArea } from "@/db/schema";
+import { STATUS_META, allowedTransitions } from "@/lib/tasks";
+import type { TaskStatus } from "@/db/schema";
 import {
   changeStatusAction,
   addLinkAction,
