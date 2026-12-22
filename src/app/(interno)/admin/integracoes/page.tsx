@@ -1,3 +1,4 @@
+import { requireAdminPage } from "@/lib/session";
 import { headers } from "next/headers";
 import { getPlatformCredential } from "@/lib/ads/credentials";
 import { missingGoogleEnv, googleRedirectUri } from "@/lib/ads/google-oauth";
@@ -16,6 +17,7 @@ export default async function IntegracoesPage({
 }: {
   searchParams: Promise<{ google?: string }>;
 }) {
+  await requireAdminPage();
   const { google } = await searchParams;
   const h = await headers();
   const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000";
